@@ -261,11 +261,11 @@ Step 5, from the final staged diff.
 **Exempt patterns** (no changelog required if ALL staged files match). They
 decide only whether an entry is REQUIRED — attaching an existing matching entry
 (Step 5) is always allowed, exempt paths or not:
-- `.claude/`, `.claude-plugin/`, `.github/`, `.cursor/`, `.vscode/`, `.gstack/`
-- `docs/`, `scripts/`, `tests/`, `dct/skills/`, `test_*.py`, `conftest.py`
-- `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `README.md`, `LICENSE*`
-- `changelog.md`, `CHANGELOG*`, `.gitignore`
-- Config files: `pyproject.toml`, `Cargo.toml`, `package.json`, `biome.json`, `tsconfig*.json`
+- `.claude/`, `.github/`, `.cursor/`, `.vscode/`, `.gstack/`
+- `docs/`, `scripts/`, `tests/`, `test_*` at the repository root, `conftest.py`
+- `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `README.md`, `LICENSE*`
+- `changelog*`, `CHANGELOG*`, `VERSION`, `.gitignore`
+- Config files: `pyproject.toml`, `Cargo.toml`, `package.json`, `biome.json`, `Dockerfile*`, `docker-compose*`
 
 **Paths that look like a secret** — ONE predicate, shared with `release`:
 the `secret_like` list of `dct clog candidates --json` (`{path, staged,
@@ -342,7 +342,8 @@ schema `docs/release-workflow.md`):
    HEAD no row is confirmed: this checkout's candidates remain uncertain.
    Client rows from another branch remain `other_branch`, never a confirmed
    list of every branch. Exclude `already_proven` ids under the same release
-   range, trailer, revert and squash rules described above; disclose an
+   range, trailer, revert and squash rules of "Changelog proof: trailers and
+   range" (Tool discovery); disclose an
    approximate or unverifiable range, never treat the raw list as proof.
    Then apply Steps 2–5 below: compare the complete staged diff and obtain
    consent before confirming an uncertain row against the actual checkout.
@@ -429,14 +430,6 @@ The project's own rules win: read them from the project's instruction
   session link (OSS hygiene, in its `AGENTS.md`).
 - Not a dct project (no row): nothing can be stored — `Co-Authored-By` by
   default, never a session link.
-
-Use truthful actor identity in `created_by` and `consumed_by`. Only the true client is mandatory. Model, session identifier and session link are included only when supplied by the host; never invent them.
-
-A project suffix is included only from a prior successful DCT response or an explicit user-supplied slug, never a directory, worktree or task-title guess. UTC is included only from an actual provided clock, known host time context or a time tool; no approximate time. Otherwise omit unknown components entirely, including project and time: never fill them with `unknown`, `?`, `0000` or guessed values. Server-created `created_at` / `consumed_at` timestamps remain separate ledger facts.
-
-Use `<known_actor_identity>` in calls. A client-only identity such as `Codex` or `Claude Code` is sufficient when nothing else is known. Full-format example, ONLY when all components are known: `<true client>[-<host-supplied model>] @ <verified project slug> <actual UTC time>`. The same known-component rule applies to creation and consumption.
-
-No mandatory extra lookup or preflight is added to AUTO pickup. Preserve its one-call path; do not obtain a slug by a guessed directory mapping, call a writer to bypass a read-only schema refusal, or require a clock lookup merely to fill an optional component. A status question remains a pure read with no `consumed_by` required.
 
 Identify the actual assistant client. Capability and identity information must come from the running host.
 
@@ -527,7 +520,7 @@ Use the current host's eligible consent UI when it exposes complete previews; ot
 
 ### dct-import — Import Existing Tracking Data
 
-#### Two import paths (v0.2.0)
+#### Import paths
 
 Markdown files fall into three buckets; each uses a different tool:
 
@@ -855,8 +848,8 @@ The common consent boundary is the exact readable proposal before the user's exp
 Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 - **Plan-like files → `ingest_plan_file`** — v0.2 pipeline owns ULID injection
   and first-import state semantics. Do not re-implement these inline.
-- **Issue-like / changelog files → v0.1 items / changelog path** — unchanged,
-  uses Pattern Catalog below.
+- **Issue-like / changelog files → items / changelog path** — uses the Pattern
+  Catalog above.
 - **Plan-like ingest DOES modify source files** — it injects HTML-comment
   ULID anchors. Users should know this (show diff option if they're unsure).
   Other formats: NEVER modify source files.
@@ -877,8 +870,8 @@ Use the available MCP discovery mechanism. No client-specific discovery tool, ta
 
 ### dct-init — bootstrap or register
 
-One entry point for dct setup. Replaces the split mental model of
-`dct init` (global, once) + `dct project add` (per-project, manual).
+Diagnoses dct's integration for this client, repairs it on the owner's answer, and
+registers the current project. The machine-wide `dct init` stays with the owner, in a terminal.
 
 This is often the owner's FIRST contact with dct, so it leads by the hand:
 the probes run silently, then ONE dialog explains what dct does and what
@@ -1209,8 +1202,8 @@ Use the available MCP discovery mechanism. No client-specific discovery tool, ta
 
 ### handoff — Session Handoff
 
-Finalize a coding session by (a) marking which items belong to the next sprint
-and (b) optionally writing a prompt for the next session to pick up.
+Finalize a coding session by writing a prompt for the next session to pick up.
+The sprint stays as it is unless the user changes it in the draft.
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
 
@@ -1847,9 +1840,7 @@ all with `--json` (schemas, order of effects, refusals:
 `docs/release-workflow.md`; code: `dct/workflows/release/`). This skill runs
 the DIALOG, in ONE workflow from the first plan to the pushed tag: it reads
 what the workflow reports, shows the owner one screen, and passes the
-owner's answer back as flags. The authoritative step list is the `release`
-fallback of `docs/assistant-fallbacks.md`; this skill follows it step for
-step.
+owner's answer back as flags.
 
 A typical release uses one decision interaction carrying the complete screen. Show "Checking proj-a…" while preparing. The owner sees all version/action material and answers explicitly through the host presentation below; when no eligible UI exists, complete visible text plus the owner's explicit reply is the consent route.
 
@@ -1930,7 +1921,7 @@ Run `dct release plan --json`.
   of your choice), then run release again." A checkout that could not be
   verified: the next step the CLI's message names, in plain words.
 
-##### Step 1: Route — from this ONE plan result (K-111, K-119)
+##### Step 1: Route — from this ONE plan result
 
 The plan carries the routing, read in one transaction: `kind`,
 `unfinished_release` and `executor` — `executor.project` (the project's
@@ -1977,7 +1968,7 @@ changelog file comes back through its refusal row):
 Show "Checking proj-a…" and run, in this order:
 
 1. `dct release status --version <current> --json` (only when
-   `version.current` is set) — read for ONE sentence of the report (K-2);
+   `version.current` is set) — read for ONE sentence of the report;
    outcome `none` (released before dct kept records) is said there.
 2. **Uncommitted changes — the work in progress** (the plan's
    `index.clean` is false — staged, unstaged or deleted paths — OR any
@@ -2231,7 +2222,7 @@ refuses" (Rare cases).
 The report is plain text; identifiers go only on the final "Technical
 details" line. Report the requested version (`details.requested_version`),
 the record's `version` (the authoritative spelling of every artifact) and
-the project's `details.current_version` SEPARATELY (K-55 / K-31), on that
+the project's `details.current_version` SEPARATELY, on that
 line:
 
 ```
@@ -2445,7 +2436,7 @@ plan again from Step 0. By problem:
   `changelog-path` way (`"Use CHANGES.md"`; a link among them is offered as
   the path through its target) — run its `dct project changelog-path
   <slug> <path>`; a link without an admissible target is not a choice: its
-  "Replace the link" way and "Turn dct's changelog file off" are (K-27);
+  "Replace the link" way and "Turn dct's changelog file off" are;
 - `case_variant` (the stored path differs from a tracked file only in
   case) → "Use <found>" (its `changelog-path` command) / "Stop";
 - `not_markdown` (the only changelog is not Markdown, e.g. `HISTORY.rst`,
@@ -2471,8 +2462,7 @@ plan again from Step 0. By problem:
   offered only when the detected file also passes the work-tree check) or
   the changelog file off; `not_a_file` with `baseline: "work_tree"` = a
   TRACKED directory whose name differs only in case, opened at the path by
-  a case-insensitive file system — never moved away: another path or off
-  (K-28);
+  a case-insensitive file system — never moved away: another path or off;
 - `not_baseline` → by `baseline`: `absent` / `tracked` (a file at the path
   that is not the commit's content — ignored, untracked or a case-variant)
   → the owner moves it away (never an uncommitted edit of the tracked file:
@@ -2648,8 +2638,8 @@ middle column, the identifiers only under Technical details:
 | `details.mismatch`, `details.pending`, `details.approved_script`, `details.missing_blobs` | the approved files are void: another commit / version, a newer preview, a changed script, pruned blobs: "Something changed since you said Release." | preview again — a new screen |
 | `details.changed` (without `tree` / `expected_tree` / `hook` — with them it is the hook row below) | before the stamp: a version file changed since the preview (the approval is void); on resume: a release file differs from the recorded manifest, or a post-commit hook changed the work tree after the commit: "<file> changed after the screen." | before the stamp: preview again; on resume the owner restores the files, then resume |
 | `details.checkout_changed` WITH `details.sync`, `details.sync`, `details.environment` (a `checkout_changed` without `sync` is the first table's "Your files or branch changed while dct was checking" row) | the version script wrote outside its isolated copy, failed / timed out (`sync`, with its `environment` contract: it ran isolated, with only the commit's files — never in the checkout), touched the changelog, or broke a version file's contract: "Your version script (scripts/dct-version-sync.sh) failed." | STOP; the owner fixes the script (it must provide what it needs itself, committed), then run release again |
-| `details.changelog_file`, `details.approved` | the changelog file is not settled (`changelog_file.problem`: `ambiguous`, `case_variant`, `not_markdown`, `symlink`, `not_a_directory`, `not_a_file`, `outside_project`, `not_baseline`, or `content` — K-9: composing the release's section into the file refuses, e.g. not UTF-8, a different pre-written V section or git filters that rewrite the text (`filtered`, K-20), `changelog_file.detail` — refused BEFORE the stamp, nothing released) — or, on resume, `approved` (the file the approved files bind) is not the file resolved now (a changelog setting changed since the approval, or a record stamped before #876: neither file is written): "dct can't write your changelog file: <why>." | before the stamp: the changelog-file question (Rare cases; its `ways`; `content` → the owner fixes the file — re-encodes it / removes the pre-written section — or turns the changelog file off), then plan again from Step 0; on resume FIRST set a changelog setting consistent with the approved path (which setting the approval was made under is not recorded) — `details.restore`, the `dct project changelog …` / `dct project changelog-path …` commands the refusal names, derived from the stored proposal — on the owner's yes, then `dct release resume`; only when `restore` is empty (a record stamped before #876) or the owner declines, the last resort: `dct release abandon` (the owner's reason) ends the record, its stamps and `current_version` stay |
-| `details.tags` | K-8 (the ONE row for this key): a tag of V (any spelling) already exists in THIS repository (not on origin). BEFORE the stamp (apply or the preview; nothing released, the message names a delete command): "v0.3.0 already exists in this repository (not on origin). Remove it with <the delete command the refusal names in `details.error`> if it is a leftover, or pick another version." — with `made` set, add "(your changes are already committed as abc1234)". AFTER the stamp (the tag step of apply or resume; V is stamped, nothing tagged): "Release 0.2.0 is half-done: v0.2.0 already exists here and points at another commit, so dct didn't tag it. If that tag is a leftover, delete it yourself, then say 'finish the release'." | before the stamp: not applied again until the owner has removed the tag themselves (the dialog never runs it) — then "run release again" (with a commit made, the Finish question re-applies that same approved screen: the one sanctioned exception; without one, a new preview); or the owner picks another version → `dct release prepare --preview --version <V2>` with every earlier flag ("Previewing again after a commit was made" when one was) and the screen again. After the stamp: never another version (V is taken) — once the owner removed the tag, `dct release resume` |
+| `details.changelog_file`, `details.approved` | the changelog file is not settled (`changelog_file.problem`: `ambiguous`, `case_variant`, `not_markdown`, `symlink`, `not_a_directory`, `not_a_file`, `outside_project`, `not_baseline`, or `content`: composing the release's section into the file refuses, e.g. not UTF-8, a different pre-written V section or git filters that rewrite the text (`filtered`), `changelog_file.detail` — refused BEFORE the stamp, nothing released) — or, on resume, `approved` (the file the approved files bind) is not the file resolved now (a changelog setting changed since the approval, or an older record: neither file is written): "dct can't write your changelog file: <why>." | before the stamp: the changelog-file question (Rare cases; its `ways`; `content` → the owner fixes the file — re-encodes it / removes the pre-written section — or turns the changelog file off), then plan again from Step 0; on resume FIRST set a changelog setting consistent with the approved path (which setting the approval was made under is not recorded) — `details.restore`, the `dct project changelog …` / `dct project changelog-path …` commands the refusal names, derived from the stored proposal — on the owner's yes, then `dct release resume`; only when `restore` is empty (an older record) or the owner declines, the last resort: `dct release abandon` (the owner's reason) ends the record, its stamps and `current_version` stay |
+| `details.tags` | (the ONE row for this key) a tag of V (any spelling) already exists in THIS repository (not on origin). BEFORE the stamp (apply or the preview; nothing released, the message names a delete command): "v0.3.0 already exists in this repository (not on origin). Remove it with <the delete command the refusal names in `details.error`> if it is a leftover, or pick another version." — with `made` set, add "(your changes are already committed as abc1234)". AFTER the stamp (the tag step of apply or resume; V is stamped, nothing tagged): "Release 0.2.0 is half-done: v0.2.0 already exists here and points at another commit, so dct didn't tag it. If that tag is a leftover, delete it yourself, then say 'finish the release'." | before the stamp: not applied again until the owner has removed the tag themselves (the dialog never runs it) — then "run release again" (with a commit made, the Finish question re-applies that same approved screen: the one sanctioned exception; without one, a new preview); or the owner picks another version → `dct release prepare --preview --version <V2>` with every earlier flag ("Previewing again after a commit was made" when one was) and the screen again. After the stamp: never another version (V is taken) — once the owner removed the tag, `dct release resume` |
 | `details.foreign` | a release file differs from both its baseline and the approved content — nothing overwritten: "<file> was edited during the release." | an edited file: the owner restores or finishes it, then resume; a changelog file whose baseline is absent (the message says so — an ignored / untracked file, a case-variant, or an edit of the file the release wrote): the owner moves it away, never "restores" it, then resume |
 | `details.foreign_paths`, `details.foreign_content` | the index holds staged changes that are not the release's — left untouched: "You staged other changes meanwhile." | the owner unstages them, then resume |
 | `details.commit` WITH `details.parents`, `details.tree`, `details.expected_tree`, `details.candidate` | on resume HEAD is neither the release's base nor the release commit — a commit made by hand, or the leftover of an older run (`commit`, its `parents`, its `tree` against the approved `expected_tree`, the `candidate`); reported exactly: dct touched no ref, no staging and no file, and it never resets: "There is a commit on top that this release doesn't know." | show it. The hint of `details.error` is conditional: IF that commit is the owner's to discard and nothing is based on it, the owner moves the branch back, then resume. The owner decides — never this dialog |
@@ -2657,7 +2647,7 @@ middle column, the identifiers only under Technical details:
 | `details.url` WITH `details.rewrite_rule` or `details.remote_name` (a `url` with only `git_error` = the remote could not be read — "The one automatic re-run" before the stamp, the Resume path after it) | git would not send the approved address `url` to the repository it names: an `insteadOf` / `pushInsteadOf` rule (`rewrite_rule`) would rewrite it, or the string is also the name of a git remote (`remote_name` — any config scope; a slash does not make it a path) — dct pushes only to the exact approved URL: "git would push to a different place than the one you approved." | the owner removes that rule (or points the remote at the final address); for a remote name BEFORE the stamp: writes the remote's push URL explicitly (`./name`, an absolute path or a real URL) or renames the colliding remote, then preview again; AFTER the stamp the consent keeps the approved string, so only renaming or removing the colliding remote works, then resume (or abandon) |
 | `details.foreign_staged` | after a commit dct made: the owner's own staged version of a file was preserved: "You have other staged changes in <file>." | the owner unstages or commits it, then resume (before the stamp: run release again) |
 | `details.git_error`, `details.hook`, `details.head`, `details.expected_parent`, `details.tree`, `details.expected_tree`, `details.changed`, `details.subject`, `details.unpublished_commit`, `details.pinned_ref`, `details.head_ref`, `details.signed` | the release commit (or the work or marking commit) was stopped and nothing was published — no ref moved: a hook refused it (`hook`, `git_error`), a hook changed the approved content (`changed`, `tree` ≠ `expected_tree`) or the message outside its contract (`subject`; `unpublished_commit` = an unreferenced object git removes), signing failed (`signed`), or HEAD moved / the branch was switched meanwhile (`head` ≠ `expected_parent`, `pinned_ref` ≠ `head_ref`) — or, refused by apply BEFORE the stamp (`git_error` alone, nothing released), git cannot name the commit identity. One sentence per cause, the one that is true: `hook` → "Your pre-commit hook stopped the release commit: <output>."; `changed` or `tree` ≠ `expected_tree` → "Your pre-commit hook changed the files of the release commit: <paths>."; `subject` → "Your commit-msg hook changed the first line of the release commit."; `signed` → "git couldn't sign the release commit: <its error>."; `head` ≠ `expected_parent` or `pinned_ref` ≠ `head_ref` → "Your branch moved (or you switched branches) while dct was committing, so it stopped."; `git_error` alone before the stamp → "git doesn't know who you are, so it can't make the commit." — each, with `made` set, adds "(your changes are already committed as abc1234)". `git_error` with `url` and none of `hook` / `rewrite_rule` / `remote_name` is not this row: the push destination could not be read ("The one automatic re-run") | show the hook output; the owner fixes the hook or puts the files back as approved (after a branch switch: switches back), then resume on the same candidate (a work or marking commit before the stamp: run release again) — no branch has to be moved back; signing: the owner fixes the signing setup (the key, or `commit.gpgsign`), then resume (before the stamp: run release again); the identity: the owner sets `user.name` / `user.email`, then run release again |
-| `details.index_lock` | before the stamp (apply, K-25): another git process holds `index.lock` (never removed by dct) — refused, nothing stamped or recorded, so `dct release resume` only warns "nothing to resume": "Another git command is running." | stop with the sentence; the same `dct release apply` again only when the owner says the other git command has ended ("run release again" → the Finish question when a commit was made, else a new preview) — never on your own |
+| `details.index_lock` | before the stamp (apply): another git process holds `index.lock` (never removed by dct) — refused, nothing stamped or recorded, so `dct release resume` only warns "nothing to resume": "Another git command is running." | stop with the sentence; the same `dct release apply` again only when the owner says the other git command has ended ("run release again" → the Finish question when a commit was made, else a new preview) — never on your own |
 | `details.index_lock` | after the stamp (the commit step of apply or resume): another git process holds `index.lock` (never removed by dct) — the record stays as it is: "Another git command is running — release 0.2.0 is half-done. When it has finished, say 'finish the release'." | stop with the sentence; when the owner says it has finished, `dct release resume` once (it continues the recorded release) |
 | `details.remote_tags` | the push destination already has a tag of V. BEFORE the stamp (apply's check before any write; no `release` record, nothing released): "v0.2.0 already exists on origin." — with `made` set, add "(your changes are already committed as abc1234)". AFTER the stamp (the push step of apply or resume; the refusal carries the `release` record — V is stamped and tagged here): "Release 0.2.0 is half-done: origin already has v0.2.0 at another commit." | before the stamp: the owner picks another version → `dct release prepare --preview --version <V2>` with every earlier flag ("Previewing again after a commit was made" when one was) and the screen again; or the owner sorts out the remote's tag, then run release again. After the stamp: never another version (V is taken) — the owner sorts out the remote's tag; when the owner says it is done, `dct release resume` |
 | `details.remote_branch` | the remote branch is not contained in the release: "origin/main has commits you don't have." | the owner pulls and integrates them, then run release again |
@@ -2667,7 +2657,7 @@ middle column, the identifiers only under Technical details:
 | `details.conflict`, `details.observed_effects`, `details.record_state` | outcome `conflict`, exit 75: a concurrent database write; the rolled-back write, the effects that DID happen (they stay), the re-read record (`unknown` → check `dct release status`): "The dct database changed at the same moment." | `apply --consent` before the stamp: the ONE automatic re-run above; any other conflict: never retry on your own — the owner decides: a conflict at the stamp → the same apply again; later → resume |
 | `details.error` | every refusal: the CLI's message (verbatim only under Technical details) — this row decides only when no other row matches | the CLI's message in plain words, and stop |
 
-#### Resume path (K-97 F4, K-111, K-112)
+#### Resume path
 
 Step 1 routes here (`kind == "resume"`). Show the RECORDED release from the
 plan's `resume` (`version`, `status`, `candidate_sha`, `entry_ids`, `proof`,
@@ -2690,7 +2680,7 @@ resume: read it first; while it is not null, no branch runs resume — not on
 happens instead.
 
 - **The plan already knows resume will refuse** (`resume.blocked` is not
-  null — K-34: the approved proposal binds a changelog file the candidate
+  null: the approved proposal binds a changelog file the candidate
   no longer resolves; the plan computes it with the same check resume
   refuses with) → do NOT offer finishing the release as doable and do not
   run resume. Show `resume.blocked.approved` (the file the consent binds)
@@ -2766,7 +2756,7 @@ happens instead.
 
   This local command is the only way to abandon a release dct executes: the
   MCP tool `abandon_release` refuses such a record (it holds no operation
-  lock, so an effect could run past it — K-119 M6).
+  lock, so an effect could run past it).
 
 ##### A record nobody finishes automatically (`progress_owner` is `ledger`)
 
@@ -2868,7 +2858,7 @@ each refusal and for finishing:
 #### Question count
 
 A dialog is one decision interaction; an answer is one question inside it. The
-tests count answers (decisions), not dialogs. The "Details" question of a
+table below counts answers (decisions) beside dialogs. The "Details" question of a
 screen longer than 15 lines is reading, not a decision, and is not counted.
 
 | path | dialogs | answers |
@@ -3068,7 +3058,7 @@ items are hidden unless explicitly requested.
 
 Delegate only if the host supports it and the user authorized it; otherwise execute directly.
 
-A single project/filter or id lookup runs directly. Large cross-project aggregation/hotspot or cross-source analysis may benefit from authorized delegation; the same explicit project filters and read contract apply. Return a concise summary with counts/limits rather than dumping rows.
+Run the reads directly, cross-project ones included. When the user asks for delegation, the same explicit project filters and read contract apply, and the delegate returns a concise summary with counts and limits.
 
 #### Workflow
 
@@ -3139,7 +3129,7 @@ Component analysis may trigger when rows.length ≥ 20 AND at least one componen
 
 If no source_file on items, skip this section.
 
-##### Step 5: Cross-project summary (only when no project filter)
+##### Step 5: Cross-project summary (only for an explicit cross-project request)
 
 After merging the explicit per-project queries for a cross-project request, prepend a summary line:
 
@@ -3147,7 +3137,7 @@ After merging the explicit per-project queries for a cross-project request, prep
 Cross-project: 37 open items in 4 projects (proj-a: 13, proj-b: 8, proj-c: 9, proj-d: 7)
 ```
 
-Then show **top 3 priorities cross-project**, skipping detailed rows (use authorized delegation for full listings when supported).
+Then show **top 3 priorities cross-project**, skipping detailed rows; a project's full listing is `track-list <slug>`.
 
 ##### Step 6: Final summary line
 
@@ -3174,7 +3164,7 @@ Showing 13 open items in dct. Use track-list --include-resolved to show closed.
   says, not its wording: write it in the language of the conversation. Keep
   unchanged: identifiers, commands, paths, file contents, commit messages,
   changelog entries, short titles and anything shown verbatim.
-- **Always parse with ID normalization regex**. Do not reject `#42` because of the hash sign.
+- **Always parse with ID normalization regex**.
 - **Default hides resolved** — do not surprise the user with closed items unless they ask.
 - Delegate only when authorized and available; otherwise perform the same explicit project reads directly.
 - **`cp` column is authoritative** — do not re-query per-item to compute progress (N+1).
@@ -3753,7 +3743,12 @@ input is the `cards.json` beside the page (written by every build, see
    the published page also carries it in its `SUGGESTED` constant. A later
    rebuild that changes the proposals publishes a new digest — only the
    digest of the page actually published counts.
-4. Optional check: render the page headless, or `node --check` its script.
+4. Before that republish, verify the rebuilt file and publish only when all
+   four hold: `const CLOSED = null;` occurs exactly once; the inline script
+   passes `node --check`; every card has a proposal with a valid `dec` and an
+   `opt` among its options (report a card without one instead of publishing
+   it silently); `STORAGE_KEY` equals the first published version's
+   (`triage-<project>-<code>-c<cycle id>-v1`).
 5. Report the link, how many cards got a proposal, every proposal whose
    variant differs from the card's recommendation, and that the owner's
    answers still come back as the page's generated text pasted into the chat

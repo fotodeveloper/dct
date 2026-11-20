@@ -210,7 +210,12 @@ input is the `cards.json` beside the page (written by every build, see
    the published page also carries it in its `SUGGESTED` constant. A later
    rebuild that changes the proposals publishes a new digest — only the
    digest of the page actually published counts.
-4. Optional check: render the page headless, or `node --check` its script.
+4. Before that republish, verify the rebuilt file and publish only when all
+   four hold: `const CLOSED = null;` occurs exactly once; the inline script
+   passes `node --check`; every card has a proposal with a valid `dec` and an
+   `opt` among its options (report a card without one instead of publishing
+   it silently); `STORAGE_KEY` equals the first published version's
+   (`triage-<project>-<code>-c<cycle id>-v1`).
 5. Report the link, how many cards got a proposal, every proposal whose
    variant differs from the card's recommendation, and that the owner's
    answers still come back as the page's generated text pasted into the chat

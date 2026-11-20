@@ -145,8 +145,11 @@ review → triage → fix gate below.
    first publish adds an icon such as `checklist`). The description is
    written in the language of the conversation, its first word included
    ("Open — …" in English, "Otwarty — …" in Polish), and says the page
-   collects the owner's answers. A republish uses the
-   same `file_path`, so the URL stays the same; the page's storage key comes
+   collects the owner's answers. A republish in the conversation that
+   published the page uses the same `file_path`, so the URL stays the same;
+   in a later conversation it also passes the stored page URL
+   (`cycle.artifact_url` of `export_triage`) as `url` — without it the
+   publish creates a second artifact. The page's storage key comes
    from the cycle id, so a rebuild keeps every viewer's draft. With the
    plain-language layer, every publish (open, prefill, closed) also passes
    `files: {"plain.json": <the copy beside the page>}` — a publish that omits
@@ -247,7 +250,12 @@ input is the `cards.json` beside the page (written by every build, see
    the published page also carries it in its `SUGGESTED` constant. A later
    rebuild that changes the proposals publishes a new digest — only the
    digest of the page actually published counts.
-4. Optional check: render the page headless, or `node --check` its script.
+4. Before that republish, verify the rebuilt file and publish only when all
+   four hold: `const CLOSED = null;` occurs exactly once; the inline script
+   passes `node --check`; every card has a proposal with a valid `dec` and an
+   `opt` among its options (report a card without one instead of publishing
+   it silently); `STORAGE_KEY` equals the first published version's
+   (`triage-<project>-<code>-c<cycle id>-v1`).
 5. Report the link, how many cards got a proposal, every proposal whose
    variant differs from the card's recommendation, and that the owner's
    answers still come back as the page's generated text pasted into the chat

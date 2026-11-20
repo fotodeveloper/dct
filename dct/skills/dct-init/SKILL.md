@@ -7,8 +7,8 @@ disable-model-invocation: true
 
 # /dct-init — bootstrap or register
 
-One entry point for dct setup. Replaces the split mental model of
-`dct init` (global, once) + `dct project add` (per-project, manual).
+Diagnoses dct's integration for this client, repairs it on the owner's answer, and
+registers the current project. The machine-wide `dct init` stays with the owner, in a terminal.
 
 This is often the owner's FIRST contact with dct, so it leads by the hand:
 the probes run silently, then ONE dialog explains what dct does and what

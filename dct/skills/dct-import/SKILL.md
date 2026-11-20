@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # /dct-import — Import Existing Tracking Data
 
-## Two import paths (v0.2.0)
+## Import paths
 
 Markdown files fall into three buckets; each uses a different tool:
 
@@ -347,8 +347,8 @@ The common consent boundary is the exact readable proposal before the user's exp
 When a user decision is needed, use `AskUserQuestion`. Long text is in previews and Details pages, never in option labels or descriptions. A Details answer is reading, not approval.
 - **Plan-like files → `ingest_plan_file`** — v0.2 pipeline owns ULID injection
   and first-import state semantics. Do not re-implement these inline.
-- **Issue-like / changelog files → v0.1 items / changelog path** — unchanged,
-  uses Pattern Catalog below.
+- **Issue-like / changelog files → items / changelog path** — uses the Pattern
+  Catalog above.
 - **Plan-like ingest DOES modify source files** — it injects HTML-comment
   ULID anchors. Users should know this (show diff option if they're unsure).
   Other formats: NEVER modify source files.

@@ -79,11 +79,11 @@ Step 5, from the final staged diff.
 **Exempt patterns** (no changelog required if ALL staged files match). They
 decide only whether an entry is REQUIRED — attaching an existing matching entry
 (Step 5) is always allowed, exempt paths or not:
-- `.claude/`, `.claude-plugin/`, `.github/`, `.cursor/`, `.vscode/`, `.gstack/`
-- `docs/`, `scripts/`, `tests/`, `dct/skills/`, `test_*.py`, `conftest.py`
-- `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `README.md`, `LICENSE*`
-- `changelog.md`, `CHANGELOG*`, `.gitignore`
-- Config files: `pyproject.toml`, `Cargo.toml`, `package.json`, `biome.json`, `tsconfig*.json`
+- `.claude/`, `.github/`, `.cursor/`, `.vscode/`, `.gstack/`
+- `docs/`, `scripts/`, `tests/`, `test_*` at the repository root, `conftest.py`
+- `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `README.md`, `LICENSE*`
+- `changelog*`, `CHANGELOG*`, `VERSION`, `.gitignore`
+- Config files: `pyproject.toml`, `Cargo.toml`, `package.json`, `biome.json`, `Dockerfile*`, `docker-compose*`
 
 **Paths that look like a secret** — ONE predicate, shared with `/release`:
 the `secret_like` list of `dct clog candidates --json` (`{path, staged,
@@ -160,7 +160,8 @@ schema `docs/release-workflow.md`):
    HEAD no row is confirmed: this checkout's candidates remain uncertain.
    Client rows from another branch remain `other_branch`, never a confirmed
    list of every branch. Exclude `already_proven` ids under the same release
-   range, trailer, revert and squash rules described above; disclose an
+   range, trailer, revert and squash rules of "Changelog proof: trailers and
+   range" (Tool discovery); disclose an
    approximate or unverifiable range, never treat the raw list as proof.
    Then apply Steps 2–5 below: compare the complete staged diff and obtain
    consent before confirming an uncertain row against the actual checkout.
@@ -247,14 +248,6 @@ The project's own rules win: read them from the project's instruction
   session link (OSS hygiene, in its `AGENTS.md`).
 - Not a dct project (no row): nothing can be stored — `Co-Authored-By` by
   default, never a session link.
-
-Use truthful actor identity in `created_by` and `consumed_by`. Only the true client is mandatory. Model, session identifier and session link are included only when supplied by the host; never invent them.
-
-A project suffix is included only from a prior successful DCT response or an explicit user-supplied slug, never a directory, worktree or task-title guess. UTC is included only from an actual provided clock, known host time context or a time tool; no approximate time. Otherwise omit unknown components entirely, including project and time: never fill them with `unknown`, `?`, `0000` or guessed values. Server-created `created_at` / `consumed_at` timestamps remain separate ledger facts.
-
-Use `<known_actor_identity>` in calls. A client-only identity such as `Codex` or `Claude Code` is sufficient when nothing else is known. Full-format example, ONLY when all components are known: `<true client>[-<host-supplied model>] @ <verified project slug> <actual UTC time>`. The same known-component rule applies to creation and consumption.
-
-No mandatory extra lookup or preflight is added to AUTO pickup. Preserve its one-call path; do not obtain a slug by a guessed directory mapping, call a writer to bypass a read-only schema refusal, or require a clock lookup merely to fill an optional component. A status question remains a pure read with no `consumed_by` required.
 
 This host is Claude Code. A model identifier or session link is used only when the host supplies it.
 

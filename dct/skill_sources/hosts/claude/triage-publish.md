@@ -5,8 +5,11 @@
    first publish adds an icon such as `checklist`). The description is
    written in the language of the conversation, its first word included
    ("Open — …" in English, "Otwarty — …" in Polish), and says the page
-   collects the owner's answers. A republish uses the
-   same `file_path`, so the URL stays the same; the page's storage key comes
+   collects the owner's answers. A republish in the conversation that
+   published the page uses the same `file_path`, so the URL stays the same;
+   in a later conversation it also passes the stored page URL
+   (`cycle.artifact_url` of `export_triage`) as `url` — without it the
+   publish creates a second artifact. The page's storage key comes
    from the cycle id, so a rebuild keeps every viewer's draft. With the
    plain-language layer, every publish (open, prefill, closed) also passes
    `files: {"plain.json": <the copy beside the page>}` — a publish that omits

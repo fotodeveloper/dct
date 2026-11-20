@@ -71,11 +71,11 @@ Step 5, from the final staged diff.
 **Exempt patterns** (no changelog required if ALL staged files match). They
 decide only whether an entry is REQUIRED — attaching an existing matching entry
 (Step 5) is always allowed, exempt paths or not:
-- `.claude/`, `.claude-plugin/`, `.github/`, `.cursor/`, `.vscode/`, `.gstack/`
-- `docs/`, `scripts/`, `tests/`, `dct/skills/`, `test_*.py`, `conftest.py`
-- `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `README.md`, `LICENSE*`
-- `changelog.md`, `CHANGELOG*`, `.gitignore`
-- Config files: `pyproject.toml`, `Cargo.toml`, `package.json`, `biome.json`, `tsconfig*.json`
+- `.claude/`, `.github/`, `.cursor/`, `.vscode/`, `.gstack/`
+- `docs/`, `scripts/`, `tests/`, `test_*` at the repository root, `conftest.py`
+- `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, `README.md`, `LICENSE*`
+- `changelog*`, `CHANGELOG*`, `VERSION`, `.gitignore`
+- Config files: `pyproject.toml`, `Cargo.toml`, `package.json`, `biome.json`, `Dockerfile*`, `docker-compose*`
 
 **Paths that look like a secret** — ONE predicate, shared with `{{host.skill-prefix}}release`:
 the `secret_like` list of `dct clog candidates --json` (`{path, staged,
@@ -152,7 +152,8 @@ schema `docs/release-workflow.md`):
    HEAD no row is confirmed: this checkout's candidates remain uncertain.
    Client rows from another branch remain `other_branch`, never a confirmed
    list of every branch. Exclude `already_proven` ids under the same release
-   range, trailer, revert and squash rules described above; disclose an
+   range, trailer, revert and squash rules of "Changelog proof: trailers and
+   range" (Tool discovery); disclose an
    approximate or unverifiable range, never treat the raw list as proof.
    Then apply Steps 2–5 below: compare the complete staged diff and obtain
    consent before confirming an uncertain row against the actual checkout.
@@ -221,7 +222,7 @@ dialog. NEVER commit without the owner's "Commit" on this screen.
 - Not a dct project (no row): nothing can be stored — `Co-Authored-By` by
   default, never a session link.
 
-{{shared.identity}}
+{{host.identity}}
 
 "Change" can drop or add a trailer for this one commit; the stored preference
 changes only through `dct project trailers`.

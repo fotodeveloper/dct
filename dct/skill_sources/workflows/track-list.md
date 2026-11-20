@@ -8,7 +8,7 @@ items are hidden unless explicitly requested.
 
 {{host.delegation}}
 
-A single project/filter or id lookup runs directly. Large cross-project aggregation/hotspot or cross-source analysis may benefit from authorized delegation; the same explicit project filters and read contract apply. Return a concise summary with counts/limits rather than dumping rows.
+Run the reads directly, cross-project ones included. When the user asks for delegation, the same explicit project filters and read contract apply, and the delegate returns a concise summary with counts and limits.
 
 ## Workflow
 
@@ -79,7 +79,7 @@ Component analysis may trigger when rows.length ≥ 20 AND at least one componen
 
 If no source_file on items, skip this section.
 
-### Step 5: Cross-project summary (only when no project filter)
+### Step 5: Cross-project summary (only for an explicit cross-project request)
 
 After merging the explicit per-project queries for a cross-project request, prepend a summary line:
 
@@ -87,7 +87,7 @@ After merging the explicit per-project queries for a cross-project request, prep
 Cross-project: 37 open items in 4 projects (proj-a: 13, proj-b: 8, proj-c: 9, proj-d: 7)
 ```
 
-Then show **top 3 priorities cross-project**, skipping detailed rows (use authorized delegation for full listings when supported).
+Then show **top 3 priorities cross-project**, skipping detailed rows; a project's full listing is `{{host.skill-prefix}}track-list <slug>`.
 
 ### Step 6: Final summary line
 
@@ -111,7 +111,7 @@ Showing 13 open items in dct. Use {{host.skill-prefix}}track-list --include-reso
 ## Rules
 
 {{shared.language}}
-- **Always parse with ID normalization regex**. Do not reject `#42` because of the hash sign.
+- **Always parse with ID normalization regex**.
 - **Default hides resolved** — do not surprise the user with closed items unless they ask.
 - Delegate only when authorized and available; otherwise perform the same explicit project reads directly.
 - **`cp` column is authoritative** — do not re-query per-item to compute progress (N+1).

@@ -1,7 +1,7 @@
 # {{host.skill-prefix}}handoff — Session Handoff
 
-Finalize a coding session by (a) marking which items belong to the next sprint
-and (b) optionally writing a prompt for the next session to pick up.
+Finalize a coding session by writing a prompt for the next session to pick up.
+The sprint stays as it is unless the user changes it in the draft.
 
 {{shared.discovery}}
 

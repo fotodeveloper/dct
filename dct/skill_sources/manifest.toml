@@ -47,7 +47,7 @@ entry_tool = "dct doctor"
 [[skills]]
 name = "handoff"
 short_description = "Prepare a reviewed handoff for the next session"
-description = "[dct] End-of-session workflow — flag next-sprint items and leave a handoff prompt. Use when: \"handoff\", \"end session\", \"wrap up\" — in any language."
+description = "[dct] End-of-session workflow — leave a handoff prompt for the next session; the sprint stays as it is unless changed. Use when: \"handoff\", \"end session\", \"wrap up\" — in any language."
 explicit_only = false
 body = "workflows/handoff.md"
 entry_tool = "handoff_work"
