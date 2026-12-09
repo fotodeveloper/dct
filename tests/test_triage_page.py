@@ -865,3 +865,10 @@ def test_division_after_a_call_and_regexes_after_control_heads_run_in_node(tmp_p
     page = build_triage_page(_export(), _with(code), topic=REGEX_BREAKER)
     assert _run_in_node(tmp_path, page, "process.stdout.write(JSON.stringify([q1, hits, D]));") \
         == [3, 2, REGEX_BREAKER]
+
+
+def test_a_page_built_from_the_shipped_template_starts_with_the_html_doctype():
+    """Artifact publishers sniff the first bytes: without the doctype the
+    built file is classified text/plain and refused (#1151)."""
+    page = build_triage_page(_export(), SHIPPED_TEMPLATE.read_text(encoding="utf-8"))
+    assert page.startswith("<!DOCTYPE html>\n")
