@@ -404,19 +404,19 @@ def test_page_refuses_an_existing_out_without_force(monkeypatch, capsys, two_car
     assert out.read_text(encoding="utf-8") == "the published page"
 
     assert _run(monkeypatch, capsys, *argv, "--force")[0] == 0
-    assert "const CARDS = " in out.read_text(encoding="utf-8")
+    assert _page_constant(out.read_text(encoding="utf-8"), "CARDS")
 
 
 def test_a_failed_build_keeps_the_existing_page(monkeypatch, capsys, two_cards, tmp_path):
     broken = tmp_path / "broken.html"
-    broken.write_text(SKELETON.replace("const CARDS = [", "const KARDS = ["), encoding="utf-8")
+    broken.write_text(SKELETON.replace('id="triage-data"', 'id="other-data"'), encoding="utf-8")
     out_dir = tmp_path / "pages"
     out_dir.mkdir()
     out = out_dir / "rev-2.html"
     out.write_bytes(b"old page \xc5\xbc")
     code, _o, err = _run(monkeypatch, capsys, "page", "rev-2", "--project", "proj-a",
                          "--template", str(broken), "--out", str(out), "--force")
-    assert code == 1 and "CARDS" in err
+    assert code == 1 and "triage-data" in err
     assert out.read_bytes() == b"old page \xc5\xbc"
     assert sorted(p.name for p in out_dir.iterdir()) == ["rev-2.html"]  # no temp file left
 
@@ -508,7 +508,7 @@ def test_force_keeps_the_replaced_files_permission_bits(monkeypatch, capsys, two
     out.write_text("old", encoding="utf-8")
     out.chmod(mode)
     assert _page(monkeypatch, capsys, template, out, "--force")[0] == 0
-    assert "const CARDS = " in out.read_text(encoding="utf-8")
+    assert _page_constant(out.read_text(encoding="utf-8"), "CARDS")
     assert _mode(out) == mode  # neither the umask nor the temp file's 0600 leaks in
 
 
@@ -1325,7 +1325,7 @@ def test_out_may_not_take_a_companion_files_name(monkeypatch, capsys, two_cards,
 
 def test_a_failed_build_writes_no_cards_json(monkeypatch, capsys, two_cards, tmp_path, pages):
     broken = tmp_path / "broken.html"
-    broken.write_text(SKELETON.replace("const CARDS = [", "const KARDS = ["), encoding="utf-8")
+    broken.write_text(SKELETON.replace('id="triage-data"', 'id="other-data"'), encoding="utf-8")
     code, _o, _e = _page_into(monkeypatch, capsys, broken, pages / "rev-2.html")
     assert code == 1
     assert list(pages.iterdir()) == []

@@ -166,7 +166,7 @@ def test_triage_page_builds_from_a_current_schema_and_changes_nothing(tmp_path):
     out = _cli(db_path, READ_ONLY_COMMANDS[-1], tmp_path)
     assert out.returncode == 0, out.stdout + out.stderr
     assert "1 cards, closed=no, suggested=none" in out.stdout
-    assert "const CARDS = [" in (tmp_path / "rev-1.html").read_text(encoding="utf-8")
+    assert 'id="triage-data"' in (tmp_path / "rev-1.html").read_text(encoding="utf-8")
     assert _state(db_path) == before
 
 

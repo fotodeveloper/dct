@@ -1,31 +1,29 @@
-"""#930 — the triage page builder (dct/workflows/triage_page.py).
+"""#930 / #931 — the triage page builder (dct/workflows/triage_page.py).
 
-Contract under test (spec #930 §2, §8 K-3 / K-4 / K-5):
-- the three constants CARDS / CLOSED / SUGGESTED are located in the ORIGINAL
-  template, at code level of its <script> (never inside a string, comment,
-  regex literal or HTML comment), exactly one declaration each with a
-  `null` / [...] / {...} initializer ending in `;` — anything else refused;
-  they are replaced by page_constants_json of the export, which reads back
-  exactly (round trip) and holds no `</` or `<!--`;
+Contract under test (spec #930 §2, triage-lanes data contract §8, D7):
+- the page data travels in ONE block, <script type="application/json"
+  id="triage-data">, holding {meta, storageKey, strings, rubric, version,
+  cards, participants, proposals, dependencies, closed, digest} (plus the
+  interim `suggested`), written by page_constants_json: it reads back
+  exactly (round trip) and no value closes the element or opens markup;
+- a template without the block, with two, with a block of another type, or
+  one that still declares the build-filled constants of the JS-constant
+  contract (const CARDS / CLOSED / SUGGESTED / STRINGS = null | [ | {) is
+  refused naming the block;
 - placeholders are validated in the original template only: an unknown one
-  is refused, while ledger data quoting `{{TEMAT}}`, `{{UNKNOWN}}` or
-  `const CLOSED = …` stays literal (inserted data is never re-scanned);
-- metadata is plain text: HTML-escaped in markup (kept as given), JS-string-
-  escaped inside a quoted script string (refused in script code, comments,
-  regex and template literals — K-39), reading back exactly;
-- K-33: inside a script string whitespace and line separators collapse to
-  one space at build time, so the generated decision text keeps a one-line
-  header the parser skips (producer → parser, LF / CRLF / Unicode);
-- STORAGE_KEY = triage-<project slug>-<code slug>-c<cycle id>-v1 (K-34:
-  injective through the cycle id at the end);
-- the page's own generate() (a verbatim copy of the template's, run in
-  node) produces the text decide_findings_from_text reads: skipped cards
-  (K-31) and the prefill line (K-40).
+  is refused, one inside a <script> is refused (scripts read the block),
+  while ledger data quoting `{{TEMAT}}`, `{{UNKNOWN}}` or `const CLOSED = …`
+  stays literal (inserted data is never re-scanned);
+- metadata in markup is HTML-escaped plain text kept as given; meta.topic
+  (the decision-text header) has its whitespace collapsed (K-33);
+- storageKey = triage-<project slug>-<code slug>-c<cycle id>-v1 (K-34);
+- the shipped page's buildDecisionText (run in node from the built page)
+  produces the text decide_findings_from_text reads (K-31, K-40);
 - deterministic defaults (topic, project, context, date, lede).
-The template here is a minimal skeleton of the owner's page (the real one is
-private and not shipped): the same constants, placeholders and generated
-header line, plus deliberate traps (a regex literal with quotes, declaration
-text inside strings and comments, an HTML comment).
+The template here is a minimal skeleton of a page (the owner's page is
+private and not shipped): the block, the placeholders and a script that
+reads the block, plus traps (the block's tag and a declaration quoted in
+an HTML comment).
 """
 
 from __future__ import annotations
@@ -54,50 +52,37 @@ from dct.workflows.triage_page import (
     SHIPPED_TEMPLATE,
     build_triage_page,
     default_lede,
+    no_duplicate_keys,
     storage_key_parts,
+    validate_plain_layer,
 )
-from dct.workflows.triage_strings import strings
+from dct.workflows.triage_strings import fmt, strings
 
 SKELETON = """<!doctype html>
 <meta charset="utf-8">
 <!--
-  Skeleton of the triage page. Fill CARDS; a <script> mentioned here and
-  const CLOSED = 1; in this comment are not code.
+  Skeleton of the triage page. A <script type="application/json" id="triage-data">
+  mentioned here and const CLOSED = null; in this comment are not code.
 -->
 <title>Triage {{TEMAT}}</title>
 <div class="eyebrow">{{PROJEKT}} · {{KONTEKST}} · {{DATA}}</div>
 <h1>Triage {{TEMAT}}</h1>
 <p class="lede">{{LEDE — co było sprawdzane, ile punktów}}</p>
 <!-- optional: <section> sources </section> -->
+<script type="application/json" id="triage-data">{"hint": "{{Tytuł = skutek}}"}</script>
 <script>
 'use strict';
-const STORAGE_KEY = 'triage-{{projekt}}-{{temat}}-v1';
-// null while open; const CLOSED = { … } once decided (a comment, not code)
-const CLOSED = null;
-/* const SUGGESTED = 'block comment'; */
-const SUGGESTED = null;
-const STRINGS = {};
-const NOTE = "const CARDS = []; is only text here";
-const DECISIONS = [
-  { v: 'fix', label: 'Fix teraz' },
-];
-const CARDS = [
-  {
-    id: 'K-1', title: '{{Tytuł = skutek}}', area: '{{plik:linia}}', src: '{{panel | codex}}',
-    S: 2, O: 1, E: 2, K: 'S', origin: 'diff', type: 'correctness',
-    fp: '{{<niezmiennik> naruszany na <granicy>}}', ctx: [ '{{Kontekst; }}' ],
-    opts: [ { k: 'a', rec: true, root: true, t: '{{Wariant [a]}}', why: '{{Dlaczego}}' } ],
-  },
-];
+const DATA = JSON.parse(document.getElementById('triage-data').textContent);
+const CARDS = DATA.cards;
 function escapeHtml(t) { return String(t || '').replace(/[&<>"']/g, function (ch) { return ch; }); }
 function ratio(a, b) { return Math.round(100 * a / b) + '%'; }
-function header(stamp) {
-  return 'Triage {{TEMAT}} ({{projekt}}) — decyzje ownera (' + stamp + '), rubric v2:';
-}
 </script>
 """
 
-HOSTILE = "</script><script>alert(1)</script> <!-- &     {{TEMAT}} const CLOSED = 1;"
+HOSTILE = "</script><script>alert(1)</script> <!-- &     {{TEMAT}} const CLOSED = 1;"
+BLOCK_OPEN = '<script type="application/json" id="triage-data">'
+DATA_KEYS = {"meta", "storageKey", "strings", "rubric", "version", "cards", "participants",
+             "proposals", "dependencies", "closed", "digest", "suggested"}
 
 
 def _export(**over):
@@ -114,14 +99,23 @@ def _export(**over):
     return out
 
 
+def _block(page: str) -> str:
+    """The text of the page's one triage-data block (HTML comments skipped)."""
+    page = re.sub(r"<!--.*?-->", "", page, flags=re.DOTALL)
+    starts = [m.end() for m in re.finditer(re.escape(BLOCK_OPEN), page)]
+    assert len(starts) == 1, len(starts)
+    return page[starts[0]:page.index("</script>", starts[0])]
+
+
+def _data(page: str) -> dict:
+    """The page data as the page reads it: the block text, parsed."""
+    return json.loads(_block(page))
+
+
 def _constant(page: str, name: str):
-    """The value of `const NAME = <json>;` in the built page, parsed back."""
-    starts = [m.end() for m in re.finditer(rf"^const {name} = ", page, re.MULTILINE)] or [
-        m.end() for m in re.finditer(rf"^  const {name} = ", page, re.MULTILINE)]  # shipped page
-    assert len(starts) == 1, (name, len(starts))
-    value, end = json.JSONDecoder().raw_decode(page, starts[0])
-    assert page[end] == ";"
-    return value
+    """`name` (CARDS / CLOSED / SUGGESTED / STRINGS) → that value of the
+    page's triage-data block."""
+    return _data(page)[name.lower()]
 
 
 def _script(page: str) -> str:
@@ -129,35 +123,61 @@ def _script(page: str) -> str:
     return page[start:page.rindex("</script>")]
 
 
-# ── the constants ────────────────────────────────────────────────────────────
+# ── the data block ───────────────────────────────────────────────────────────
 
 
-def test_the_three_constants_carry_the_export_and_read_back_exactly():
+def test_the_block_carries_the_export_and_reads_back_exactly():
+    """A hostile value in a title, a recorded note, a proposal and the topic
+    survives the round trip and never closes the element."""
     export = _export(
-        closed={"date": "2026-10-14", "source": "chat", "rubric": 2, "notes": ["n"],
+        closed={"date": "2026-10-14", "source": "chat", "rubric": 2, "notes": [HOSTILE],
                 "answers": {"K-1": {"dec": "fix", "opt": "a", "note": HOSTILE}}},
         suggested={"by": "Codex", "date": "2026-10-13",
-                   "answers": {"K-1": {"dec": "fix", "opt": "", "note": ""}}},
+                   "answers": {"K-1": {"dec": "fix", "opt": "", "note": HOSTILE}}},
     )
     export["cards"][0]["title"] = HOSTILE
-    page = build_triage_page(export, SKELETON)
-    assert _constant(page, "CARDS") == export["cards"]
-    assert _constant(page, "CLOSED") == export["closed"]
-    assert _constant(page, "SUGGESTED") == export["suggested"]
-
-
-def test_absent_closed_and_suggested_are_null():
-    page = build_triage_page(_export(), SKELETON)
-    assert _constant(page, "CLOSED") is None and _constant(page, "SUGGESTED") is None
-
-
-def test_hostile_data_cannot_close_the_script_or_open_markup():
-    export = _export()
     export["cards"][0]["ctx"] = [HOSTILE]
-    page = build_triage_page(export, SKELETON)
-    script = _script(page)
-    assert "</" not in script and "<!--" not in script
+    page = build_triage_page(export, SKELETON, topic=HOSTILE)
+    data = _data(page)
+    assert data["cards"] == export["cards"]
+    assert data["closed"] == export["closed"]
+    assert data["suggested"] == export["suggested"]
+    assert data["meta"] == {"topic": " ".join(HOSTILE.split()), "project": "proj-a"}
+    assert "<" not in _block(page) and ">" not in _block(page)
     assert page.count("</script>") == SKELETON.count("</script>")
+
+
+def test_the_block_holds_exactly_the_page_data_keys():
+    data = _data(build_triage_page(_export(), SKELETON))
+    assert set(data) == DATA_KEYS
+    assert data["storageKey"] == "triage-proj-a-rev-1-c7-v1"
+    assert data["rubric"] == 2
+    assert data["strings"] == strings("pl")
+
+
+def test_keys_a_version_1_export_lacks_are_null():
+    data = _data(build_triage_page(_export(), SKELETON))
+    for key in ("version", "participants", "proposals", "dependencies", "closed", "digest",
+                "suggested"):
+        assert data[key] is None, key
+
+
+def test_version_2_keys_pass_through_unchanged():
+    extra = {"version": 2, "digest": "ab" * 32,
+             "participants": [{"id": 1, "label": "me", "role": "coordinator",
+                               "withdrawn": False}],
+             "proposals": {"K-1": [{"by": "me", "role": "coordinator",
+                                    "baseline": {"dec": "fix", "opt": "a"}}]},
+             "dependencies": [{"first": "K-1", "opt": "a", "then": "K-2", "effect": "moot",
+                               "why": HOSTILE, "text": "t"}]}
+    data = _data(build_triage_page(_export(**extra), SKELETON))
+    for key, value in extra.items():
+        assert data[key] == value, key
+
+
+def test_the_rubric_is_the_cycles():
+    data = _data(build_triage_page(_export(cycle={"rubric_version": 3}), SKELETON))
+    assert data["rubric"] == 3
 
 
 def test_ledger_text_quoting_placeholders_or_declarations_stays_literal():
@@ -168,21 +188,31 @@ def test_ledger_text_quoting_placeholders_or_declarations_stays_literal():
     export["cards"][0]["title"] = "{{TEMAT}} {{UNKNOWN}} {{LEDE x}}"
     export["cards"][0]["why"] = "const CLOSED = null; const CARDS = [];"
     page = build_triage_page(export, SKELETON, topic="REPLACED")
-    assert _constant(page, "CARDS")[0]["title"] == "{{TEMAT}} {{UNKNOWN}} {{LEDE x}}"
-    assert _constant(page, "CARDS")[0]["why"] == "const CLOSED = null; const CARDS = [];"
+    assert _data(page)["cards"][0]["title"] == "{{TEMAT}} {{UNKNOWN}} {{LEDE x}}"
+    assert _data(page)["cards"][0]["why"] == "const CLOSED = null; const CARDS = [];"
 
 
-def test_text_around_the_declarations_is_kept_verbatim():
+def test_the_templates_block_text_is_replaced_whole():
+    """The template's own block text (hints, placeholders) is neither
+    validated nor left in the page."""
     page = build_triage_page(_export(), SKELETON)
-    for kept in ("const CLOSED = 1; in this comment are not code",
-                 "// null while open; const CLOSED = { … } once decided",
-                 "/* const SUGGESTED = 'block comment'; */",
-                 'const NOTE = "const CARDS = []; is only text here";',
+    assert "Tytuł = skutek" not in page
+    assert "{{" not in page
+
+
+def test_text_around_the_block_is_kept_verbatim():
+    page = build_triage_page(_export(), SKELETON)
+    for kept in ("const CLOSED = null; in this comment are not code",
+                 'A <script type="application/json" id="triage-data">\n  mentioned here',
+                 "const DATA = JSON.parse(document.getElementById('triage-data').textContent);",
+                 "const CARDS = DATA.cards;",
                  "replace(/[&<>\"']/g", "Math.round(100 * a / b)"):
         assert kept in page, kept
 
 
 # ── refusals: the template ───────────────────────────────────────────────────
+
+_BLOCK_LINE = BLOCK_OPEN + '{"hint": "{{Tytuł = skutek}}"}</script>\n'
 
 
 def _without(text: str, needle: str, replacement: str = "") -> str:
@@ -191,34 +221,18 @@ def _without(text: str, needle: str, replacement: str = "") -> str:
 
 
 @pytest.mark.parametrize(("template", "match"), [
-    (_without(SKELETON, "const CLOSED = null;\n"), "no 'const CLOSED"),
-    (_without(SKELETON, "const SUGGESTED = null;\n"), "no 'const SUGGESTED"),
-    (SKELETON.replace("const CARDS = [\n", "const CARDZ = [\n", 1), "no 'const CARDS"),
-    # only mentioned inside a string / comment → not a declaration
-    (_without(SKELETON, "const CLOSED = null;\n",
-              "const X = 'const CLOSED = null;';\n"), "no 'const CLOSED"),
-    (SKELETON.replace("<script>\n'use", "<!-- <script>\n'use", 1).replace(
-        "</script>\n", "</script> -->\n", 1), "no 'const"),
-    (SKELETON.replace("const SUGGESTED = null;", "const SUGGESTED = null;\nconst SUGGESTED = {};", 1),
-     "'const SUGGESTED' is declared 2 times"),
-    (SKELETON + "<script>const CLOSED = null;</script>\n", "'const CLOSED' is declared 2 times"),
-    (SKELETON.replace("const CLOSED = null;", "const CLOSED = makeClosed();", 1),
-     "const CLOSED: unsupported initializer"),
-    (SKELETON.replace("const CLOSED = null;", "const CLOSED = 'null';", 1),
-     "const CLOSED: unsupported initializer"),
-    (SKELETON.replace("const CLOSED = null;", "const CLOSED = nullish;", 1),
-     "const CLOSED: unsupported initializer"),
-    (SKELETON.replace("const CLOSED = null;", "const CLOSED = null", 1),
-     "const CLOSED: its initializer must end with ';'"),
-    (SKELETON.replace("const CLOSED = null;", "const CLOSED = { a: [1 };", 1),
-     "unbalanced"),
-    (SKELETON.replace("];\nfunction escapeHtml", "\nfunction escapeHtml", 1),
-     "const CARDS"),
-    (SKELETON.replace("const NOTE = \"const", "const NOTE = \"\nconst", 1),
-     "never closed on its line"),
-    (SKELETON.replace("/* const SUGGESTED", "/* const SUGGESTED */ /*", 1).replace(
-        "comment'; */", "comment';", 1), "never closed"),
-    (SKELETON.replace("</script>", "", 1), "<script> element is never closed"),
+    (_without(SKELETON, _BLOCK_LINE), "no <script type=\"application/json\" id=\"triage-data\">"),
+    # mentioned only inside an HTML comment → not a block
+    (_without(SKELETON, _BLOCK_LINE, f"<!-- {_BLOCK_LINE} -->\n"), "no <script type="),
+    (_without(SKELETON, _BLOCK_LINE, _BLOCK_LINE * 2), "triage-data.* 2 times"),
+    (SKELETON + "<script id='triage-data' type='application/json'>{}</script>\n",
+     "triage-data.* 2 times"),
+    (_without(SKELETON, _BLOCK_LINE, '<script id="triage-data">{}</script>\n'),
+     r'type="application/json".*got type=\'\''),
+    (_without(SKELETON, _BLOCK_LINE,
+              '<script type="text/javascript" id="triage-data">{}</script>\n'),
+     "got type='text/javascript'"),
+    (SKELETON.replace("</script>\n", "", 2), "<script> element is never closed"),
     (SKELETON.replace("<!-- optional: <section> sources </section> -->", "<!-- optional", 1),
      "HTML comment is never closed"),
 ])
@@ -227,208 +241,72 @@ def test_a_template_outside_the_contract_is_refused(template, match):
         build_triage_page(_export(), template)
 
 
-@pytest.mark.parametrize(("template", "match"), [
-    (SKELETON.replace("{{DATA}}", "{{DATUM}}", 1), "unknown placeholder '{{DATUM}}'"),
-    (SKELETON.replace("{{KONTEKST}}", "{{ TEMAT }}", 1), "unknown placeholder '{{ TEMAT }}'"),
-    (SKELETON.replace("'use strict';", "'use strict'; const Q = '{{x}}';", 1),
-     "unknown placeholder '{{x}}'"),
-    (SKELETON.replace("{{LEDE", "{{LEDEX", 1), "unknown placeholder '{{LEDEX"),
-    (SKELETON.replace("'use strict';", "'use strict'; const T = {{TEMAT}};", 1),
-     "sits in script code"),
-    # K-39: only a quoted string literal is a supported position — a value
-    # in a regex (`/{{TEMAT}}/` with "a/b" gives `const rx = /a/b/`) or a
-    # template literal would change the code; a comment is no string either
-    (SKELETON.replace("'use strict';", "'use strict'; const rx = /{{TEMAT}}/;", 1),
-     "sits in a regex or template literal"),
-    (SKELETON.replace("'use strict';", "'use strict'; const rx = /[{{TEMAT}}]+/g;", 1),
-     "sits in a regex or template literal"),
-    (SKELETON.replace("'use strict';", "'use strict'; const t = `{{TEMAT}}`;", 1),
-     "sits in a regex or template literal"),
-    (SKELETON.replace("'use strict';", "'use strict'; const t = `${1} {{PROJEKT}}`;", 1),
-     r"line 13: a template literal holds a '\$\{' substitution"),
-    (SKELETON.replace("'use strict';", "'use strict'; // {{TEMAT}}", 1),
-     "sits in script code or a comment"),
-    (SKELETON.replace("'use strict';", "'use strict'; /* {{DATA}} */", 1),
-     "sits in script code or a comment"),
+@pytest.mark.parametrize("declaration", [
+    "const CARDS = [];", "const CLOSED = null;", "const SUGGESTED = null;",
+    "const STRINGS = {};", "const  CARDS=[\n];",
 ])
-def test_an_unknown_or_misplaced_placeholder_is_refused(template, match):
-    with pytest.raises(ValueError, match=re.escape(match) if "{{" in match else match):
+def test_a_template_declaring_a_build_filled_constant_is_refused_naming_the_block(declaration):
+    """D7: a page written for the JS-constant transport would read its old
+    constants and never the block — refused, with the way out."""
+    template = SKELETON.replace("const CARDS = DATA.cards;", declaration, 1)
+    with pytest.raises(ValueError, match=r"const .*triage-data.*\[triage\] template.*--template"):
         build_triage_page(_export(), template)
 
 
-# ── regex or division: the token before a `/` (K-42 / K-43) ────────────────
+def test_the_declaration_search_is_plain_text_and_also_refuses_a_quoted_one():
+    """No lexer: the search does not tell code from a JS string or comment,
+    so a declaration quoted in a script refuses the template too."""
+    template = SKELETON.replace("'use strict';", "'use strict'; // const CLOSED = null;", 1)
+    with pytest.raises(ValueError, match="const CLOSED"):
+        build_triage_page(_export(), template)
 
 
-def _with(code: str) -> str:
-    return SKELETON.replace("'use strict';", "'use strict'; " + code, 1)
+def test_a_constant_named_like_the_old_ones_but_read_from_the_block_builds():
+    page = build_triage_page(_export(), SKELETON.replace(
+        "const CARDS = DATA.cards;",
+        "const CARDS = DATA.cards; const CLOSED = DATA.closed; const STRINGS = DATA.strings;", 1))
+    assert "const CLOSED = DATA.closed;" in page
 
 
-# The reviewer's probe (K-42): a `)` closing an `if (…)` head is followed by
-# a statement, so `/x'{{TEMAT}}'/` is a regex — it was read as division
-# and its quotes as a string, and the topic `a/ + alert(1) + /b` closed the
-# regex and ran code.
-PROBE = _with("const ok=(function(){ if (true) /x'{{TEMAT}}'/.test('y'); return 1; })();")
-
-
-@pytest.mark.parametrize("topic", ["a/ + alert(1) + /b", "innocent"])
-def test_a_placeholder_in_a_regex_after_a_control_head_is_refused_for_any_topic(topic):
-    with pytest.raises(ValueError, match="sits in a regex or template literal"):
-        build_triage_page(_export(), PROBE, topic=topic)
-
-
-@pytest.mark.parametrize("head", [
-    "if (x)", "while (x)", "for (;;)", "for (const k of [1])", "with (o)",
-    "for await (const k of g)", "if ((x))", "if (f(x))", "if (x) {} else",
-    "do x(); while (x)",
+@pytest.mark.parametrize(("template", "match"), [
+    (SKELETON.replace("{{DATA}}", "{{DATUM}}", 1), "unknown placeholder '{{DATUM}}'"),
+    (SKELETON.replace("{{KONTEKST}}", "{{ TEMAT }}", 1), "unknown placeholder '{{ TEMAT }}'"),
+    (SKELETON.replace("{{LEDE", "{{LEDEX", 1), "unknown placeholder '{{LEDEX"),
+    (SKELETON.replace("'use strict';", "'use strict'; const T = '{{TEMAT}}';", 1),
+     "placeholder '{{TEMAT}}' sits inside a <script>"),
+    (SKELETON.replace("'use strict';", "'use strict'; // {{DATA}}", 1),
+     "placeholder '{{DATA}}' sits inside a <script>"),
+    (SKELETON.replace("'use strict';", "'use strict'; const Q = '{{x}}';", 1),
+     "placeholder '{{x}}' sits inside a <script>"),
 ])
-def test_every_control_head_is_followed_by_a_regex(head):
-    with pytest.raises(ValueError, match="sits in a regex or template literal"):
-        build_triage_page(_export(), _with(f"{head} /'{{{{TEMAT}}}}'/.test(s);"))
-
-
-@pytest.mark.parametrize("code", [
-    "const q = (4) / 2; const D = '{{TEMAT}}';",
-    "const q = f(1) / g('/') / 2; const D = '{{TEMAT}}';",
-    "const q = o.if(1) / 2; const D = '{{TEMAT}}';",  # a property named `if`
-    "const q = a[0] / 2 / x; const D = '{{TEMAT}}';",
-    "const q = (a) / '{{TEMAT}}' / 2;",  # division: the quotes are a string
-])
-def test_division_after_a_call_or_a_grouping_still_builds(code):
-    page = build_triage_page(_export(), _with(code), topic="a/b")
-    assert "a\\u002fb" in page
-
-
-@pytest.mark.parametrize(("code", "line"), [
-    ("const q = {} / 2;", 13),
-    ("if (x) {}\n/re/.test(s);", 14),
-    ("const q = a./x/;", 13),
-])
-def test_a_slash_the_scan_cannot_classify_is_refused_naming_its_line(code, line):
-    with pytest.raises(ValueError, match=rf"line {line}: cannot tell whether the '/'"):
-        build_triage_page(_export(), _with(code))
-
-
-# K-46: `of`, `await` and `yield` are keywords in some positions and plain
-# identifiers in others, so a `/` after one may start a regex or divide. The
-# reviewer's probe: `of / 2; var s = "/` was read as a regex, the `"` after
-# it opened a "string" around `{{TEMAT}}` — which sits in code — and the
-# topic `globalThis.PWNED=1` ran.
-OF_PROBE = _with('var of = 4; var z = of / 2; var s = "/"; foo({{TEMAT}}); // "')
-
-
-@pytest.mark.parametrize("topic", ["globalThis.PWNED=1", "innocent"])
-def test_a_slash_after_of_is_refused_for_any_topic(topic):
-    with pytest.raises(ValueError, match=r"line 13: cannot tell whether the '/' after 'of'"):
-        build_triage_page(_export(), OF_PROBE, topic=topic)
-
-
-@pytest.mark.parametrize(("code", "after"), [
-    ("var z = await / 2;", "await"),
-    ("var z = yield / 2;", "yield"),
-    ("for (const x of /re/.source) f(x);", "of"),  # the keyword: refused all the same
-    ("var of = 4; var z = of++ / 2;", r"of\+\+"),  # through the postfix path
-    ("var z = await-- / 2;", "await--"),
-    ("var z = yield /* c */ ++ / 2;", r"yield\+\+"),
-])
-def test_a_slash_after_a_word_that_may_be_an_identifier_is_refused(code, after):
-    with pytest.raises(ValueError, match=rf"line 13: cannot tell whether the '/' after '{after}'"):
-        build_triage_page(_export(), _with(code + " const D = '{{TEMAT}}';"))
-
-
-@pytest.mark.parametrize("code", [
-    # Division: read as a regex, `/ 2; const s = '/` would end the literal
-    # and `{{TEMAT}}` would sit in code.
-    "const q = o.of / 2; const s = '/'; const D = '{{TEMAT}}';",
-    "const q = o.await++ / 2; const s = '/'; const D = '{{TEMAT}}';",
-    # A regex: read as division, `'/; const D = '` would be the string.
-    "function f() { return /'/; } const D = '{{TEMAT}}';",
-    "const t = typeof /'/; const D = '{{TEMAT}}';",
-    "of\n++/'/.lastIndex; const D = '{{TEMAT}}';",  # ASI: `of; ++/'/…`
-])
-def test_a_property_named_of_divides_and_real_keywords_still_start_a_regex(code):
-    page = build_triage_page(_export(), _with(code), topic="a/b")
-    assert "a\\u002fb" in page
-
-
-# K-47: the scan does not follow the code of a `${…}` substitution — the
-# reviewer's probe: the backtick inside `${"`"}` ended the literal early,
-# `{{TEMAT}}` became a "string" and the topic `globalThis.PWNED=1` ran.
-TEMPLATE_PROBE = _with('const t = `${"`"}`; foo({{TEMAT}}); // "')
-
-
-@pytest.mark.parametrize("topic", ["globalThis.PWNED=1", "innocent"])
-def test_a_template_literal_with_a_substitution_is_refused_for_any_topic(topic):
-    with pytest.raises(ValueError, match=r"line 13: a template literal holds a '\$\{' substitution"):
-        build_triage_page(_export(), TEMPLATE_PROBE, topic=topic)
-
-
-@pytest.mark.parametrize(("code", "line"), [
-    ("const t = `${x}`;", 13),
-    ("const t = `a\n b ${x}`;", 14),
-    ("const t = `\\\\${x}`;", 13),  # `\\${`: the backslash is escaped, `${` is not
-    ("const t = `\\${a} ${b}`;", 13),  # the second one is real
-])
-def test_an_unescaped_substitution_is_refused_naming_its_line(code, line):
-    with pytest.raises(ValueError, match=rf"line {line}: a template literal holds a '\$\{{' substitution"):
-        build_triage_page(_export(), _with(code + " const D = '{{TEMAT}}';"))
-
-
-@pytest.mark.parametrize("code", [
-    "const t = `'`;",  # a plain template literal: its quote is no string
-    "const t = `a\n'b' $ {x} $`;",
-    "const t = `\\${'`;",  # `\${` is plain text
-    "const t = `$\\{'`;",
-])
-def test_a_template_literal_without_a_substitution_still_builds(code):
-    page = build_triage_page(_export(), _with(code + " const D = '{{TEMAT}}';"), topic="a/b")
-    assert "a\\u002fb" in page
-
-
-def test_an_unbalanced_closing_paren_is_refused_naming_its_line():
-    with pytest.raises(ValueError, match=r"line 13: unbalanced '\)'"):
-        build_triage_page(_export(), _with("x()); const D = '{{TEMAT}}';"))
-
-
-# K-43: a postfix ++ / -- (right after an operand, same line) is followed by
-# division; a prefix one (after a line break or an operator) by an operand.
-POSTFIX = [
-    "let i = 6; const q1 = i++ / 2;",
-    "let i = 6; const q1 = i-- / 2;",
-    "let i = 6; const q1 = (i)++ / 2;",
-    "const arr = [6]; const q1 = arr[0]++ / 2;",
-    "let i = 6; const q1 = i /* c */ ++ / 2;",
-]
-
-
-@pytest.mark.parametrize("code", POSTFIX)
-def test_division_after_a_postfix_increment_builds(code):
-    build_triage_page(_export(), _with(code + " const D = '{{TEMAT}}';"))
-
-
-@pytest.mark.parametrize("code", [
-    "let i = 1; const q = i\n++/'{{TEMAT}}'/.lastIndex;",  # ASI: `i; ++/…/`
-    "let i = 1; const q = i /*\n*/ ++/'{{TEMAT}}'/.lastIndex;",  # a comment's line break
-    "const q = 1 + ++/'{{TEMAT}}'/.lastIndex;",  # prefix after an operator
-    "const q = + +/'{{TEMAT}}'/.source.length;",  # two unary operators
-    "let a = 1; const q = a +++/'{{TEMAT}}'/.lastIndex;",  # `a ++ +`, then a regex
-])
-def test_a_prefix_increment_or_unary_operators_are_followed_by_a_regex(code):
-    with pytest.raises(ValueError, match="sits in a regex or template literal"):
-        build_triage_page(_export(), _with(code))
-
-
-def test_placeholders_inside_the_cards_example_are_replaced_with_it():
-    """The template's example CARDS hold {{…}} hints; the whole declaration
-    is replaced, so they are neither validated nor left in the page."""
-    page = build_triage_page(_export(), SKELETON)
-    assert "{{" not in page.replace(_script(page), "")
-    assert "Tytuł = skutek" not in page
+def test_an_unknown_or_scripted_placeholder_is_refused(template, match):
+    with pytest.raises(ValueError, match=re.escape(match)):
+        build_triage_page(_export(), template)
 
 
 def test_an_export_without_its_cycle_or_cards_is_refused():
     for export in ({}, {"cycle": {}}, {"cards": []}, None):
         with pytest.raises(ValueError, match="export must be"):
             build_triage_page(export, SKELETON)
+
+
+# ── duplicate JSON keys ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("text", [
+    '{"cards": {"K-1": {"title": "a"}, "K-1": {"title": "b"}}}',
+    '{"cards": {"K-1": {"title": "a", "title": "b"}}}',
+])
+def test_a_plain_layer_with_a_duplicate_key_is_refused_naming_it(text):
+    with pytest.raises(ValueError, match=r"^plain: duplicate key '(K-1|title)' in a JSON object$"):
+        validate_plain_layer(text, _export())
+
+
+def test_the_duplicate_key_hook_names_the_key_at_any_depth():
+    assert json.loads('{"a": {"b": 1}, "c": [{"d": 2}]}', object_pairs_hook=no_duplicate_keys) \
+        == {"a": {"b": 1}, "c": [{"d": 2}]}
+    with pytest.raises(ValueError, match=r"duplicate key 'd' in a JSON object"):
+        json.loads('{"c": [{"d": 1, "d": 2}]}', object_pairs_hook=no_duplicate_keys)
 
 
 # ── metadata ─────────────────────────────────────────────────────────────────
@@ -447,49 +325,32 @@ def test_metadata_is_escaped_as_html_text_in_markup():
     assert '<p class="lede">&lt;i&gt;lede&lt;/i&gt;</p>' in page
 
 
-def test_metadata_inside_a_script_string_is_a_js_escape_that_cannot_break_out():
-    page = build_triage_page(_export(), SKELETON, topic=TOPIC)
-    line = next(ln for ln in _script(page).splitlines() if ln.startswith("  return 'Triage"))
-    assert line == (
-        "  return 'Triage Orders \\u003cb\\u003e\\u0026\\u003c\\u002fb\\u003e \\u0022quotes\\u0022 "
-        "\\u0027single\\u0027 \\\\ back \\u0024x \\u0060tick\\u0060 line2 (proj-a) "
-        "— decyzje ownera (' + stamp + '), rubric v2:';")
+def test_the_meta_topic_reads_back_exactly_with_its_whitespace_collapsed():
+    meta = _data(build_triage_page(_export(), SKELETON, topic=TOPIC))["meta"]
+    assert meta == {"topic": " ".join(TOPIC.split()), "project": "proj-a"}
 
 
-def _js_string(literal: str) -> str:
-    """The value of a JS string literal body the builder wrote: its only
-    escapes are \\uXXXX and \\\\, so JSON reads it back exactly."""
-    return json.loads(f'"{literal}"')
+def _header(page: str, stamp: str = "2026-10-14 09:30") -> str:
+    """The header line the page writes: text.header filled from the block."""
+    data = _data(page)
+    return fmt(data["strings"]["text.header"], topic=data["meta"]["topic"],
+               project=data["meta"]["project"], stamp=stamp, rubric=data["rubric"])
 
 
-def test_a_double_quoted_script_string_is_supported_and_reads_back():
-    template = SKELETON.replace("'use strict';", "'use strict'; const D = \"[{{DATA}}]\";", 1)
-    page = build_triage_page(_export(), template, date="it's \"x\" </script>")
-    literal = re.search(r'const D = "([^"]*)";', page).group(1)
-    assert _js_string(literal) == "[it's \"x\" </script>]"
-
-
-def _generated_header(page: str, stamp: str = "2026-10-14 09:30") -> str:
-    """What the page's header(stamp) returns: its two string literals
-    around the stamp, read back as JS would."""
-    m = re.search(r"return '((?:[^'\\]|\\.)*)' \+ stamp \+ '((?:[^'\\]|\\.)*)';", page)
-    return _js_string(m.group(1)) + stamp + _js_string(m.group(2))
-
-
-SEPARATORS = ["\n", "\r\n", "\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c",
+SEPARATORS = ["\n", "\r\n", "\r", " ", " ", "\x85", "\x0b", "\x0c", "\x1c",
               "\t \n  "]
 
 
 @pytest.mark.parametrize("sep", SEPARATORS)
 @pytest.mark.parametrize("via", ["cycle topic", "--topic"])
 def test_a_topic_over_several_lines_gives_a_one_line_header_the_parser_skips(sep, via):
-    """K-33 (b), producer → parser: the header the page generates holds the
-    topic on ONE line, so the pasted text parses; HTML keeps the topic as
-    given and the export (the stored topic) is untouched."""
+    """K-33 (b), producer → parser: the header built from the block holds
+    the topic on ONE line, so the pasted text parses; HTML keeps the topic
+    as given and the export (the stored topic) is untouched."""
     topic = f"review{sep}of X{sep}"
     export = _export(cycle={"topic": topic})
     page = build_triage_page(export, SKELETON, **({"topic": topic} if via == "--topic" else {}))
-    header = _generated_header(page)
+    header = _header(page)
     assert header == "Triage review of X (proj-a) — decyzje ownera (2026-10-14 09:30), rubric v2:"
     assert len(header.splitlines()) == 1
     batch = parse_decision_batch(f"{header}\nK-1: Fix teraz · wariant (a)", cards=export["cards"])
@@ -521,6 +382,7 @@ def test_defaults_come_from_the_export_not_the_clock():
             'Backlog → dct / Odrzuć / Odnotuj / Do dyskusji) należy do ownera.</p>') in page
     english = build_triage_page(_export(cycle={"language": "en"}), SKELETON)
     assert '<p class="lede">1 card · rubric v2 · cycle rev-1. A card' in english
+    assert _data(english)["strings"] == strings("en")
     scoped = build_triage_page(_export(cycle={"scope": "abc..def"}), SKELETON)
     assert '<div class="eyebrow">proj-a · abc..def · 2026-10-12</div>' in scoped
 
@@ -540,11 +402,11 @@ def test_the_default_lede_counts_the_cards(n, noun):
     assert default_lede(export).startswith(f"{n} {noun} · rubric v2 · cykl rev-1. ")
 
 
-# ── STORAGE_KEY (K-5) ────────────────────────────────────────────────────────
+# ── storage key (K-5) ────────────────────────────────────────────────────────
 
 
 def _storage_key(page: str) -> str:
-    return re.search(r"const STORAGE_KEY = '([^']*)';", page).group(1)
+    return _data(page)["storageKey"]
 
 
 def test_the_storage_key_names_project_cycle_id_and_code():
@@ -607,9 +469,9 @@ def test_a_page_built_from_a_real_export_round_trips_the_ledger(engine):
     suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": "fix", "note": HOSTILE}})
     open_page = build_triage_page(export_triage(engine, cycle_id), SKELETON)
     export = export_triage(engine, cycle_id)
-    assert _constant(open_page, "CARDS") == export["cards"]
-    assert _constant(open_page, "SUGGESTED") == export["suggested"]
-    assert _constant(open_page, "CLOSED") is None
+    assert _data(open_page)["cards"] == export["cards"]
+    assert _data(open_page)["suggested"] == export["suggested"]
+    assert _data(open_page)["closed"] is None
     assert _storage_key(open_page) == f"triage-proj-a-rev-1-c{cycle_id}-v1"
 
     decide_findings(engine, cycle_id, {"K-1": {"dec": "fix", "opt": "a", "note": HOSTILE}},
@@ -617,15 +479,16 @@ def test_a_page_built_from_a_real_export_round_trips_the_ledger(engine):
     close_triage(engine, cycle_id, source="chat")
     closed = export_triage(engine, cycle_id)
     closed_page = build_triage_page(closed, SKELETON)
-    assert _constant(closed_page, "CLOSED") == closed["closed"]
-    assert "</" not in _script(closed_page)
+    assert _data(closed_page)["closed"] == closed["closed"]
+    assert "<" not in _block(closed_page)
 
 
 # ── producer → parser: the shipped page's buildDecisionText (node) ──────────
 
 # #991 Q1: the producer under test is the SHIPPED template's own pure
 # buildDecisionText (the region between its <decision-text> markers), run
-# from the built page — never a copy — with the page's own META and STRINGS.
+# from the built page — never a copy — with the meta and strings of the
+# page's own data block.
 
 
 def _region(page: str) -> str:
@@ -640,19 +503,18 @@ def _decision_text(export: dict, answers: dict, tmp_path, *, stamp="2026-10-21 1
     if node is None:
         pytest.skip("node not installed")
     page = build_triage_page(export, SHIPPED_TEMPLATE.read_text(encoding="utf-8"))
-    meta = re.search(r"^\s*const META = .*;$", page, re.MULTILINE)
-    assert meta is not None
+    block = _data(page)
     suggested = (export["suggested"] or {}).get("answers") or {}
     proposals = {k: {"by": a["by"], "note": a["note"] or ""} for k, a in suggested.items()}
     proposers = ", ".join(dict.fromkeys(
         suggested[c["id"]]["by"] for c in export["cards"] if c["id"] in suggested))
     data = {"cards": export["cards"], "answers": answers, "proposals": proposals,
             "proposers": proposers, "proposalsDate": (export["suggested"] or {}).get("date") or "",
-            "strings": _constant(page, "STRINGS"), "rubric": 2, "stamp": stamp}
+            "strings": block["strings"], "rubric": block["rubric"], "stamp": stamp,
+            "topic": block["meta"]["topic"], "project": block["meta"]["project"]}
     script = tmp_path / "decision-text.js"
     script.write_text(
-        _region(page) + "\n" + meta.group(0) + f"\nconst INPUT = {json.dumps(data)};\n"
-        "INPUT.topic = META.topic; INPUT.project = META.project;\n"
+        _region(page) + f"\nconst INPUT = {json.dumps(data)};\n"
         "process.stdout.write(buildDecisionText(INPUT));\n", encoding="utf-8")
     run = subprocess.run([node, str(script)], capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stderr
@@ -777,94 +639,7 @@ class TestGeneratedTextIsDecided:
         assert stored["K-3"] == (None, None, None, None, None)
 
 
-# ── the script still parses and reads back (node) ────────────────────────────
-
-
-@pytest.mark.slow
-def test_the_built_script_parses_and_its_values_read_back_in_node(tmp_path):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node not installed")
-    export = _export()
-    export["cards"][0]["title"] = HOSTILE
-    page = build_triage_page(export, SKELETON, topic=TOPIC)
-    script = tmp_path / "page.js"
-    script.write_text(
-        _script(page) + "\nconsole.log(JSON.stringify("
-        "{cards: CARDS, closed: CLOSED, key: STORAGE_KEY, header: header('S')}));\n",
-        encoding="utf-8")
-    check = subprocess.run([node, "--check", str(script)], capture_output=True, text=True,
-                           check=False)
-    assert check.returncode == 0, check.stderr
-    run = subprocess.run([node, str(script)], capture_output=True, text=True, check=False)
-    assert run.returncode == 0, run.stderr
-    out = json.loads(run.stdout)
-    assert out["cards"] == export["cards"] and out["closed"] is None
-    assert out["key"] == "triage-proj-a-rev-1-c7-v1"
-    one_line = " ".join(TOPIC.split())
-    assert out["header"] == f"Triage {one_line} (proj-a) — decyzje ownera (S), rubric v2:"
-
-
-@pytest.mark.slow
-def test_placeholders_in_both_string_quotes_keep_the_script_valid_in_node(tmp_path):
-    """K-39: a supported position — a '…' or "…" literal — stays valid JS
-    for any value and reads back as the value (whitespace collapsed, K-33)."""
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node not installed")
-    template = SKELETON.replace(
-        "'use strict';", "'use strict'; const D = \"{{TEMAT}}\"; const R = /['\"]/;", 1)
-    page = build_triage_page(_export(), template, topic=HOSTILE + " a/b/ `x` " + TOPIC)
-    script = tmp_path / "page.js"
-    script.write_text(_script(page) + "\nprocess.stdout.write(JSON.stringify(D));\n",
-                      encoding="utf-8")
-    check = subprocess.run([node, "--check", str(script)], capture_output=True, text=True,
-                           check=False)
-    assert check.returncode == 0, check.stderr
-    run = subprocess.run([node, str(script)], capture_output=True, text=True, check=False)
-    assert run.returncode == 0, run.stderr
-    assert json.loads(run.stdout) == " ".join((HOSTILE + " a/b/ `x` " + TOPIC).split())
-
-
-def _run_in_node(tmp_path, page: str, tail: str):
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node not installed")
-    script = tmp_path / "page.js"
-    script.write_text(_script(page) + "\n" + tail + "\n", encoding="utf-8")
-    run = subprocess.run([node, str(script)], capture_output=True, text=True, check=False)
-    assert run.returncode == 0, run.stderr
-    return json.loads(run.stdout)
-
-
-# A topic that would end or reshape a regex if it ever landed in one.
-REGEX_BREAKER = "a/[b]/ + alert(1) + /c] \\/ [x"
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("code", POSTFIX)
-def test_division_after_a_postfix_increment_runs_in_node(tmp_path, code):
-    """K-43: the accepted scripts are what node runs — 6 / 2 — and the
-    string next to them reads back exactly (`/`, `[`, `]` escaped, K-42)."""
-    page = build_triage_page(_export(), _with(code + " const D = '{{TEMAT}}';"),
-                             topic=REGEX_BREAKER)
-    assert _run_in_node(tmp_path, page, "process.stdout.write(JSON.stringify([q1, D]));") == [
-        3, REGEX_BREAKER]
-
-
-@pytest.mark.slow
-def test_division_after_a_call_and_regexes_after_control_heads_run_in_node(tmp_path):
-    """K-42: the scan's classification is node's — a `)` of a call or a
-    grouping divides, a `)` of an if head is followed by a regex — and a
-    string holding `/`, `[`, `]` reads back exactly."""
-    code = ("function f(n) { return n; } let hits = 0;"
-            " const q1 = f(12) / (2) / 2;"
-            " if (true) /x/.test('x') && hits++;"
-            " while (hits < 2) /y/.test('y') && hits++;"
-            " const D = \"{{TEMAT}}\";")
-    page = build_triage_page(_export(), _with(code), topic=REGEX_BREAKER)
-    assert _run_in_node(tmp_path, page, "process.stdout.write(JSON.stringify([q1, hits, D]));") \
-        == [3, 2, REGEX_BREAKER]
+# ── the shipped template ─────────────────────────────────────────────────────
 
 
 def test_a_page_built_from_the_shipped_template_starts_with_the_html_doctype():
@@ -872,3 +647,11 @@ def test_a_page_built_from_the_shipped_template_starts_with_the_html_doctype():
     built file is classified text/plain and refused (#1151)."""
     page = build_triage_page(_export(), SHIPPED_TEMPLATE.read_text(encoding="utf-8"))
     assert page.startswith("<!DOCTYPE html>\n")
+
+
+def test_the_shipped_page_carries_the_export_in_its_block():
+    export = _export()
+    export["cards"][0]["title"] = HOSTILE
+    page = build_triage_page(export, SHIPPED_TEMPLATE.read_text(encoding="utf-8"))
+    assert _data(page)["cards"] == export["cards"]
+    assert "<" not in _block(page)

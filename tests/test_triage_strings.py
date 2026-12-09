@@ -10,8 +10,9 @@ Contract under test (spec docs/superpowers/specs/2026-10-21-default-triage-templ
   decisions, lines may mix languages, the note starts at the EARLIEST note
   separator of any language;
 - the shipped template holds no hard-coded user-visible text (text nodes,
-  aria-label / placeholder / title, CSS content — R-2), reads STRINGS only
-  through tx(), and every text helper escapes a hostile table value (R-1);
+  aria-label / placeholder / title, CSS content — R-2), reads the string
+  table (the data block's `strings`) only through tx(), and every text
+  helper escapes a hostile table value (R-1);
 - the package carries the template and the table (R-6).
 """
 
@@ -333,14 +334,18 @@ def test_the_shipped_template_builds_and_its_script_parses(tmp_path, lang):
     assert check.returncode == 0, check.stderr
 
 
-def test_an_override_without_a_string_slot_is_refused_with_the_upgrade_path():
-    """R-4: a template written before #991 builds no more; the refusal names
-    both ways out."""
-    old = _shipped().replace("  const STRINGS = {};\n", "")
+def test_an_override_written_for_the_js_constants_is_refused_with_the_upgrade_path():
+    """R-4 / #931: a template that still has the build fill its constants
+    (here the shipped page as it was before the data block) builds no more;
+    the refusal names the block and both ways out."""
+    old = (_shipped()
+           .replace('<script type="application/json" id="triage-data">{}</script>\n', "")
+           .replace("const STRINGS = DATA.strings;", "const STRINGS = {};"))
     export = {"cycle": {"id": 1, "project": "p", "code": "c", "topic": "t", "rubric_version": 2,
                         "language": "pl", "opened_at": "2026-10-21"},
               "cards": [], "closed": None, "suggested": None}
-    with pytest.raises(ValueError, match=r"const STRINGS.*\[triage\] template.*--template"):
+    with pytest.raises(ValueError,
+                       match=r"const STRINGS.*triage-data.*\[triage\] template.*--template"):
         build_triage_page(export, old)
 
 

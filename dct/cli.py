@@ -2718,20 +2718,11 @@ def _triage_undecided(seqs) -> str:
     return ", ".join(f"K-{s}" for s in seqs) or "none"
 
 
-def _no_duplicate_json_keys(pairs: list) -> dict:
-    out: dict = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError(f"duplicate key {key!r} in a JSON object")
-        out[key] = value
-    return out
-
-
 def _read_json_file(path: str):
     """The JSON value of `--from-file <file|->` (UTF-8; '-' = stdin), its shape
-    left to the core. A duplicate key at any level is refused: json.loads
-    would keep the last value silently, so the core would validate something
-    other than the file. ValueError naming the source on every refusal."""
+    left to the core. A duplicate key at any level is refused
+    (triage_page.no_duplicate_keys). ValueError naming the source on every
+    refusal."""
     import json
 
     if not path.strip():
@@ -2743,8 +2734,10 @@ def _read_json_file(path: str):
         raise ValueError(f"{source} is not UTF-8 ({exc.reason} at byte {exc.start})") from None
     except OSError as exc:
         raise ValueError(f"cannot read {source}: {exc.strerror or exc}") from None
+    from dct.workflows.triage_page import no_duplicate_keys
+
     try:
-        return json.loads(text, object_pairs_hook=_no_duplicate_json_keys)
+        return json.loads(text, object_pairs_hook=no_duplicate_keys)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{source}: not valid JSON — {exc}") from None
     except ValueError as exc:

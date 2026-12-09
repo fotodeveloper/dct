@@ -4,12 +4,18 @@
 <!--
   TRIAGE PAGE — the template dct ships (dct #991). `dct triage page` fills it from a cycle's
   export; nothing in it is edited by hand. Build slots (dct/workflows/triage_page.py):
-  - Four constants, replaced whole: CARDS (the findings), CLOSED (null while the cycle is open;
-    the owner's recorded answers once closed), SUGGESTED (null unless an agent proposed answers;
-    proposals are never decisions) and STRINGS (the string table of the cycle's language,
-    dct/assets/triage-strings.json).
-  - Placeholders: {{TOPIC}}, {{PROJECT}}, {{CONTEXT}}, {{DATE}}, {{LEDE …}} (plain text) and the
-    STORAGE_KEY slugs {{project}} / {{topic}}.
+  - The data block: the one script element of type application/json with id triage-data. Its
+    text is replaced whole by the page data, a JSON object the script reads once with
+    JSON.parse into DATA: meta { topic on one line, project slug }, storageKey, strings (the
+    string table of the cycle's language, dct/assets/triage-strings.json), rubric (the cycle's
+    rubric version), version, cards (the findings, CARDS), participants, proposals,
+    dependencies, closed (null while the cycle is open; the owner's recorded answers once
+    closed, CLOSED) and digest, each null where the export carries none. Interim until the
+    lane layout is ported: suggested (SUGGESTED; null unless an agent proposed answers;
+    proposals are never decisions). No script declares a constant for the build to fill: dct
+    refuses a template that does.
+  - Placeholders, outside every script: {{TOPIC}}, {{PROJECT}}, {{CONTEXT}}, {{DATE}},
+    {{LEDE …}} (plain text, HTML-escaped).
   TEXT: every user-visible text comes from STRINGS. Static elements name their key in
   data-t (text), data-t-aria (aria-label), data-t-placeholder (placeholder) or data-rich (the
   legend: escaped, then **bold**); the script fills them. Composed texts use tx() (plain text,
@@ -44,7 +50,7 @@
   PLAIN (reading aid): a plain.json published beside the page ({ by, date, cards: { K-n:
   { title, problem, was, fix, opts: { key: text }, codex, amends } } }) adds plain-language
   texts per card, with a side-panel toggle plain / full / both (remembered per viewer under
-  STORAGE_KEY + '-plain'). Plain texts never touch state, the decision text or the constants;
+  STORAGE_KEY + '-plain'). Plain texts never touch state, the decision text or the page data;
   without the file nothing changes.
 -->
 <title>Triage {{TOPIC}}</title>
@@ -277,24 +283,26 @@
   </div>
 </div>
 
+<script type="application/json" id="triage-data">{}</script>
 <script>
 (function () {
   'use strict';
-  const STORAGE_KEY = 'triage-{{project}}-{{topic}}-v1';
-  const RUBRIC_VERSION = 2; // review rubric: fields §1, classes §4
-  const META = { topic: '{{TOPIC}}', project: '{{project}}' };
+  const DATA = JSON.parse(document.getElementById('triage-data').textContent);
+  const STORAGE_KEY = DATA.storageKey;
+  const RUBRIC_VERSION = DATA.rubric; // review rubric: fields §1, classes §4
+  const META = DATA.meta; // { topic: on one line, project: the project slug }
   // null while the triage is open; once closed: { date, source, rubric, notes: [...],
   //   answers: { 'K-1': { dec: 'fix'|'verify'|'backlog'|'reject'|'note'|'discuss', opt: 'a', note: '...' } } }
-  const CLOSED = null;
+  const CLOSED = DATA.closed;
   // null unless an agent prefilled proposals; never decisions:
   // { by, date, answers: { 'K-1': { dec, opt, note, by } } }
-  const SUGGESTED = null;
-  // The string table of the cycle's language (dct/assets/triage-strings.json), filled by dct.
-  const STRINGS = {};
+  const SUGGESTED = DATA.suggested;
+  // The string table of the cycle's language (dct/assets/triage-strings.json).
+  const STRINGS = DATA.strings;
   // One entry per K-n: id, title, area, src, S, O, E, K, origin, type, fp, ctx [paragraphs],
   // opts [{ k, rec, root, t, why }], optional flags conflict / violation / dispute / openDesign,
-  // optional override cls + clsWhy. Filled by dct.
-  const CARDS = [];
+  // optional override cls + clsWhy.
+  const CARDS = DATA.cards;
 
   // <decision-text> — pure: no DOM, storage or clock. Tests run this region from the shipped page.
   const DECISION_KEYS = ['fix', 'verify', 'backlog', 'reject', 'note', 'discuss'];
