@@ -77,6 +77,25 @@ def classify(card: Mapping) -> str:
     return "note"  # 10
 
 
+def baseline_position(effective_class: str, recommended_opt: str | None) -> tuple[str, str | None]:
+    """The coordinator's baseline position on a finding → (decision, opt).
+
+    The decision the effective class (override, else class_rec) recommends,
+    except that a `decide` finding with a recommended option is a fix of that
+    option (the template's coordDec). opt = the recommended option's key, or
+    None when there is none ('' counts as none). Derived, never stored; the
+    page reads it from the export and never derives it again. Raises
+    ValueError on a class outside CLASSES.
+    """
+    if effective_class not in CLASSES:
+        raise ValueError(f"unknown rubric class {effective_class!r}")
+    opt = recommended_opt or None
+    decision = CLASSES[effective_class]["dec"]
+    if effective_class == "decide" and opt is not None:
+        decision = "fix"
+    return decision, opt
+
+
 def priority(card: Mapping, cls: str) -> str:
     """The template's prio(): the dct priority a Backlog / Verify class
     implies ('' for every other class). `cls` is the effective class

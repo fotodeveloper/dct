@@ -158,6 +158,15 @@ dct/workflows/triage.py  — [one impl] Triage findings ledger (#909): cycles,
                            one parser of the page's decision text; writers of
                            an open cycle serialise on its row
                            (db.lock_cycle_row)
+dct/workflows/triage_derive.py — [one impl] Derived values of a triage cycle
+                           (#1146, #1148, pure, no DB): derive() — voices,
+                           positions, complete / agreed and lanes (LANE_ORDER)
+                           over one read snapshot; acting_dependencies() and
+                           moot_cycle() — the moot dependency rule and its
+                           loop check; triage_digest() — the one hash of the
+                           export without its decision data. The
+                           coordinator's baseline is
+                           rubric.baseline_position()
 dct/workflows/triage_strings.py — The triage string table (#991, no DB):
                            loads and validates dct/assets/triage-strings.json
                            (same keys per language, no empty text, no
