@@ -1,25 +1,27 @@
-"""`dct triage export / page / record / suggest / decide / accept / close` — the
-triage CLI (#909, #930, #1140).
+"""`dct triage export / page / record / suggest / verify / deps / annotate /
+withdraw / decide / accept / close` — the triage CLI (#909, #930, #1140,
+triage lanes).
 
 Driven through `cli.main()` on a patched argv (parser wiring + dispatch end to
 end) against the fixture engine (`cli_engine`, project 'proj-a'). Expectations:
-the --json output parses and equals the workflow export; the default output is
-three constant declarations whose values parse as JSON (JSON is valid
-JavaScript, so they paste into the page template) and stay inert inside an
-inline <script> whatever a finding's text holds (K-1); the positional cycle is
-always a code within the project, an id goes through --cycle-id (K-13).
+`export` prints the workflow export as JSON with the texts as recorded (D7: the
+JS constant declarations it printed before match no template any more;
+`--json` stays accepted and changes nothing), `--blind` the blind projection;
+the positional cycle is always a code within the project, an id goes through
+--cycle-id (K-13).
 
 #930: `page` builds the page from the export into a copy of the template
-(test_triage_page.SKELETON) and never loses an existing file; `decide` /
-`accept` / `close` are CLI writers over the same workflow functions as the
-MCP tools; every command shares one addressing matrix (code with the CWD's
-project or --project, --cycle-id, both / neither refused, a digit code is a
-code).
+(test_triage_page.SKELETON), keeps every value inert inside the page's data
+block (K-1), never loses an existing file, prints the digest of the export it
+built from and writes cards.json and cards-blind.json beside it; `decide` /
+`accept` / `close` are CLI writers over the same workflow functions as the MCP
+tools; every command shares one addressing matrix (code with the CWD's project
+or --project, --cycle-id, both / neither refused, a digit code is a code).
 
-#1140: `record` / `suggest` take the MCP tool's own argument from a file (or
-stdin) and hand it to the same core function — the cards equal a core record
-of the same input, and a refused file (bad JSON, a duplicate key, one invalid
-entry, a closed cycle) writes nothing.
+#1140, triage lanes: `record` / `suggest` / `verify` / `deps` / `annotate` take
+the MCP tool's own argument from a file (or stdin) and hand it to the same core
+function — a refused file (bad JSON, a duplicate key, one invalid entry, a
+closed cycle) writes nothing.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ from dct.workflows.triage import (
     open_triage,
     record_findings,
     suggest_findings,
+    verify_finding,
 )
 
 
@@ -56,6 +59,12 @@ def _finding(**over):
             "opts": [{"k": "a", "t": "Row lock", "rec": True, "root": True}]}
     base.update(over)
     return base
+
+
+# _finding()'s class is backlog with option (a) recommended, so the
+# coordinator's baseline is backlog (a): a counter voice proposing the same
+# agrees with it.
+AGREED = {"dec": "backlog", "opt": "a"}
 
 
 @pytest.fixture
@@ -85,17 +94,26 @@ def test_json_output_equals_the_workflow_export(monkeypatch, capsys, cli_engine,
     assert out["closed"]["answers"]["K-1"]["dec"] == "fix"
 
 
-def test_default_output_is_three_parseable_constants(monkeypatch, capsys, cli_engine, cycle):
+def test_default_output_is_the_json_export(monkeypatch, capsys, cli_engine, cycle):
+    """D7: the JS constant declarations match no template any more — the
+    export prints as JSON, and --json is accepted and changes nothing."""
     text = _export(monkeypatch, capsys, "rev-1", "--project", "proj-a")
-    expected = export_triage(cli_engine, cycle)
-    found = {}
-    for name in ("CLOSED", "SUGGESTED", "CARDS"):
-        start = text.index(f"const {name} = ") + len(f"const {name} = ")
-        end = text.index(";\n", start)
-        found[name] = json.loads(text[start:end])
-    assert found == {"CLOSED": expected["closed"], "SUGGESTED": expected["suggested"],
-                     "CARDS": expected["cards"]}
+    assert text == _export(monkeypatch, capsys, "rev-1", "--project", "proj-a", "--json")
+    assert json.loads(text) == json.loads(json.dumps(export_triage(cli_engine, cycle)))
+    assert "const " not in text
     assert "Zażółć gęślą jaźń." in text  # readable, not \\u-escaped
+
+
+def test_blind_output_is_the_blind_projection(monkeypatch, capsys, cli_engine, cycle):
+    suggest_findings(cli_engine, cycle, "Codex", {"K-1": AGREED})
+    verify_finding(cli_engine, cycle, "K-1", "reproduced", "red test", "claude-code",
+                   changes={"E": 3}, reason="a test reproduces it")
+    out = json.loads(_export(monkeypatch, capsys, "rev-1", "--project", "proj-a", "--blind"))
+    assert out == json.loads(json.dumps(export_triage(cli_engine, cycle, blind=True)))
+    assert set(out) == {"cycle", "cards"}
+    assert out["cards"][0]["verified"] == [{"result": "reproduced", "text": "red test",
+                                            "evidence": None}]
+    assert "Codex" not in json.dumps(out) and "claude-code" not in json.dumps(out)
 
 
 def test_cycle_id_is_accepted_with_or_without_project(monkeypatch, capsys, cycle):
@@ -150,7 +168,9 @@ def test_group_without_subcommand_prints_help(monkeypatch, capsys):
     assert "export" in capsys.readouterr().out
 
 
-# ── K-1: the constants are inert inside the page's <script> ─────────────────
+# ── K-1: the texts are inert inside the built page ──────────────────────────
+# The export is data (texts as recorded); the page build is what embeds them,
+# in its one JSON data block (#931).
 
 HOSTILE = {
     "title": "Closes the page: </script><script>alert(1)</script>",
@@ -172,6 +192,13 @@ class _ScriptCounter(HTMLParser):
         self.comments += 1
 
 
+def _structure(html_text: str) -> tuple[list[str], int]:
+    parser = _ScriptCounter()
+    parser.feed(html_text)
+    parser.close()
+    return parser.starts, parser.comments
+
+
 @pytest.fixture
 def hostile_cycle(cli_engine):
     cycle_id = open_triage(cli_engine, "proj-a", "rev-h", "review", "claude-code")["cycle_id"]
@@ -185,40 +212,40 @@ def hostile_cycle(cli_engine):
     return cycle_id
 
 
-def test_hostile_texts_cannot_leave_the_script(monkeypatch, capsys, cli_engine, hostile_cycle):
-    text = _export(monkeypatch, capsys, "rev-h", "--project", "proj-a")
-    assert "</" not in text and "<!--" not in text
-    assert "\u2028" not in text and "\u2029" not in text
+def _hostile_page(monkeypatch, capsys, template, tmp_path) -> str:
+    out = tmp_path / "hostile.html"
+    code, _o, err = _run(monkeypatch, capsys, "page", "rev-h", "--project", "proj-a",
+                         "--template", str(template), "--out", str(out))
+    assert code == 0, err
+    return out.read_text(encoding="utf-8")
 
-    page = _ScriptCounter()
-    page.feed(f"<html><body><script>\n{text}</script></body></html>")
-    page.close()
-    assert page.starts == ["html", "body", "script"] and page.comments == 0
+
+def test_hostile_texts_cannot_leave_the_page_data_block(monkeypatch, capsys, hostile_cycle,
+                                                        template, tmp_path):
+    page = _hostile_page(monkeypatch, capsys, template, tmp_path)
+    assert "\u2028" not in page and "\u2029" not in page
+    assert _structure(page) == _structure(SKELETON)  # no element or comment added
 
 
 def test_hostile_texts_parse_back_to_the_recorded_originals(
-        monkeypatch, capsys, cli_engine, hostile_cycle):
-    text = _export(monkeypatch, capsys, "rev-h", "--project", "proj-a")
+        monkeypatch, capsys, cli_engine, hostile_cycle, template, tmp_path):
+    page = _hostile_page(monkeypatch, capsys, template, tmp_path)
     expected = export_triage(cli_engine, hostile_cycle)
-    found = {}
     for name in ("CLOSED", "SUGGESTED", "CARDS"):
-        start = text.index(f"const {name} = ") + len(f"const {name} = ")
-        end = text.index(";\n", start)
-        found[name] = json.loads(text[start:end])
-    assert found == {"CLOSED": expected["closed"], "SUGGESTED": expected["suggested"],
-                     "CARDS": expected["cards"]}
-    (card,) = found["CARDS"]
+        assert _page_constant(page, name) == expected[name.lower()], name
+    (card,) = _page_constant(page, "CARDS")
     assert card["title"] == HOSTILE["title"] and card["ctx"] == HOSTILE["ctx"]
     assert card["opts"][0]["t"] == HOSTILE["opt"]
-    assert found["CLOSED"]["answers"]["K-1"]["note"] == "</script> verbatim"
+    assert _page_constant(page, "CLOSED")["answers"]["K-1"]["note"] == "</script> verbatim"
 
 
 def test_json_output_keeps_the_texts_as_recorded(monkeypatch, capsys, hostile_cycle):
-    """--json is data, not a page fragment: the owner's condition — no
+    """The export is data, not a page fragment: the owner's condition — no
     literal escape sequences written into the data."""
-    out = json.loads(_export(monkeypatch, capsys, "rev-h", "--project", "proj-a", "--json"))
-    assert out["cards"][0]["title"] == HOSTILE["title"]
-    assert out["closed"]["source"] == "chat </script>"
+    for extra in ((), ("--json",)):
+        out = json.loads(_export(monkeypatch, capsys, "rev-h", "--project", "proj-a", *extra))
+        assert out["cards"][0]["title"] == HOSTILE["title"]
+        assert out["closed"]["source"] == "chat </script>"
 
 
 # ── #930: page / decide / accept / close ─────────────────────────────────────
@@ -230,9 +257,9 @@ OWNER_ARGS = ("--decided-by", "owner", "--source", "chat 2026-10-14")
 
 
 def _digest_args(engine, cycle_id):
-    """`--expected-digest <SUGGESTED.digest>` of the cycle's export now — the
-    page the owner is taken to have seen."""
-    return ("--expected-digest", export_triage(engine, cycle_id)["suggested"]["digest"])
+    """`--expected-digest <digest>` of the cycle's export now — the page the
+    owner is taken to have seen."""
+    return ("--expected-digest", export_triage(engine, cycle_id)["digest"])
 
 
 def _decisions(engine, cycle_id):
@@ -289,17 +316,33 @@ def test_new_subcommands_are_wired():
                                 "--expected-digest", "ab12", *OWNER_ARGS])
     assert (accept.expected_by, accept.expected_digest, accept.overwrite) == (
         "Codex", "ab12", False)
+    assert parser.parse_args(["triage", "accept", "r", "--expected-digest", "ab12",
+                              *OWNER_ARGS]).expected_by is None  # §6.2: optional
+    suggest = parser.parse_args(["triage", "suggest", "r", "--from-file", "-", "--by", "C"])
+    assert suggest.role == "counter"
+    export = parser.parse_args(["triage", "export", "r", "--blind"])
+    assert (export.blind, export.json) == (True, False)
+    withdraw = parser.parse_args(["triage", "withdraw", "r", "--by", "C", "--reason", "x"])
+    assert (withdraw.by, withdraw.reason) == ("C", "x")
 
 
 @pytest.mark.parametrize("argv", [
     ("decide", "--from-text", "-", "--source", "s"),          # --decided-by missing
-    ("accept", "--expected-digest", "d", "--decided-by", "o", "--source", "s"),  # --expected-by
     ("accept", "--expected-by", "C", "--decided-by", "o", "--source", "s"),  # --expected-digest
     ("close",),                                              # --source missing
     ("page",),                                               # --out missing
     ("record",),                                             # --from-file missing
     ("suggest", "--from-file", "-"),                         # --by missing
     ("suggest", "--by", "Codex"),                            # --from-file missing
+    ("suggest", "--from-file", "-", "--by", "C", "--role", "owner"),  # not a role
+    ("verify", "--from-file", "-"),                          # --by missing
+    ("verify", "--by", "C"),                                 # --from-file missing
+    ("deps", "--from-file", "-"),                            # --by missing
+    ("deps", "--by", "C"),                                   # --from-file missing
+    ("annotate", "--from-file", "-"),                        # --by missing
+    ("annotate", "--by", "C"),                               # --from-file missing
+    ("withdraw", "--by", "C"),                               # --reason missing
+    ("withdraw", "--reason", "x"),                           # --by missing
 ])
 def test_required_flags_are_enforced_by_the_parser(argv):
     with pytest.raises(SystemExit) as exc:
@@ -316,11 +359,14 @@ def test_page_writes_the_export_into_the_template(monkeypatch, capsys, cli_engin
     code, stdout, _err = _run(monkeypatch, capsys, "page", "rev-2", "--project", "proj-a",
                               "--template", str(template), "--out", str(out))
     assert code == 0
-    assert stdout.splitlines() == [f"{out}: 2 cards, closed=no, suggested=none",
-                                   f"{tmp_path / 'cards.json'}: cards export, 2 cards"]
-    page = out.read_text(encoding="utf-8")
     expected = export_triage(cli_engine, two_cards)
+    assert stdout.splitlines() == [
+        f"{out}: 2 cards, closed=no, digest={expected['digest']}",
+        f"{tmp_path / 'cards.json'}: cards export, 2 cards",
+        f"{tmp_path / 'cards-blind.json'}: blind export, 2 cards"]
+    page = out.read_text(encoding="utf-8")
     assert _page_constant(page, "CARDS") == expected["cards"]
+    assert _page_constant(page, "DIGEST") == expected["digest"]
     assert _page_constant(page, "CLOSED") is None and _page_constant(page, "SUGGESTED") is None
     assert "<title>Triage review two</title>" in page
     assert f"triage-proj-a-rev-2-c{two_cards}-v1" in page  # K-34
@@ -338,8 +384,8 @@ def test_page_metadata_flags_override_the_defaults(monkeypatch, capsys, two_card
     assert "ctx-x" in page and '<p class="lede">My lede</p>' in page
 
 
-def test_page_reports_a_closed_cycle_and_the_proposer(monkeypatch, capsys, cli_engine,
-                                                      two_cards, template, tmp_path):
+def test_page_reports_a_closed_cycle_and_its_digest(monkeypatch, capsys, cli_engine,
+                                                    two_cards, template, tmp_path):
     suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
     decide_findings(cli_engine, two_cards, {"K-1": {"dec": "fix"}, "K-2": {"dec": "note"}},
                     decided_by="owner", decision_source="chat")
@@ -348,9 +394,8 @@ def test_page_reports_a_closed_cycle_and_the_proposer(monkeypatch, capsys, cli_e
     code, stdout, _e = _run(monkeypatch, capsys, "page", "--cycle-id", str(two_cards),
                             "--template", str(template), "--out", str(out))
     assert code == 0
-    digest = export_triage(cli_engine, two_cards)["suggested"]["digest"]
-    assert stdout.splitlines()[0].endswith(
-        f"2 cards, closed=yes, suggested=Codex, digest={digest}")
+    digest = export_triage(cli_engine, two_cards)["digest"]
+    assert stdout.splitlines()[0].endswith(f"2 cards, closed=yes, digest={digest}")
     assert _page_constant(out.read_text(encoding="utf-8"), "CLOSED")["source"] == \
         "chat 2026-10-14"
 
@@ -450,7 +495,8 @@ def test_page_into_a_directory_uses_a_safe_file_name(monkeypatch, capsys, cli_en
     code, stdout, _e = _run(monkeypatch, capsys, "page", "--cycle-id", str(cycle_id),
                             "--template", str(template), "--out", str(out_dir))
     assert code == 0
-    assert sorted(p.name for p in out_dir.iterdir()) == ["-rev-2--.html", "cards.json"]
+    assert sorted(p.name for p in out_dir.iterdir()) == [
+        "-rev-2--.html", "cards-blind.json", "cards.json"]
     assert stdout.startswith(str(out_dir / "-rev-2--.html"))
 
 
@@ -665,25 +711,39 @@ def test_decide_on_a_closed_cycle_is_refused(monkeypatch, capsys, cli_engine, tw
 
 
 # ── accept ───────────────────────────────────────────────────────────────────
+# §6.2: only findings every voice agrees on are accepted, and only from the
+# digest of the page the owner saw.
 
 
-def test_accept_takes_the_proposals_and_reports_the_rest(monkeypatch, capsys, cli_engine,
-                                                         two_cards):
-    suggest_findings(cli_engine, two_cards, "Codex",
-                     {"K-1": {"dec": "fix", "opt": "b", "note": "go"}})
-    code, stdout, _e = _run(monkeypatch, capsys, "accept", "rev-2", "--project", "proj-a",
-                            "--expected-by", "Codex", *_digest_args(cli_engine, two_cards),
-                            *OWNER_ARGS)
-    assert code == 0
-    assert "Accepted 1 proposal(s) by Codex" in stdout and "undecided: K-2" in stdout
-    assert "without a proposal (untouched): K-2" in stdout
+def test_accept_takes_the_agreed_positions_and_reports_the_rest(monkeypatch, capsys,
+                                                               cli_engine, two_cards):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {**AGREED, "note": "go"},
+                                                      "K-2": {"dec": "reject"}})
+    code, stdout, err = _run(monkeypatch, capsys, "accept", "rev-2", "--project", "proj-a",
+                             "--expected-by", "Codex", *_digest_args(cli_engine, two_cards),
+                             *OWNER_ARGS)
+    assert code == 0, err
+    assert stdout.splitlines() == [
+        "✓ Accepted 1 agreed position(s) — undecided: K-2",
+        "  not agreed (several positions — the owner decides by hand): K-2"]
     assert _decisions(cli_engine, two_cards)[1] == (
-        "fix", "b", "[accepted proposal Codex] go", "owner", "chat 2026-10-14")
+        "backlog", "a", "[accepted proposal claude-code, Codex] Codex: go", "owner",
+        "chat 2026-10-14")
+
+
+def test_accept_without_expected_by_and_with_an_unanswered_finding(monkeypatch, capsys,
+                                                                   cli_engine, two_cards):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
+    code, stdout, err = _run(monkeypatch, capsys, "accept", "rev-2", "--project", "proj-a",
+                             *_digest_args(cli_engine, two_cards), *OWNER_ARGS)
+    assert code == 0, err
+    assert "  incomplete (not every voice answered — the owner decides by hand): K-2" \
+        in stdout.splitlines()
 
 
 def test_accept_refuses_proposals_the_owner_did_not_see(monkeypatch, capsys, cli_engine,
                                                         two_cards):
-    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix"}})
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
     suggest_findings(cli_engine, two_cards, "panel", {"K-2": {"dec": "reject"}})
     before = _decisions(cli_engine, two_cards)
     code, _o, err = _run(monkeypatch, capsys, "accept", "rev-2", "--project", "proj-a",
@@ -697,9 +757,9 @@ def test_accept_refuses_a_proposal_revised_since_the_page_was_built(
         monkeypatch, capsys, cli_engine, two_cards):
     """K-32: the same author revising a proposal after the owner's page was
     built changes the digest — accepting with the digest he saw is refused."""
-    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix", "note": "v1"}})
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {**AGREED, "note": "v1"}})
     seen = _digest_args(cli_engine, two_cards)
-    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "reject", "note": "v2"}})
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {**AGREED, "note": "v2"}})
     before = _decisions(cli_engine, two_cards)
     code, _o, err = _run(monkeypatch, capsys, "accept", "rev-2", "--project", "proj-a",
                          "--expected-by", "Codex", *seen, *OWNER_ARGS)
@@ -707,8 +767,17 @@ def test_accept_refuses_a_proposal_revised_since_the_page_was_built(
     assert _decisions(cli_engine, two_cards) == before
 
 
+def test_accept_refuses_when_nothing_is_agreed(monkeypatch, capsys, cli_engine, two_cards):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix", "opt": "b"}})
+    before = _decisions(cli_engine, two_cards)
+    code, _o, err = _run(monkeypatch, capsys, "accept", "rev-2", "--project", "proj-a",
+                         *_digest_args(cli_engine, two_cards), *OWNER_ARGS)
+    assert code == 1 and "nothing to accept" in err
+    assert _decisions(cli_engine, two_cards) == before
+
+
 def test_accept_refuses_an_empty_digest(monkeypatch, capsys, cli_engine, two_cards):
-    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix"}})
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
     before = _decisions(cli_engine, two_cards)
     code, _o, err = _run(monkeypatch, capsys, "accept", "rev-2", "--project", "proj-a",
                          "--expected-by", "Codex", "--expected-digest", " ", *OWNER_ARGS)
@@ -718,19 +787,19 @@ def test_accept_refuses_an_empty_digest(monkeypatch, capsys, cli_engine, two_car
 
 def test_accept_replaces_a_decision_only_with_overwrite(monkeypatch, capsys, cli_engine,
                                                         two_cards):
-    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix"}})
-    decide_findings(cli_engine, two_cards, {"K-1": {"dec": "backlog"}},
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
+    decide_findings(cli_engine, two_cards, {"K-1": {"dec": "fix"}},
                     decided_by="owner", decision_source="earlier")
     argv = ("accept", "rev-2", "--project", "proj-a", "--expected-by", "Codex",
             *_digest_args(cli_engine, two_cards), *OWNER_ARGS)
     code, _o, err = _run(monkeypatch, capsys, *argv)
     assert code == 1 and "K-1" in err
-    assert _decisions(cli_engine, two_cards)[1][0] == "backlog"
+    assert _decisions(cli_engine, two_cards)[1][0] == "fix"
 
     code, stdout, _e = _run(monkeypatch, capsys, *argv, "--overwrite")
     assert code == 0 and "replaced earlier decisions: K-1" in stdout
     assert _decisions(cli_engine, two_cards)[1][:3] == (
-        "fix", None, "[accepted proposal Codex]")
+        "backlog", "a", "[accepted proposal claude-code, Codex]")
 
 
 # ── close ────────────────────────────────────────────────────────────────────
@@ -742,18 +811,31 @@ def test_close_takes_repeatable_notes(monkeypatch, capsys, cli_engine, two_cards
     code, stdout, _e = _run(monkeypatch, capsys, "close", "rev-2", "--project", "proj-a",
                             "--source", "chat 2026-10-14", "--note", "Executed: K-1.",
                             "--note", "Commit NOT approved.")
-    assert code == 0 and "2 answer(s)" in stdout
+    assert code == 0 and "2 answer(s)" in stdout and "left open" not in stdout
     closed = export_triage(cli_engine, two_cards)["closed"]
     assert closed["source"] == "chat 2026-10-14"
     assert closed["notes"] == ["Executed: K-1.", "Commit NOT approved."]
 
 
-def test_close_with_undecided_cards_is_refused(monkeypatch, capsys, cli_engine, two_cards):
+def test_close_records_undecided_cards_as_left_open(monkeypatch, capsys, cli_engine,
+                                                    two_cards):
+    """§7 / D6: an undecided finding becomes discuss at the close, basis
+    left_open, and the output names it."""
     decide_findings(cli_engine, two_cards, {"K-1": {"dec": "fix"}},
                     decided_by="owner", decision_source="chat")
+    code, stdout, err = _run(monkeypatch, capsys, "close", "rev-2", "--project", "proj-a",
+                             "--source", "chat")
+    assert code == 0, err
+    assert "  left open (recorded as discuss): K-2" in stdout.splitlines()
+    answer = export_triage(cli_engine, two_cards)["closed"]["answers"]["K-2"]
+    assert (answer["dec"], answer["basis"]) == ("discuss", "left_open")
+
+
+def test_close_without_any_owner_answer_is_refused(monkeypatch, capsys, cli_engine,
+                                                  two_cards):
     code, _o, err = _run(monkeypatch, capsys, "close", "rev-2", "--project", "proj-a",
                          "--source", "chat")
-    assert code == 1 and "K-2" in err
+    assert code == 1 and "owner answer" in err
     assert export_triage(cli_engine, two_cards)["closed"] is None
 
 
@@ -905,8 +987,10 @@ def test_record_from_an_unreadable_source_writes_nothing(
     assert export_triage(cli_engine, empty_cycle)["cards"] == []
 
 
-@pytest.mark.parametrize("command", [("record",), ("suggest", "--by", "Codex")],
-                         ids=["record", "suggest"])
+@pytest.mark.parametrize("command", [("record",), ("suggest", "--by", "Codex"),
+                                     ("verify", "--by", "C"), ("deps", "--by", "C"),
+                                     ("annotate", "--by", "C")],
+                         ids=["record", "suggest", "verify", "deps", "annotate"])
 @pytest.mark.parametrize("payload", ['[{"title": "cut', '{"K-1": {}, "K-1": {}}', None],
                          ids=["truncated", "duplicate-key", "absent"])
 def test_a_file_refused_by_the_read_never_opens_the_database(
@@ -1012,21 +1096,35 @@ def test_suggest_on_a_closed_cycle_is_refused(monkeypatch, capsys, cli_engine, t
 
 def _command(name, tmp_path, template, digest="0" * 64):
     """argv tail of one triage command, run against whatever cycle the matrix
-    addresses (the cycle has K-1 with option a); `digest` = the addressed
-    cycle's SUGGESTED.digest for `accept`."""
+    addresses (the cycle has K-1 with option a, proposed by Codex); `digest` =
+    the addressed cycle's export digest for `accept`."""
     text = tmp_path / "text.txt"
     text.write_text("K-1: note\n", encoding="utf-8")
     findings_file = _json_file(tmp_path, [_finding(fp="matrix fp")], "findings.json")
-    proposals = _json_file(tmp_path, {"K-1": {"dec": "note"}}, "proposals.json")
+    proposals = _json_file(tmp_path, {"K-1": AGREED}, "proposals.json")
+    verification = _json_file(tmp_path, {"finding": "K-1", "result": "confirmed_by_reading",
+                                         "text": "read the save path"}, "verify.json")
+    dependencies = _json_file(tmp_path, [], "deps.json")
+    annotations = _json_file(tmp_path, {"K-1": {"exchange": "agreed"}}, "annotate.json")
     return {
         "export": ("--json",),
+        "blind": ("--blind",),
         "page": ("--template", str(template), "--out", str(tmp_path / "out.html"), "--force"),
         "record": ("--from-file", str(findings_file)),
         "suggest": ("--from-file", str(proposals), "--by", "Codex"),
+        "verify": ("--from-file", str(verification), "--by", "claude-code"),
+        "deps": ("--from-file", str(dependencies), "--by", "claude-code"),
+        "annotate": ("--from-file", str(annotations), "--by", "claude-code"),
+        "withdraw": ("--by", "Codex", "--reason", "replaced"),
         "decide": ("--from-text", str(text), *OWNER_ARGS),
         "accept": ("--expected-by", "Codex", "--expected-digest", digest, *OWNER_ARGS),
         "close": ("--source", "chat"),
     }[name]
+
+
+def _subcommand(name):
+    """The subcommand a matrix entry runs (`blind` is `export --blind`)."""
+    return "export" if name == "blind" else name
 
 
 @pytest.fixture
@@ -1038,14 +1136,15 @@ def matrix(cli_engine, tmp_path, monkeypatch):
     first = open_triage(cli_engine, "proj-a", "rev-first", "t", "me")["cycle_id"]
     cycle_id = open_triage(cli_engine, "proj-c", "rev-m", "t", "me")["cycle_id"]
     record_findings(cli_engine, cycle_id, [_finding()])
-    suggest_findings(cli_engine, cycle_id, "Codex", {"K-1": {"dec": "note"}})
+    suggest_findings(cli_engine, cycle_id, "Codex", {"K-1": AGREED})
     decide_findings(cli_engine, cycle_id, {"K-1": {"dec": "note"}},
                     decided_by="owner", decision_source="chat")
     monkeypatch.chdir(tmp_path)
     return {"first": first, "cycle_id": cycle_id}
 
 
-COMMANDS = ["export", "page", "record", "suggest", "decide", "accept", "close"]
+COMMANDS = ["export", "blind", "page", "record", "suggest", "verify", "deps", "annotate",
+            "withdraw", "decide", "accept", "close"]
 
 
 @pytest.mark.parametrize("name", COMMANDS)
@@ -1057,11 +1156,11 @@ def test_every_command_addresses_a_cycle_by_code_or_id(monkeypatch, capsys, cli_
     ref = {"code-cwd": ("rev-m",), "code-project": ("rev-m", "--project", "proj-c"),
            "id": ("--cycle-id", str(cycle_id)),
            "id-project": ("--cycle-id", str(cycle_id), "--project", "proj-c")}[selector]
-    digest = export_triage(cli_engine, cycle_id)["suggested"]["digest"]
+    digest = export_triage(cli_engine, cycle_id)["digest"]
     argv = _command(name, tmp_path, template, digest)
     if name == "accept":  # the proposal is accepted over the existing decision
         argv = (*argv, "--overwrite")
-    code, _o, err = _run(monkeypatch, capsys, name, *ref, *argv)
+    code, _o, err = _run(monkeypatch, capsys, _subcommand(name), *ref, *argv)
     assert code == 0, err
     if name == "close":
         assert export_triage(cli_engine, cycle_id)["closed"] is not None
@@ -1080,8 +1179,8 @@ def test_every_command_refuses_a_bad_target_and_changes_nothing(
     assert matrix["cycle_id"] == 2
     before = (_decisions(cli_engine, 2), export_triage(cli_engine, 2))
     # The real cycle's digest: the target alone is what is wrong.
-    argv = _command(name, tmp_path, template, before[1]["suggested"]["digest"])
-    code, _o, err = _run(monkeypatch, capsys, name, *ref, *argv)
+    argv = _command(name, tmp_path, template, before[1]["digest"])
+    code, _o, err = _run(monkeypatch, capsys, _subcommand(name), *ref, *argv)
     assert code == 1 and err.startswith("✗ Error:")
     assert (_decisions(cli_engine, 2), export_triage(cli_engine, 2)) == before
     assert not (tmp_path / "out.html").exists()
@@ -1094,13 +1193,14 @@ def test_every_command_reads_a_digit_code_as_a_code(monkeypatch, capsys, cli_eng
     CODED '1', never id #1."""
     coded = open_triage(cli_engine, "proj-a", "1", "digit", "me")["cycle_id"]
     record_findings(cli_engine, coded, [_finding()])
-    suggest_findings(cli_engine, coded, "Codex", {"K-1": {"dec": "note"}})
+    suggest_findings(cli_engine, coded, "Codex", {"K-1": AGREED})
     decide_findings(cli_engine, coded, {"K-1": {"dec": "note"}},
                     decided_by="owner", decision_source="chat")
-    argv = _command(name, tmp_path, template, export_triage(cli_engine, coded)["suggested"]["digest"])
+    argv = _command(name, tmp_path, template, export_triage(cli_engine, coded)["digest"])
     if name == "accept":
         argv = (*argv, "--overwrite")
-    code, stdout, err = _run(monkeypatch, capsys, name, "1", "--project", "proj-a", *argv)
+    code, stdout, err = _run(monkeypatch, capsys, _subcommand(name), "1", "--project", "proj-a",
+                             *argv)
     assert code == 0, err
     if name == "export":
         assert json.loads(stdout)["cycle"]["id"] == coded
@@ -1113,7 +1213,8 @@ def test_a_code_outside_a_registered_project_needs_project(monkeypatch, capsys, 
     elsewhere = tmp_path.parent / f"{tmp_path.name}-unregistered"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    code, _o, err = _run(monkeypatch, capsys, name, "rev-m", *_command(name, tmp_path, template))
+    code, _o, err = _run(monkeypatch, capsys, _subcommand(name), "rev-m",
+                         *_command(name, tmp_path, template))
     assert code == 1 and "Cannot detect project" in err
 
 
@@ -1159,8 +1260,8 @@ def test_plain_is_copied_verbatim_beside_the_page(monkeypatch, capsys, two_cards
     code, stdout, err = _plain_page(monkeypatch, capsys, template, out, source)
     assert code == 0, err
     assert (pages / "plain.json").read_bytes() == source.read_bytes()
-    first, _cards, plain = stdout.strip().splitlines()
-    assert first == f"{out}: 2 cards, closed=no, suggested=none"  # the parsed line unchanged
+    first, _cards, _blind, plain = stdout.strip().splitlines()
+    assert first.startswith(f"{out}: 2 cards, closed=no, digest=")  # the parsed line unchanged
     assert plain == f"{pages / 'plain.json'}: plain layer, 2 cards"
     assert out.exists()
 
@@ -1170,7 +1271,8 @@ def test_plain_with_a_directory_out_lands_beside_the_page(monkeypatch, capsys, t
     source = _write_plain(tmp_path, PLAIN_OK)
     code, _o, err = _plain_page(monkeypatch, capsys, template, pages, source)
     assert code == 0, err
-    assert sorted(p.name for p in pages.iterdir()) == ["cards.json", "plain.json", "rev-2.html"]
+    assert sorted(p.name for p in pages.iterdir()) == [
+        "cards-blind.json", "cards.json", "plain.json", "rev-2.html"]
 
 
 def _card(text_k1: str) -> str:
@@ -1265,7 +1367,8 @@ def test_a_page_without_plain_writes_no_plain_json(monkeypatch, capsys, two_card
     code, stdout, _e = _run(monkeypatch, capsys, "page", "rev-2", "--project", "proj-a",
                             "--template", str(template), "--out", str(pages))
     assert code == 0 and "plain layer" not in stdout
-    assert sorted(p.name for p in pages.iterdir()) == ["cards.json", "rev-2.html"]
+    assert sorted(p.name for p in pages.iterdir()) == [
+        "cards-blind.json", "cards.json", "rev-2.html"]
 
 
 # ── page: cards.json beside the page (owner decision K-4 (a), 2026-10-21) ────
@@ -1315,7 +1418,7 @@ def test_a_directory_named_cards_json_is_refused_before_any_write(
     assert sorted(p.name for p in pages.iterdir()) == ["cards.json"]
 
 
-@pytest.mark.parametrize("name", ["cards.json", "plain.json"])
+@pytest.mark.parametrize("name", ["cards.json", "cards-blind.json", "plain.json"])
 def test_out_may_not_take_a_companion_files_name(monkeypatch, capsys, two_cards, template,
                                                  pages, name):
     code, _o, err = _page_into(monkeypatch, capsys, template, pages / name, "--force")
@@ -1329,3 +1432,266 @@ def test_a_failed_build_writes_no_cards_json(monkeypatch, capsys, two_cards, tmp
     code, _o, _e = _page_into(monkeypatch, capsys, broken, pages / "rev-2.html")
     assert code == 1
     assert list(pages.iterdir()) == []
+
+
+# ── page: cards-blind.json beside the page (triage lanes §5.1) ───────────────
+
+
+def test_cards_blind_json_is_the_blind_export_byte_for_byte(
+        monkeypatch, capsys, cli_engine, two_cards, template, pages):
+    """The counter-model's input: what `dct triage export --blind` prints, with
+    no position, author or digest in it."""
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
+    code, stdout, err = _page_into(monkeypatch, capsys, template, pages)
+    assert code == 0, err
+    assert stdout.splitlines()[2] == f"{pages / 'cards-blind.json'}: blind export, 2 cards"
+    written = (pages / "cards-blind.json").read_text(encoding="utf-8")
+    run_cli(monkeypatch, ["triage", "export", "rev-2", "--project", "proj-a", "--blind"])
+    assert written == capsys.readouterr().out
+    assert json.loads(written) == json.loads(json.dumps(
+        export_triage(cli_engine, two_cards, blind=True)))
+    assert "Codex" not in written and "digest" not in written
+
+
+def test_the_printed_digest_is_the_one_inside_the_page_and_cards_json(
+        monkeypatch, capsys, cli_engine, two_cards, template, pages):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
+    code, stdout, err = _page_into(monkeypatch, capsys, template, pages)
+    assert code == 0, err
+    printed = stdout.splitlines()[0].rsplit("digest=", 1)[1]
+    page = (pages / "rev-2.html").read_text(encoding="utf-8")
+    cards = json.loads((pages / "cards.json").read_text(encoding="utf-8"))
+    assert printed == _page_constant(page, "DIGEST") == cards["digest"]
+    assert printed == export_triage(cli_engine, two_cards)["digest"]
+
+
+def test_an_existing_cards_blind_json_needs_force_and_blocks_every_write(
+        monkeypatch, capsys, two_cards, template, pages):
+    blind = pages / "cards-blind.json"
+    blind.write_text("an older cycle's blind export", encoding="utf-8")
+    out = pages / "rev-2.html"
+    code, _o, err = _page_into(monkeypatch, capsys, template, out)
+    assert code == 1 and "--force" in err and "cards-blind.json" in err
+    assert blind.read_text(encoding="utf-8") == "an older cycle's blind export"
+    assert sorted(p.name for p in pages.iterdir()) == ["cards-blind.json"]
+
+    assert _page_into(monkeypatch, capsys, template, out, "--force")[0] == 0
+    assert json.loads(blind.read_text(encoding="utf-8"))["cycle"]["code"] == "rev-2"
+
+
+def test_a_directory_named_cards_blind_json_is_refused_before_any_write(
+        monkeypatch, capsys, two_cards, template, pages):
+    (pages / "cards-blind.json").mkdir()
+    code, _o, err = _page_into(monkeypatch, capsys, template, pages / "rev-2.html", "--force")
+    assert code == 1 and "cards-blind.json" in err and "directory" in err
+    assert sorted(p.name for p in pages.iterdir()) == ["cards-blind.json"]
+
+
+def test_a_plain_source_named_like_a_companion_is_refused_before_any_write(
+        monkeypatch, capsys, two_cards, template, pages):
+    """--plain naming the cards.json the build is about to write beside the
+    page would replace the layer's own source: refused, nothing written."""
+    source = pages / "cards.json"
+    source.write_text(PLAIN_OK, encoding="utf-8")
+    code, _o, err = _plain_page(monkeypatch, capsys, template, pages / "rev-2.html", source,
+                                "--force")
+    assert code == 1 and "cards.json" in err
+    assert sorted(p.name for p in pages.iterdir()) == ["cards.json"]
+    assert source.read_text(encoding="utf-8") == PLAIN_OK
+
+
+# ── verify / deps / annotate / withdraw (triage lanes §3) ────────────────────
+# Each takes the MCP tool's own argument from a file (withdraw: two flags)
+# and hands it to the same core function.
+
+
+def test_verify_from_a_file_records_the_verification(monkeypatch, capsys, cli_engine,
+                                                     two_cards, tmp_path):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
+    path = _json_file(tmp_path, {"finding": "K-1", "result": "reproduced", "text": "red test",
+                                 "evidence": "tests/test_save.py::test_race",
+                                 "changes": {"E": 3}, "reason": "reproduced by a test"})
+    code, stdout, err = _run(monkeypatch, capsys, "verify", "rev-2", "--project", "proj-a",
+                             "--from-file", str(path), "--by", "claude-code")
+    assert code == 0, err
+    lines = stdout.splitlines()
+    assert lines[0].startswith("✓ Verification #") and "of K-1 recorded" in lines[0]
+    assert "changed: E 2 → 3" in lines[0] and "stale proposals: 1" in lines[0]
+    card = export_triage(cli_engine, two_cards)["cards"][0]
+    assert (card["E"], card["orig"]) == (3, {"E": 2})
+    assert card["verified"][0]["by"] == "claude-code"
+
+
+def test_verify_names_a_decision_recorded_before_it(monkeypatch, capsys, cli_engine,
+                                                   two_cards, tmp_path):
+    decide_findings(cli_engine, two_cards, {"K-1": {"dec": "fix"}},
+                    decided_by="owner", decision_source="chat")
+    path = _json_file(tmp_path, {"finding": "K-1", "result": "refuted", "text": "no race"})
+    code, stdout, err = _run(monkeypatch, capsys, "verify", "rev-2", "--project", "proj-a",
+                             "--from-file", str(path), "--by", "claude-code")
+    assert code == 0, err
+    assert "  decided before this verification (re-decide if it matters): K-1" \
+        in stdout.splitlines()
+
+
+@pytest.mark.parametrize(("payload", "message"), [
+    ('["K-1"]', "must be a JSON object"),
+    ('{"result": "reproduced", "text": "t"}', "finding is required"),
+    ('{"finding": "K-1", "result": "reproduced", "text": "t", "by": "x"}', "unknown keys: by"),
+    ('{"finding": "K-1", "result": "maybe", "text": "t"}', "result"),
+    ('{"finding": "K-1", "result": "reproduced", "text": "t", "changes": {"E": 3}}',
+     "reason is required"),
+    ('{"finding": "K-9", "result": "reproduced", "text": "t"}', "K-9"),
+    ('{"finding": "K-1", "finding": "K-2", "result": "reproduced", "text": "t"}',
+     "duplicate key 'finding'"),
+], ids=["array", "no-finding", "unknown-key", "bad-result", "no-reason", "unknown-card",
+        "duplicate-key"])
+def test_verify_refuses_an_invalid_file_and_writes_nothing(
+        monkeypatch, capsys, cli_engine, two_cards, tmp_path, payload, message):
+    before = export_triage(cli_engine, two_cards)
+    path = _json_file(tmp_path, payload)
+    code, _o, err = _run(monkeypatch, capsys, "verify", "rev-2", "--project", "proj-a",
+                         "--from-file", str(path), "--by", "claude-code")
+    assert code == 1 and err.startswith("✗ Error:")
+    assert message in err
+    assert export_triage(cli_engine, two_cards) == before
+
+
+DEPENDENCIES = [{"first": "K-1", "opt": "a", "then": ["K-2"], "effect": "moot",
+                 "why": "the lock removes the second race", "text": "moot after the lock"}]
+
+
+def test_deps_from_a_file_replaces_the_set(monkeypatch, capsys, cli_engine, two_cards,
+                                           tmp_path):
+    path = _json_file(tmp_path, DEPENDENCIES)
+    code, stdout, err = _run(monkeypatch, capsys, "deps", "rev-2", "--project", "proj-a",
+                             "--from-file", str(path), "--by", "claude-code")
+    assert code == 0, err
+    assert stdout.splitlines() == [
+        f"✓ Dependencies of triage cycle #{two_cards}: 1 pair(s) (added 1, removed 0)"]
+    assert export_triage(cli_engine, two_cards)["dependencies"] == [
+        {**DEPENDENCIES[0], "then": "K-2"}]
+    cleared = _json_file(tmp_path, [], "empty.json")
+    code, stdout, _e = _run(monkeypatch, capsys, "deps", "rev-2", "--project", "proj-a",
+                            "--from-file", str(cleared), "--by", "claude-code")
+    assert code == 0 and "0 pair(s) (added 0, removed 1)" in stdout
+    assert export_triage(cli_engine, two_cards)["dependencies"] == []
+
+
+@pytest.mark.parametrize(("payload", "message"), [
+    ('{"first": "K-1"}', "dependencies must be a list"),
+    (json.dumps([{**DEPENDENCIES[0], "opt": "z"}]), "'z'"),
+    (json.dumps([{**DEPENDENCIES[0], "then": ["K-1"]}]), "itself"),
+    (json.dumps(DEPENDENCIES + [{**DEPENDENCIES[0], "first": "K-2", "then": ["K-1"]}]), "loop"),
+], ids=["object", "foreign-option", "self", "loop"])
+def test_deps_refuses_an_invalid_file_and_writes_nothing(
+        monkeypatch, capsys, cli_engine, two_cards, tmp_path, payload, message):
+    before = export_triage(cli_engine, two_cards)
+    path = _json_file(tmp_path, payload)
+    code, _o, err = _run(monkeypatch, capsys, "deps", "rev-2", "--project", "proj-a",
+                         "--from-file", str(path), "--by", "claude-code")
+    assert code == 1 and message in err
+    assert export_triage(cli_engine, two_cards) == before
+
+
+def test_annotate_from_a_file_sets_the_annotations(monkeypatch, capsys, cli_engine, two_cards,
+                                                   tmp_path):
+    path = _json_file(tmp_path, {"K-1": {"difference": "lock or retry", "spot": True},
+                                 "K-2": {"same_fix": "same fix as K-1"}})
+    code, stdout, err = _run(monkeypatch, capsys, "annotate", "rev-2", "--project", "proj-a",
+                             "--from-file", str(path), "--by", "claude-code")
+    assert code == 0, err
+    assert stdout.splitlines() == ["✓ Annotated 2 finding(s) — spot check: K-1"]
+    cards = export_triage(cli_engine, two_cards)["cards"]
+    assert cards[0]["diff"] == {"text": "lock or retry", "by": "claude-code"}
+    assert cards[1]["same_fix"] == "same fix as K-1"
+
+
+def test_annotate_refuses_a_second_spot_check_and_writes_nothing(
+        monkeypatch, capsys, cli_engine, two_cards, tmp_path):
+    path = _json_file(tmp_path, {"K-1": {"spot": True}, "K-2": {"spot": True}})
+    before = export_triage(cli_engine, two_cards)
+    code, _o, err = _run(monkeypatch, capsys, "annotate", "rev-2", "--project", "proj-a",
+                         "--from-file", str(path), "--by", "claude-code")
+    assert code == 1 and "spot check" in err
+    assert export_triage(cli_engine, two_cards) == before
+
+
+def test_withdraw_takes_the_voice_out_and_keeps_its_rows(monkeypatch, capsys, cli_engine,
+                                                         two_cards):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
+    code, stdout, err = _run(monkeypatch, capsys, "withdraw", "rev-2", "--project", "proj-a",
+                             "--by", "Codex", "--reason", "replaced by another model")
+    assert code == 0, err
+    assert stdout.splitlines() == [
+        f"✓ Withdrew Codex from triage cycle #{two_cards} — its proposals stay as history"]
+    export = export_triage(cli_engine, two_cards)
+    assert [p["withdrawn"] for p in export["participants"]] == [False, True]
+    assert export["proposals"]["K-1"][1]["by"] == "Codex"
+
+
+@pytest.mark.parametrize(("by", "reason", "message"), [
+    ("claude-code", "x", "never withdrawn"),
+    ("nobody", "x", "no counter participant"),
+    ("Codex", " ", "reason is required"),
+])
+def test_withdraw_refusals_change_nothing(monkeypatch, capsys, cli_engine, two_cards, by,
+                                          reason, message):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": AGREED})
+    before = export_triage(cli_engine, two_cards)
+    code, _o, err = _run(monkeypatch, capsys, "withdraw", "rev-2", "--project", "proj-a",
+                         "--by", by, "--reason", reason)
+    assert code == 1 and message in err
+    assert export_triage(cli_engine, two_cards) == before
+
+
+def test_suggest_role_coordinator_revises_the_baseline(monkeypatch, capsys, cli_engine,
+                                                       two_cards, tmp_path):
+    path = _json_file(tmp_path, {"K-1": {"dec": "fix", "opt": "a", "reason": "a real race"}})
+    code, stdout, err = _run(monkeypatch, capsys, "suggest", "rev-2", "--project", "proj-a",
+                             "--from-file", str(path), "--by", "claude-code",
+                             "--role", "coordinator")
+    assert code == 0, err
+    assert "Recorded 1 proposal(s) by claude-code as coordinator" in stdout
+    own = export_triage(cli_engine, two_cards)["proposals"]["K-1"][0]
+    assert (own["role"], own["dec"], own["reason"]) == ("coordinator", "fix", "a real race")
+    code, _o, err = _run(monkeypatch, capsys, "suggest", "rev-2", "--project", "proj-a",
+                         "--from-file", str(path), "--by", "claude-code")
+    assert code == 1 and "coordinator" in err
+
+
+def test_suggest_reports_identical_resubmissions(monkeypatch, capsys, cli_engine, two_cards,
+                                                 tmp_path):
+    path = _json_file(tmp_path, {"K-1": AGREED})
+    argv = ("suggest", "rev-2", "--project", "proj-a", "--from-file", str(path), "--by", "Codex")
+    assert _run(monkeypatch, capsys, *argv)[0] == 0
+    code, stdout, _e = _run(monkeypatch, capsys, *argv)
+    assert code == 0
+    assert stdout.splitlines() == [
+        "✓ Recorded 0 proposal(s) by Codex as counter — proposals, not decisions",
+        "  unchanged (the same position is already recorded): K-1"]
+
+
+# ── decide: the version 2 result keys ────────────────────────────────────────
+
+
+def test_decide_reports_a_skipped_automatic_note(monkeypatch, capsys, cli_engine, two_cards,
+                                                 tmp_path):
+    """§6.1 E5: an automatic note never replaces an earlier answer — the
+    output names the line it did not apply."""
+    from dct.workflows.triage import set_dependencies
+
+    set_dependencies(cli_engine, two_cards, DEPENDENCIES, "claude-code")
+    decide_findings(cli_engine, two_cards, {"K-2": {"dec": "backlog", "note": "owner's"}},
+                    decided_by="owner", decision_source="chat 1")
+    digest = export_triage(cli_engine, two_cards)["digest"]
+    path = tmp_path / "v2.txt"
+    path.write_text(f"Page: v2 {digest}\nK-1: fix · variant (a)\n"
+                    "K-2: note [auto K-1 (a)]\n", encoding="utf-8")
+    code, stdout, err = _run(monkeypatch, capsys, "decide", "rev-2", "--project", "proj-a",
+                             "--from-text", str(path), *OWNER_ARGS)
+    assert code == 0, err
+    assert ("  automatic notes not applied over an earlier answer: K-2"
+            in stdout.splitlines())
+    assert _decisions(cli_engine, two_cards)[2][:3] == ("backlog", None, "owner's")
+

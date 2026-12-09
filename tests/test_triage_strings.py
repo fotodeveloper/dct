@@ -8,7 +8,9 @@ Contract under test (spec docs/superpowers/specs/2026-10-21-default-triage-templ
   label (R-3); a spelling shared with the SAME meaning is fine;
 - the parser reads every language: Polish and English texts give the same
   decisions, lines may mix languages, the note starts at the EARLIEST note
-  separator of any language;
+  separator of any language; the version 2 words (the page, accepted and
+  auto words, triage lanes §6.1) are read in every language too, and the
+  table keeps them apart;
 - the shipped template holds no hard-coded user-visible text (text nodes,
   aria-label / placeholder / title, CSS content — R-2), reads the string
   table (the data block's `strings`) only through tx(), and every text
@@ -110,6 +112,35 @@ def _no_default(t):
     del t["en"]
 
 
+def _page_word(t):
+    t["pl"]["text.page"] = "Strona:"
+
+
+def _accepted_word(t):
+    t["en"]["text.accepted"] = "[accepted]"
+
+
+def _auto_word(t):
+    t["pl"]["text.auto"] = "auto (K)"
+
+
+def _accepted_reads_as_auto(t):
+    t["pl"]["text.accepted"] = "AUTO"  # en text.auto, case-folded
+
+
+def _accepted_starts_with_auto(t):
+    t["en"]["text.accepted"] = "automatycznie przyjęta"  # pl text.auto + a word
+
+
+def _proposal_note(t):
+    t["en"]["text.proposal_note"] = "{by}"
+
+
+def _required_v2_word(t):
+    for lang in t.values():
+        del lang["text.auto"]
+
+
 @pytest.mark.parametrize(("mutate", "message"), [
     (_missing_key, "pl differs from the other languages — missing ['card.context']"),
     (_empty_text, "en: toast.copied is empty"),
@@ -123,6 +154,13 @@ def _no_default(t):
     (_notes_word, "text.notes may not contain"),
     (_bad_code, "is not a language code"),
     (_no_default, "default language 'en' is missing"),
+    (_page_word, "pl: text.page may not contain"),
+    (_accepted_word, "en: text.accepted may not contain"),
+    (_auto_word, "pl: text.auto may not contain"),
+    (_accepted_reads_as_auto, "pl: text.accepted ('auto') reads as en: text.auto ('auto')"),
+    (_accepted_starts_with_auto, "reads as pl: text.auto ('automatycznie')"),
+    (_proposal_note, "en: text.proposal_note needs {by} and {note}"),
+    (_required_v2_word, "required keys missing: text.auto"),
 ])
 def test_a_malformed_table_is_refused_naming_the_problem(tmp_path, mutate, message):
     data = _table()
@@ -197,6 +235,66 @@ def test_lines_may_mix_languages_and_the_earliest_note_separator_wins():
 def test_an_unknown_variant_is_named_with_the_texts_own_word(line, word):
     with pytest.raises(ValueError, match=rf"{word} \(z\) is not an option of K-1"):
         parse_decision_batch(line, cards=CARDS)
+
+
+DIGEST = "ab" * 32
+V2_CARDS = [{"id": "K-1", "opts": [{"k": "a"}, {"k": "b"}]}, {"id": "K-2", "opts": []},
+            {"id": "K-3", "opts": [{"k": "a"}]}]
+
+
+@pytest.mark.parametrize("lang", ["en", "pl"])
+def test_every_language_ships_the_version_2_words(lang):
+    texts = ts.table()[lang]
+    assert all(texts[k].strip() for k in ("text.page", "text.accepted", "text.auto",
+                                          "text.proposal_note"))
+    assert ts.text_words("text.page") == tuple(sorted(
+        {t["text.page"] for t in ts.table().values()}, key=len, reverse=True))
+
+
+def _v2_text(lang: str) -> str:
+    t = ts.table()[lang]
+    return "\n".join([
+        ts.fmt(t["text.header"], topic="X", project="p", stamp="2026-12-09 10:00", rubric=2),
+        f"{t['text.page']}: v2 {DIGEST}",
+        (f"K-1: {t['decision.fix']} · {t['text.variant']} (a) [{t['text.accepted']}]"
+         f" · {t['text.notes']}: ok"),
+        f"K-2: {t['decision.note']} [{t['text.auto']} K-1 (a), K-3 (a)]",
+        f"K-3: {t['decision.none']} · {t['text.variant']} (a)",
+    ])
+
+
+def test_polish_and_english_version_2_texts_give_the_same_reading():
+    pl = parse_decision_batch(_v2_text("pl"), cards=V2_CARDS)
+    en = parse_decision_batch(_v2_text("en"), cards=V2_CARDS)
+    assert pl == en
+    assert en["page_digest"] == DIGEST
+    assert en["annotations"] == {
+        "K-1": {"line": 3, "accepted": True},
+        "K-2": {"line": 4, "auto": [{"first": "K-1", "opt": "a"}, {"first": "K-3", "opt": "a"}]},
+    }
+    assert en["decisions"]["K-1"] == {"dec": "fix", "opt": "a", "note": "ok"}
+    assert en["skipped_opts"] == {"K-3": "a"}
+
+
+def test_the_version_2_words_may_mix_languages_and_letter_case():
+    text = (f"strona: v2 {DIGEST.upper()}\n"
+            "K-1: fix · variant (b) [PRZYJĘTA]\n"
+            "K-2: note [Auto K-1 (b)]\n")
+    out = parse_decision_batch(text, cards=V2_CARDS)
+    assert out["page_digest"] == DIGEST
+    assert out["annotations"]["K-1"] == {"line": 2, "accepted": True}
+    assert out["annotations"]["K-2"]["auto"] == [{"first": "K-1", "opt": "b"}]
+
+
+@pytest.mark.parametrize("lang", ["en", "pl"])
+def test_the_accepted_note_names_the_voices_and_marks_each_proposers_words(lang):
+    prefix = ts.accepted_prefix(lang, "claude-code, Codex, Gemini")
+    assert ts.accepted_note(lang, ["claude-code", "Codex", "Gemini"],
+                            [("Codex", "keep (a)"), ("Gemini", ""), ("Gemini", None)]) == \
+        f"{prefix} Codex: keep (a)"
+    assert ts.accepted_note(lang, ["claude-code"], []) == ts.accepted_prefix(lang, "claude-code")
+    assert ts.accepted_note(lang, ["A", "B"], [("A", "x"), ("B", "y · z")]) == \
+        f"{ts.accepted_prefix(lang, 'A, B')} A: x · B: y · z"
 
 
 def test_an_unknown_label_lists_the_labels_of_every_language():

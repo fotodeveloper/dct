@@ -3,10 +3,13 @@
 `dct/assets/triage-strings.json` holds every user-visible text of the shipped
 triage page and every word of the decision text the owner pastes back, per
 language: {"en": {key: text}, "pl": {key: text}}. The page receives the table
-of its cycle's language as `const STRINGS` (triage_page.build_triage_page);
-the decision-text parser (triage.parse_decision_batch) reads the words of
-EVERY language from the same table, so a text in any shipped language — and
-every Polish text written before the table existed — parses.
+of its cycle's language as `strings` of its data block
+(triage_page.build_triage_page); the decision-text parser
+(triage.parse_decision_batch) reads the words of EVERY language from the same
+table, so a text in any shipped language — and every Polish text written
+before the table existed — parses. The version 2 words (text.page,
+text.accepted, text.auto) bind a text to the page's digest and mark an
+accepted position or an automatic note (triage lanes §6.1).
 
 Texts are plain text. `{name}` marks a parameter (fmt); `**…**` marks bold in
 the legend texts the page renders with its own escaping. A table is validated
@@ -35,9 +38,13 @@ _LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(?:-[a-z0-9]{1,4})?")
 REQUIRED_KEYS: tuple[str, ...] = (
     *(f"decision.{d}" for d in rubric.DECISIONS),
     "decision.none", "text.header", "text.prefill_prefix", "text.prefill", "text.variant",
-    "text.notes", "response.accept_tag", "lede.text", "lede.card_one", "lede.card_few",
-    "lede.card_many",
+    "text.notes", "text.page", "text.accepted", "text.auto", "text.proposal_note",
+    "response.accept_tag", "lede.text", "lede.card_one", "lede.card_few", "lede.card_many",
 )
+
+# Words the decision-text parser finds inside a line's punctuation (` · `,
+# `:`, `( )`, `[ ]`), so they may not contain it.
+_TEXT_WORDS = ("text.notes", "text.variant", "text.page", "text.accepted", "text.auto")
 
 # The meaning the parser gives the no-decision label (never a decision token).
 NO_DECISION = "\x00none"
@@ -131,12 +138,30 @@ def load_table(path: Path | None = None) -> dict[str, dict[str, str]]:
                 f"triage strings: {lang}: text.prefill must start with text.prefill_prefix")
         if "{by}" not in texts["response.accept_tag"]:
             raise StringTableError(f"triage strings: {lang}: response.accept_tag needs {{by}}")
-        for word in ("text.notes", "text.variant"):
+        if not all(p in texts["text.proposal_note"] for p in ("{by}", "{note}")):
+            raise StringTableError(
+                f"triage strings: {lang}: text.proposal_note needs {{by}} and {{note}}")
+        for word in _TEXT_WORDS:
             if any(ch in texts[word] for ch in "·:()[]"):
                 raise StringTableError(
                     f"triage strings: {lang}: {word} may not contain · : ( ) [ ]")
+    _annotation_words(data)
     _vocabulary(data)
     return data
+
+
+def _annotation_words(table: dict[str, dict[str, str]]) -> None:
+    """The version 2 annotations `[<accepted word>]` and `[<auto word> K-<n>
+    (<k>), …]` must stay apart in every language pair: no accepted word may
+    read as an auto word or start with one (case-folded)."""
+    accepted = {(lang, texts["text.accepted"].casefold()) for lang, texts in table.items()}
+    auto = {(lang, texts["text.auto"].casefold()) for lang, texts in table.items()}
+    for lang_a, word in accepted:
+        for lang_b, prefix in auto:
+            if word == prefix or word.startswith(prefix + " "):
+                raise StringTableError(
+                    f"triage strings: {lang_a}: text.accepted ({word!r}) reads as "
+                    f"{lang_b}: text.auto ({prefix!r}) to the decision-text parser")
 
 
 @cache
@@ -191,8 +216,19 @@ def decision_labels() -> tuple[str, ...]:
 
 
 def accepted_prefix(language: str, by: str) -> str:
-    """The note prefix accept_suggestions writes, in the cycle's language."""
+    """The accepted-proposal prefix naming `by`, in the cycle's language."""
     return fmt(strings(language)["response.accept_tag"], by=by)
+
+
+def accepted_note(language: str, labels: list[str], notes: list[tuple[str, str]]) -> str:
+    """The note of an accepted position (triage lanes §6.2): the
+    accepted-proposal prefix naming every voice holding it (`labels`, joined
+    by ", "), then each proposer's non-empty note marked with its label
+    (text.proposal_note), joined by " · "."""
+    texts = strings(language)
+    marked = [fmt(texts["text.proposal_note"], by=by, note=note) for by, note in notes if note]
+    prefix = accepted_prefix(language, ", ".join(labels))
+    return " ".join([prefix, " · ".join(marked)]) if marked else prefix
 
 
 def _plural_key(language: str, n: int) -> str:

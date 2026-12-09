@@ -602,7 +602,8 @@ class TestGeneratedTextIsDecided:
         text = _decision_text(export_triage(engine, cycle_id), {}, tmp_path)
         out = decide_findings_from_text(engine, cycle_id, text, **OWNER)
         assert out == {"decided": 0, "undecided": [1, 2, 3], "parsed": 0,
-                       "skipped": ["K-1", "K-2", "K-3"]}
+                       "skipped": ["K-1", "K-2", "K-3"],
+                       "auto_reverted": [], "auto_skipped": []}
 
     def test_reactions_to_proposals_and_the_origin_line_are_stored_verbatim(
             self, engine, tmp_path, lang):

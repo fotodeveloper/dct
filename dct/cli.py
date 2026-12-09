@@ -2745,8 +2745,8 @@ def _read_json_file(path: str):
 
 
 def cmd_triage_export(args):
-    """`dct triage export (<cycle-code> | --cycle-id N)` — the triage page's
-    constants (read-only).
+    """`dct triage export (<cycle-code> | --cycle-id N) [--blind]` — a
+    cycle's export as JSON (read-only).
 
     The cycle is its code within the project (--project, else the CWD's
     project) or, with --cycle-id, its global id (checked against --project
@@ -2754,44 +2754,39 @@ def cmd_triage_export(args):
     export_triage resolves both through the workflow's one resolver,
     resolve_cycle.
 
-    Default: the three JavaScript constant declarations CLOSED / SUGGESTED /
-    CARDS, ready to replace the template's slots, serialised by
-    page_constants_json — safe inside an inline <script> whatever the texts
-    hold (K-1). --json: the whole export {cycle, cards, closed, suggested}
-    as plain JSON with the texts as recorded. `dct triage page` builds the
-    whole page from the same export.
+    Prints the version 2 export (export_triage) with the texts as recorded —
+    data, not a page fragment: `dct triage page` embeds it in a page. --json
+    is accepted and changes nothing (the JavaScript constant declarations
+    printed before the page moved to a JSON block match no template, D7).
+    --blind prints the blind projection a counter-model reads (§5.1).
     """
-    from dct.workflows.triage import export_triage, page_constants_json
+    from dct.workflows.triage import export_triage
 
     _require_one_triage_selector(args)
     engine = _get_readonly_engine()
     try:
         cycle, project = _triage_cycle_ref(args, engine)
-        out = export_triage(engine, cycle, project=project)
+        out = export_triage(engine, cycle, project=project, blind=args.blind)
     except Exception as e:
         print(f"✗ Error: {e}", file=sys.stderr)
         sys.exit(1)
-
-    if args.json:
-        sys.stdout.write(_triage_export_json(out))
-        return
-    print(f"  const CLOSED = {page_constants_json(out['closed'])};")
-    print(f"  const SUGGESTED = {page_constants_json(out['suggested'])};")
-    print(f"  const CARDS = {page_constants_json(out['cards'])};")
+    sys.stdout.write(_triage_export_json(out))
 
 
 def _triage_export_json(export: dict) -> str:
-    """The export as `dct triage export --json` prints it — also the bytes of
-    the cards.json `dct triage page` writes beside the page (texts as
-    recorded, one trailing newline)."""
+    """An export as `dct triage export` prints it — also the bytes of the
+    cards.json / cards-blind.json `dct triage page` writes beside the page
+    (texts as recorded, one trailing newline)."""
     import json
 
     return json.dumps(export, indent=2, ensure_ascii=False) + "\n"
 
 
 # The companion files `dct triage page` keeps beside the page: the full
-# export for consultation (owner decision 2026-10-21) and the plain layer.
+# export for consultation (owner decision 2026-10-21), the blind export a
+# counter-model reads (triage lanes §5.1) and the plain layer.
 _TRIAGE_CARDS_FILENAME = "cards.json"
+_TRIAGE_BLIND_FILENAME = "cards-blind.json"
 
 
 # Safe file-name component of a cycle code (#930 Q2): anything outside
@@ -2819,11 +2814,13 @@ def _triage_template_path(args) -> Path:
     return Path(raw).expanduser()
 
 
-def _triage_page_target(out_arg: str, code: str, template: Path, force: bool) -> Path:
+def _triage_page_target(out_arg: str, code: str, template: Path, force: bool,
+                        plain: Path | None = None) -> Path:
     """The file `dct triage page` writes. A directory → `<dir>/<safe code>.html`.
     Refused: a missing parent directory (never created), the template itself
-    (also through a symlink), an existing path (a symlink too, even a
-    dangling one) without --force, a directory at the target."""
+    (also through a symlink), the --plain source, a companion file's name,
+    an existing path (a symlink too, even a dangling one) without --force,
+    a directory at the target."""
     out = Path(out_arg).expanduser()
     if out.is_dir():
         out = out / _triage_page_filename(code)
@@ -2832,11 +2829,13 @@ def _triage_page_target(out_arg: str, code: str, template: Path, force: bool) ->
                          "never given missing parents)")
     if out.resolve() == template.resolve():
         raise ValueError(f"{out}: --out is the template itself — refusing to overwrite it")
+    if plain is not None and out.resolve() == plain.resolve():
+        raise ValueError(f"{out}: --out is the --plain file — refusing to overwrite it")
     if out.is_dir():
         raise ValueError(f"{out}: is a directory")
     from dct.workflows.triage_page import PLAIN_FILENAME
 
-    if out.name in (_TRIAGE_CARDS_FILENAME, PLAIN_FILENAME):
+    if out.name in (_TRIAGE_CARDS_FILENAME, _TRIAGE_BLIND_FILENAME, PLAIN_FILENAME):
         raise ValueError(f"{out}: {out.name} is the name of a file kept beside the page — "
                          "name the page differently")
     if os.path.lexists(out) and not force:
@@ -2845,16 +2844,23 @@ def _triage_page_target(out_arg: str, code: str, template: Path, force: bool) ->
     return out
 
 
-def _triage_cards_target(page: Path, force: bool) -> Path:
-    """`cards.json` beside the page, checked before anything is written: a
-    directory there is refused, an existing path (a symlink too) needs
-    --force, like the page."""
-    target = page.parent / _TRIAGE_CARDS_FILENAME
+def _triage_companion_target(page: Path, name: str, force: bool, inputs: tuple[Path, ...],
+                             *, source: Path | None = None) -> Path:
+    """`name` beside the page, checked before anything is written: a
+    directory there is refused, and so is one of the build's `inputs` (the
+    template, the --plain file); an existing path (a symlink too) needs
+    --force like the page — unless it already is `source`, the file it is
+    copied from, which is then not rewritten."""
+    target = page.parent / name
     if target.is_dir() and not target.is_symlink():
         raise ValueError(f"{target}: is a directory")
-    if os.path.lexists(target) and not force:
-        raise ValueError(f"{target} already exists — pass --force to replace it (the "
-                         "export beside a published page is never overwritten by accident)")
+    if any(target.resolve() == path.resolve() for path in inputs):
+        raise ValueError(f"{target}: is an input of this build (the template or the --plain "
+                         "file) — refusing to overwrite it")
+    if os.path.lexists(target) and not force and (
+            source is None or target.resolve() != source.resolve()):
+        raise ValueError(f"{target} already exists — pass --force to replace it (a file "
+                         "beside a published page is never overwritten by accident)")
     return target
 
 
@@ -2922,21 +2928,6 @@ def _read_plain_file(path: Path) -> str:
         raise ValueError(f"plain: cannot read {path}: {exc.strerror or exc}") from None
 
 
-def _triage_plain_target(page: Path, source: Path, force: bool) -> Path:
-    """`plain.json` beside the page, checked before anything is written:
-    a directory there is refused, an existing path (a symlink too) needs
-    --force — unless it already is the source file itself."""
-    from dct.workflows.triage_page import PLAIN_FILENAME
-
-    target = page.parent / PLAIN_FILENAME
-    if target.is_dir() and not target.is_symlink():
-        raise ValueError(f"{target}: is a directory")
-    if os.path.lexists(target) and not force and target.resolve() != source.resolve():
-        raise ValueError(f"{target} already exists — pass --force to replace it (the "
-                         "published plain layer is never overwritten by accident)")
-    return target
-
-
 def cmd_triage_page(args):
     """`dct triage page (<code> | --cycle-id N) --out <file>` — build a
     cycle's triage page from its export (#930 §3; read-only on the database).
@@ -2947,25 +2938,28 @@ def cmd_triage_page(args):
     unless the build succeeds, and an existing --out is replaced only with
     --force (atomically). --out naming a directory writes
     `<dir>/<safe code>.html`; an empty --out is refused before anything is
-    read. Prints `<out>: <n> cards, closed=<yes|no>, suggested=<by>,
-    digest=<hex>` (or `suggested=none`) — the digest of the very export the
-    page holds.
+    read. Prints `<out>: <n> cards, closed=<yes|no>, digest=<hex>` — the
+    digest of the very export the page holds, the one `dct triage accept
+    --expected-digest` and the page's version 2 decision text are checked
+    against (K-32).
 
-    --plain <file> (#988): the plain-language layer. The file is validated
-    against the same export (validate_plain_layer) BEFORE anything is
-    written, then copied byte for byte as `plain.json` beside the page under
-    the page's --force rule (a file already there is replaced only with
-    --force; a source that already is that file is validated, not
-    rewritten). Prints a further line `<dir>/plain.json: plain layer, <n>
-    cards`.
+    Companion files beside the page, each printed on a line of its own:
+    cards.json (owner decision 2026-10-21) — the export the page was built
+    from, the bytes `dct triage export` prints, for a consultant who does
+    not read the HTML (`<dir>/cards.json: cards export, <n> cards`);
+    cards-blind.json (triage lanes §5.1) — the blind export a counter-model
+    reads before it proposes, the bytes `dct triage export --blind` prints
+    (`<dir>/cards-blind.json: blind export, <n> cards`); with --plain <file>
+    (#988) plain.json — the plain-language layer, validated against the same
+    export (validate_plain_layer) and copied byte for byte (`<dir>/plain.json:
+    plain layer, <n> cards`; a source that already is that file is
+    validated, not rewritten).
 
-    cards.json (owner decision 2026-10-21): every build also writes the
-    export it was built from beside the page — the bytes `dct triage export
-    --json` prints — so the cards, options, proposals and decisions can be
-    handed to a consultant without reading the HTML. Same --force rule; every
-    target (page, cards.json, plain.json) is checked before the first write,
-    and --out may not be named cards.json or plain.json. Prints a second
-    line `<dir>/cards.json: cards export, <n> cards`.
+    Every target (page, cards.json, cards-blind.json, plain.json) is checked
+    before the first write under the page's --force rule; --out may not take
+    a companion file's name, and no target may be the template or the
+    --plain source. The blind export is a second read of the cycle (the
+    workflow returns one projection per call).
     """
     _require_one_triage_selector(args)
     if not args.out.strip():
@@ -2982,34 +2976,41 @@ def cmd_triage_page(args):
         sys.exit(1)
 
     from dct.workflows.triage import export_triage
-    from dct.workflows.triage_page import build_triage_page, validate_plain_layer
+    from dct.workflows.triage_page import (
+        PLAIN_FILENAME,
+        build_triage_page,
+        validate_plain_layer,
+    )
 
     engine = _get_readonly_engine()
     plain_out = plain_cards = None
+    inputs = (template_path,) if plain_path is None else (template_path, plain_path)
     try:
         cycle, project = _triage_cycle_ref(args, engine)
         export = export_triage(engine, cycle, project=project)
-        out = _triage_page_target(args.out, export["cycle"]["code"], template_path, args.force)
+        blind = export_triage(engine, cycle, project=project, blind=True)
+        out = _triage_page_target(args.out, export["cycle"]["code"], template_path, args.force,
+                                  plain_path)
         page = build_triage_page(export, template_text, topic=args.topic,
                                  context=args.context, lede=args.lede)
-        cards_out = _triage_cards_target(out, args.force)
+        cards_out = _triage_companion_target(out, _TRIAGE_CARDS_FILENAME, args.force, inputs)
+        blind_out = _triage_companion_target(out, _TRIAGE_BLIND_FILENAME, args.force, inputs)
         if plain_path is not None:
             plain_cards = validate_plain_layer(plain_text, export)
-            plain_out = _triage_plain_target(out, plain_path, args.force)
+            plain_out = _triage_companion_target(out, PLAIN_FILENAME, args.force,
+                                                 (template_path,), source=plain_path)
         _write_new_file(out, page, args.force)
         _write_new_file(cards_out, _triage_export_json(export), args.force)
+        _write_new_file(blind_out, _triage_export_json(blind), args.force)
         if plain_out is not None and plain_out.resolve() != plain_path.resolve():
             _write_new_file(plain_out, plain_text, args.force)
     except Exception as e:
         print(f"✗ Error: {e}", file=sys.stderr)
         sys.exit(1)
-    # The digest of THIS build's export (K-32): the one the owner will see on
-    # the published page, to be passed to `dct triage accept --expected-digest`.
-    suggested = (f"{export['suggested']['by']}, digest={export['suggested']['digest']}"
-                 if export["suggested"] else "none")
     print(f"{out}: {len(export['cards'])} cards, "
-          f"closed={'yes' if export['closed'] else 'no'}, suggested={suggested}")
+          f"closed={'yes' if export['closed'] else 'no'}, digest={export['digest']}")
     print(f"{cards_out}: cards export, {len(export['cards'])} cards")
+    print(f"{blind_out}: blind export, {len(blind['cards'])} cards")
     if plain_out is not None:
         print(f"{plain_out}: plain layer, {plain_cards} cards")
 
@@ -3052,11 +3053,14 @@ def cmd_triage_record(args):
 
 def cmd_triage_suggest(args):
     """`dct triage suggest (<code> | --cycle-id N) --from-file <file|-> --by
-    <proposer>` — suggest_findings, the MCP tool's core, from a file holding
-    its `suggestions` argument: the flat {"K-<n>": {dec, opt, note}} map,
-    never the page's {by, date, answers} envelope (#1140). Proposals only —
-    the owner's decisions are never touched; one invalid entry writes
-    nothing; the file is read before the database is touched."""
+    <label> [--role counter|coordinator]` — suggest_findings, the MCP tool's
+    core, from a file holding its `suggestions` argument: the flat {"K-<n>":
+    {dec, opt, note, reason}} map, never the page's {by, date, answers}
+    envelope (#1140). `--by` is the participant's label; --role coordinator
+    revises the coordinator's baseline under the label that opened the
+    cycle. Proposals only — the owner's decisions are never touched; one
+    invalid entry writes nothing; the file is read before the database is
+    touched. Prints the revisions written and the identical resubmissions."""
     from dct.workflows.triage import suggest_findings
 
     _require_one_triage_selector(args)
@@ -3068,11 +3072,150 @@ def cmd_triage_suggest(args):
     engine = _get_engine()
     try:
         cycle, project = _triage_cycle_ref(args, engine)
-        out = suggest_findings(engine, cycle, args.by, suggestions, project=project)
+        out = suggest_findings(engine, cycle, args.by, suggestions, role=args.role,
+                               project=project)
     except Exception as e:
         print(f"✗ Error: {e}", file=sys.stderr)
         sys.exit(1)
-    print(f"✓ Recorded {out['suggested']} proposal(s) by {args.by} — proposals, not decisions")
+    print(f"✓ Recorded {out['suggested']} proposal(s) by {args.by} as "
+          f"{out['participant']['role']} — proposals, not decisions")
+    if out["unchanged"]:
+        print(f"  unchanged (the same position is already recorded): "
+              f"{', '.join(out['unchanged'])}")
+
+
+# The keys of the verification file of `dct triage verify` — verify_finding's
+# arguments except the cycle and the author (--by).
+_VERIFY_FILE_KEYS = ("finding", "result", "text", "evidence", "changes", "reason")
+
+
+def _verification_args(value) -> dict:
+    """verify_finding's keyword arguments from the JSON object of `dct triage
+    verify --from-file`. ValueError on a non-object, an unknown key or a
+    missing finding; the values themselves are left to the core."""
+    if not isinstance(value, dict):
+        raise ValueError("the verification file must be a JSON object {finding, result, "  # noqa: TRY004 — every refusal is a ValueError
+                         "text, evidence, changes, reason}")
+    unknown = sorted(set(value) - set(_VERIFY_FILE_KEYS))
+    if unknown:
+        raise ValueError(f"verification: unknown keys: {', '.join(unknown)} (known: "
+                         f"{', '.join(_VERIFY_FILE_KEYS)})")
+    if value.get("finding") in (None, ""):
+        raise ValueError("verification: finding is required ('K-<n>')")
+    return {key: value.get(key) for key in _VERIFY_FILE_KEYS}
+
+
+def cmd_triage_verify(args):
+    """`dct triage verify (<code> | --cycle-id N) --from-file <file|-> --by
+    <who>` — verify_finding, the MCP tool's core, from a file holding one
+    verification {finding, result, text, evidence?, changes?, reason?}
+    (`--by` = verified_by). One transaction: the row is appended, S / O / E
+    move to `changes`, every current proposal on the finding becomes stale,
+    a recorded decision is kept and named. The file is read before the
+    database is touched."""
+    from dct.workflows.triage import verify_finding
+
+    _require_one_triage_selector(args)
+    try:
+        call = _verification_args(_read_json_file(args.from_file))
+    except ValueError as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    engine = _get_engine()
+    try:
+        cycle, project = _triage_cycle_ref(args, engine)
+        out = verify_finding(engine, cycle, call["finding"], call["result"], call["text"],
+                             args.by, evidence=call["evidence"], changes=call["changes"],
+                             reason=call["reason"], project=project)
+    except Exception as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    changed = ", ".join(f"{field} {move['from']} → {move['to']}"
+                        for field, move in out["changed"].items()) or "nothing"
+    print(f"✓ Verification #{out['verification_id']} of {out['finding']} recorded — changed: "
+          f"{changed}; class: {out['class_rec']}; stale proposals: {out['stale']}")
+    if out["override_kept"]:
+        print(f"  class override kept while the derived class moved: "
+              f"{', '.join(out['override_kept'])}")
+    if out["decided_before"]:
+        print(f"  decided before this verification (re-decide if it matters): "
+              f"{', '.join(out['decided_before'])}")
+
+
+def cmd_triage_deps(args):
+    """`dct triage deps (<code> | --cycle-id N) --from-file <file|-> --by
+    <who>` — set_dependencies, the MCP tool's core, from a file holding its
+    `dependencies` array ([] clears the set; `--by` = recorded_by). A FULL
+    REPLACE of the cycle's set in one transaction; automatic notes resting
+    only on removed pairs return to undecided and are named. The file is
+    read before the database is touched."""
+    from dct.workflows.triage import set_dependencies
+
+    _require_one_triage_selector(args)
+    try:
+        dependencies = _read_json_file(args.from_file)
+    except ValueError as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    engine = _get_engine()
+    try:
+        cycle, project = _triage_cycle_ref(args, engine)
+        out = set_dependencies(engine, cycle, dependencies, args.by, project=project)
+    except Exception as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"✓ Dependencies of triage cycle #{out['cycle_id']}: {out['dependencies']} pair(s) "
+          f"(added {out['added']}, removed {out['removed']})")
+    if out["auto_reverted"]:
+        print(f"  automatic notes returned to undecided: {', '.join(out['auto_reverted'])}")
+
+
+def cmd_triage_annotate(args):
+    """`dct triage annotate (<code> | --cycle-id N) --from-file <file|-> --by
+    <who>` — annotate_findings, the MCP tool's core, from a file holding its
+    `annotations` map {"K-<n>": {difference, exchange, same_fix, spot}}
+    (`--by` = the difference's author). One transaction; the file is read
+    before the database is touched."""
+    from dct.workflows.triage import annotate_findings
+
+    _require_one_triage_selector(args)
+    try:
+        annotations = _read_json_file(args.from_file)
+    except ValueError as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    engine = _get_engine()
+    try:
+        cycle, project = _triage_cycle_ref(args, engine)
+        out = annotate_findings(engine, cycle, annotations, args.by, project=project)
+    except Exception as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"✓ Annotated {out['annotated']} finding(s) — spot check: {out['spot'] or 'none'}")
+
+
+def cmd_triage_withdraw(args):
+    """`dct triage withdraw (<code> | --cycle-id N) --by <label> --reason
+    <text>` — withdraw_participant: the counter participant stops being a
+    voice, its rows stay as history and its label stays taken."""
+    from dct.workflows.triage import withdraw_participant
+
+    _require_one_triage_selector(args)
+    engine = _get_engine()
+    try:
+        cycle, project = _triage_cycle_ref(args, engine)
+        out = withdraw_participant(engine, cycle, args.by, args.reason, project=project)
+    except Exception as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"✓ Withdrew {out['participant']['label']} from triage cycle #{out['cycle_id']} — "
+          "its proposals stay as history")
+
+
+def _triage_list_line(label: str, keys) -> None:
+    """One indented `<label>: K-a, K-b` line, printed only when keys exist."""
+    if keys:
+        print(f"  {label}: {', '.join(keys)}")
 
 
 def cmd_triage_decide(args):
@@ -3082,7 +3225,10 @@ def cmd_triage_decide(args):
     nothing), then one transaction; only the cards the text decides change.
     A card line left with the no-decision label and no note is skipped
     (K-31) and listed; a starting-point line is stored as the decisions'
-    text origin (K-40). Every language of the string table is read (#991)."""
+    text origin (K-40). Every language of the string table is read (#991).
+    A version 2 text is bound to its page digest; the automatic notes it
+    did not apply over an earlier answer and those the write ended are
+    listed."""
     from dct.workflows.triage import decide_findings_from_text
 
     _require_one_triage_selector(args)
@@ -3097,17 +3243,21 @@ def cmd_triage_decide(args):
         sys.exit(1)
     print(f"✓ Parsed {out['parsed']}, decided {out['decided']} — "
           f"undecided: {_triage_undecided(out['undecided'])}")
-    if out["skipped"]:
-        print(f"  skipped (no decision on the page, unchanged): {', '.join(out['skipped'])}")
+    _triage_list_line("skipped (no decision on the page, unchanged)", out["skipped"])
+    _triage_list_line("automatic notes not applied over an earlier answer",
+                      out["auto_skipped"])
+    _triage_list_line("automatic notes returned to undecided", out["auto_reverted"])
 
 
 def cmd_triage_accept(args):
-    """`dct triage accept (<code> | --cycle-id N) --expected-by <who>
-    --expected-digest <hex>` — the OWNER accepts the proposals they saw as
-    final (accept_suggestions). The digest is SUGGESTED.digest of the export
-    the published page was built from (K-32) — never one read just now: a
-    proposal changed since then (even by the same author) refuses the whole
-    acceptance, nothing written."""
+    """`dct triage accept (<code> | --cycle-id N) --expected-digest <hex>
+    [--expected-by <label>]` — the OWNER accepts the agreed positions as
+    final (accept_suggestions): only findings every voice of the cycle
+    agrees on are written; the others are listed for the owner to decide by
+    hand. The digest is the one `dct triage page` printed for the published
+    page (K-32) — never one read just now: anything changed since refuses
+    the whole acceptance, nothing written. --expected-by: the cycle must
+    have exactly that one counter voice."""
     from dct.workflows.triage import accept_suggestions
 
     _require_one_triage_selector(args)
@@ -3121,17 +3271,20 @@ def cmd_triage_accept(args):
     except Exception as e:
         print(f"✗ Error: {e}", file=sys.stderr)
         sys.exit(1)
-    print(f"✓ Accepted {out['decided']} proposal(s) by {args.expected_by} — "
+    print(f"✓ Accepted {out['decided']} agreed position(s) — "
           f"undecided: {_triage_undecided(out['undecided'])}")
-    if out["without_suggestion"]:
-        print(f"  without a proposal (untouched): {', '.join(out['without_suggestion'])}")
-    if out["already_decided"]:
-        print(f"  replaced earlier decisions: {', '.join(out['already_decided'])}")
+    _triage_list_line("incomplete (not every voice answered — the owner decides by hand)",
+                      out["incomplete"])
+    _triage_list_line("not agreed (several positions — the owner decides by hand)",
+                      out["not_agreed"])
+    _triage_list_line("replaced earlier decisions", out["already_decided"])
+    _triage_list_line("automatic notes returned to undecided", out["auto_reverted"])
 
 
 def cmd_triage_close(args):
     """`dct triage close (<code> | --cycle-id N) --source <where> [--note …]…`
-    — close_triage; refused while a finding is undecided."""
+    — close_triage: refused while no finding holds an owner answer; every
+    finding still undecided is recorded as discuss, left open, and listed."""
     from dct.workflows.triage import close_triage
 
     _require_one_triage_selector(args)
@@ -3145,6 +3298,7 @@ def cmd_triage_close(args):
         sys.exit(1)
     print(f"✓ Closed triage cycle #{out['cycle_id']} — {len(out['closed']['answers'])} "
           f"answer(s), source: {out['closed']['source']}")
+    _triage_list_line("left open (recorded as discuss)", [f"K-{s}" for s in out["left_open"]])
 
 
 # ── MCP server (stdio) ───────────────────────────────────────────────────────
@@ -4403,8 +4557,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_tag_merge.add_argument("into_name", metavar="into")
 
     # triage findings ledger (#909, #930) — opening a cycle, its page link and
-    # promotion go through MCP only; recording findings and proposals from a
-    # file (#1140), the page build and the owner's decisions also run here
+    # promotion go through MCP only; recording findings, proposals,
+    # verifications, dependencies and annotations from a file (#1140, triage
+    # lanes), the page build and the owner's decisions also run here
     p_triage = sub.add_parser("triage", help="Triage findings ledger (review findings)")
     p_triage_sub = p_triage.add_subparsers(dest="triage_command")
 
@@ -4418,13 +4573,13 @@ def build_parser() -> argparse.ArgumentParser:
                             "with --cycle-id: checked when given)")
 
     p_tr_export = p_triage_sub.add_parser(
-        "export",
-        help="Print a cycle's triage-page constants CLOSED / SUGGESTED / CARDS (read-only)",
-    )
+        "export", help="Print a cycle's export as JSON (read-only)")
     _triage_cycle_args(p_tr_export)
     p_tr_export.add_argument("--json", action="store_true",
-                             help="Print the whole export {cycle, cards, closed, suggested} "
-                                  "as JSON instead of the constant declarations")
+                             help="Accepted for older callers; the output is always JSON")
+    p_tr_export.add_argument("--blind", action="store_true",
+                             help="Print the blind export a counter-model reads (no "
+                                  "positions, authors, classes or decisions)")
 
     p_tr_page = p_triage_sub.add_parser(
         "page", help="Build a cycle's triage page from its export (read-only on the database)")
@@ -4444,7 +4599,8 @@ def build_parser() -> argparse.ArgumentParser:
                                 "validated against the cycle's cards, then copied as "
                                 "plain.json beside the page")
     p_tr_page.add_argument("--force", action="store_true",
-                           help="Replace an existing --out file (and plain.json)")
+                           help="Replace an existing --out file (and cards.json, "
+                                "cards-blind.json, plain.json beside it)")
 
     p_tr_record = p_triage_sub.add_parser(
         "record", help="Record review findings from a JSON file (record_findings, atomically)")
@@ -4456,15 +4612,52 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Print the recorded [{seq, finding_id, first_seen_id}] as JSON")
 
     p_tr_suggest = p_triage_sub.add_parser(
-        "suggest", help="Record an agent's proposals from a JSON file (suggest_findings; "
-                        "never decisions)")
+        "suggest", help="Record a participant's proposals from a JSON file "
+                        "(suggest_findings; never decisions)")
     _triage_cycle_args(p_tr_suggest)
     p_tr_suggest.add_argument("--from-file", required=True, metavar="FILE",
-                              help='JSON object {"K-<n>": {dec, opt, note}} — the `suggestions` '
-                                   "argument of suggest_findings, not the {by, date, answers} "
-                                   "envelope ('-' = stdin)")
+                              help='JSON object {"K-<n>": {dec, opt, note, reason}} — the '
+                                   "`suggestions` argument of suggest_findings, not the {by, "
+                                   "date, answers} envelope ('-' = stdin)")
     p_tr_suggest.add_argument("--by", required=True,
-                              help="Who proposes, model included (e.g. 'Codex (gpt-5.5)')")
+                              help="The participant's label, model included (e.g. "
+                                   "'Codex (gpt-5.5)')")
+    p_tr_suggest.add_argument("--role", choices=("counter", "coordinator"), default="counter",
+                              help="counter (default): a proposing voice; coordinator: the "
+                                   "coordinator revises its baseline (the label that opened "
+                                   "the cycle)")
+
+    p_tr_verify = p_triage_sub.add_parser(
+        "verify", help="Record a verification of one finding from a JSON file (verify_finding)")
+    _triage_cycle_args(p_tr_verify)
+    p_tr_verify.add_argument("--from-file", required=True, metavar="FILE",
+                             help="JSON object {finding, result, text, evidence, changes, "
+                                  "reason} ('-' = stdin)")
+    p_tr_verify.add_argument("--by", required=True, help="Who verified (verified_by)")
+
+    p_tr_deps = p_triage_sub.add_parser(
+        "deps", help="Replace the cycle's dependencies from a JSON file (set_dependencies)")
+    _triage_cycle_args(p_tr_deps)
+    p_tr_deps.add_argument("--from-file", required=True, metavar="FILE",
+                           help="JSON array [{first, opt, then: [K-n…], effect, why, text}] "
+                                "— the whole set, [] clears it ('-' = stdin)")
+    p_tr_deps.add_argument("--by", required=True, help="Who recorded the set (recorded_by)")
+
+    p_tr_annotate = p_triage_sub.add_parser(
+        "annotate", help="Record the coordinator's annotations from a JSON file "
+                         "(annotate_findings)")
+    _triage_cycle_args(p_tr_annotate)
+    p_tr_annotate.add_argument("--from-file", required=True, metavar="FILE",
+                               help='JSON object {"K-<n>": {difference, exchange, same_fix, '
+                                    "spot}} ('-' = stdin)")
+    p_tr_annotate.add_argument("--by", required=True,
+                               help="Who annotates (the difference's author)")
+
+    p_tr_withdraw = p_triage_sub.add_parser(
+        "withdraw", help="Withdraw a counter participant (its proposals stay as history)")
+    _triage_cycle_args(p_tr_withdraw)
+    p_tr_withdraw.add_argument("--by", required=True, help="The counter participant's label")
+    p_tr_withdraw.add_argument("--reason", required=True, help="Why it is withdrawn")
 
     p_tr_decide = p_triage_sub.add_parser(
         "decide", help="Record the owner's pasted decision text (the page's generated text)")
@@ -4477,21 +4670,20 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Where the owner's words are recorded (e.g. 'chat 2026-10-14')")
 
     p_tr_accept = p_triage_sub.add_parser(
-        "accept", help="The owner accepts the agent's proposals as final decisions")
+        "accept", help="The owner accepts the agreed positions as final decisions")
     _triage_cycle_args(p_tr_accept)
-    p_tr_accept.add_argument("--expected-by", required=True,
-                             help="Who made the proposals the owner saw (refused when any "
-                                  "proposal is by someone else)")
+    p_tr_accept.add_argument("--expected-by",
+                             help="Optional check: the one counter voice the owner saw "
+                                  "(refused when the cycle's counter voices differ)")
     p_tr_accept.add_argument("--expected-digest", required=True, metavar="HEX",
-                             help="SUGGESTED.digest of the export the published page was "
-                                  "built from (refused when the cards or proposals changed "
-                                  "since)")
+                             help="The digest `dct triage page` printed for the published "
+                                  "page (refused when the cycle changed since)")
     p_tr_accept.add_argument("--decided-by", required=True,
                              help="The PERSON who accepted (e.g. owner)")
     p_tr_accept.add_argument("--source", required=True,
                              help="Where the owner's acceptance is recorded")
     p_tr_accept.add_argument("--overwrite", action="store_true",
-                             help="Replace decisions already recorded on proposed cards")
+                             help="Replace decisions already recorded on agreed cards")
 
     p_tr_close = p_triage_sub.add_parser(
         "close", help="Close a cycle with the owner's recorded answers")
@@ -4748,6 +4940,10 @@ TRIAGE_COMMAND_MAP = {
     "page": cmd_triage_page,
     "record": cmd_triage_record,
     "suggest": cmd_triage_suggest,
+    "verify": cmd_triage_verify,
+    "deps": cmd_triage_deps,
+    "annotate": cmd_triage_annotate,
+    "withdraw": cmd_triage_withdraw,
     "decide": cmd_triage_decide,
     "accept": cmd_triage_accept,
     "close": cmd_triage_close,

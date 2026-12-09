@@ -30,10 +30,14 @@ Contract under test (spec #909 §3, owner decisions §8):
   update_triage of an open cycle's page link (omitted ≠ cleared).
 - #930 rev 4: a "— (brak decyzji)" line without a note is skipped (K-31,
   stored state kept, listed), with a note it refuses the batch; the
-  acceptance is bound to suggestion_digest of the export the owner saw,
-  compared under the cycle lock (K-32); the text's prefill line is stored
-  in decision_text_origin of the findings it decides and reset by every
-  other decision write (K-40).
+  acceptance is bound to the digest of the export the owner saw, compared
+  under the cycle lock (K-32, triage lanes §6.2: the version 2 triage
+  digest); the text's prefill line is stored in decision_text_origin of the
+  findings it decides and reset by every other decision write (K-40).
+- triage lanes §6.2 / §7: the acceptance takes only the agreed findings;
+  the close records the findings left undecided as discuss, left open.
+  The version 2 text, the decision basis and the end of automatic notes
+  are tested in tests/test_triage_decisions.py.
 Expectations come from the spec and the rubric, not from reading the code.
 """
 
@@ -53,6 +57,7 @@ from dct.core.items import create_item, create_item_conn, get_item, resolve_item
 from dct.core.projects import create_project, delete_project
 from dct.db import (
     finding_options,
+    finding_proposals,
     finding_reviewers,
     findings,
     items,
@@ -60,6 +65,7 @@ from dct.db import (
     lock_row,
     projects,
     triage_cycles,
+    triage_participants,
 )
 from dct.workflows import triage as triage_module
 from dct.workflows.triage import (
@@ -81,9 +87,11 @@ from dct.workflows.triage import (
     resolve_cycle,
     reviewer_precision,
     suggest_findings,
-    suggestion_digest,
     update_triage,
+    verify_finding,
+    withdraw_participant,
 )
+from dct.workflows.triage_derive import triage_digest
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -455,9 +463,9 @@ class TestDecide:
     def test_keys_may_be_k_labels_or_seqs_and_undecided_is_reported(self, triaged):
         eng, cycle_id = triaged
         assert decide(eng, cycle_id, {"K-1": {"dec": "fix", "opt": "a"}}) == {
-            "decided": 1, "undecided": [2]}
+            "decided": 1, "undecided": [2], "auto_reverted": []}
         assert decide(eng, cycle_id, {2: {"dec": "backlog"}}) == {
-            "decided": 1, "undecided": []}
+            "decided": 1, "undecided": [], "auto_reverted": []}
 
     @pytest.mark.parametrize(("decisions", "match"), [
         ({"K-1": {"dec": "fix"}, "K-9": {"dec": "note"}}, "no live finding K-9"),
@@ -523,14 +531,19 @@ class TestDecide:
 
 class TestSuggest:
     def test_suggestions_never_touch_the_decision(self, triaged):
+        """Triage lanes §2.2: a proposal is a revision of its participant's
+        position (finding_proposals), never a decision."""
         eng, cycle_id = triaged
         decide(eng, cycle_id, {"K-1": {"dec": "reject", "note": "owner"}})
-        assert suggest_findings(eng, cycle_id, "Codex", {
-            "K-1": {"dec": "fix", "opt": "a", "note": "proposed"}}) == {"suggested": 1}
+        out = suggest_findings(eng, cycle_id, "Codex", {
+            "K-1": {"dec": "fix", "opt": "a", "note": "proposed"}})
+        assert (out["suggested"], out["unchanged"], out["participant"]["label"]) == (
+            1, [], "Codex")
         row = _row(eng, 1)
         assert (row["decision"], row["decision_note"]) == ("reject", "owner")
-        assert (row["suggested_decision"], row["suggested_opt"], row["suggested_by"]) == (
-            "fix", "a", "Codex")
+        assert export_triage(eng, cycle_id)["proposals"]["K-1"][1] == {
+            "by": "Codex", "role": "counter", "dec": "fix", "opt": "a", "note": "proposed",
+            "rev": 1, "stale": False, "was": {"dec": None, "opt": None}, "reason": None}
 
     def test_export_carries_suggested_with_the_latest_proposer(self, triaged):
         eng, cycle_id = triaged
@@ -552,25 +565,33 @@ class TestSuggest:
             suggest_findings(eng, cycle_id, by, {"K-1": {"dec": "fix"}})
 
     def test_a_proposer_name_over_its_width_is_refused(self, triaged):
+        """The proposer is a participant label: as wide as created_by (200)."""
         eng, cycle_id = triaged
         with pytest.raises(ValueError, match="never truncated"):
-            suggest_findings(eng, cycle_id, "c" * 101, {"K-1": {"dec": "fix"}})
+            suggest_findings(eng, cycle_id, "c" * 201, {"K-1": {"dec": "fix"}})
 
     def test_one_bad_suggestion_writes_none(self, triaged):
         eng, cycle_id = triaged
         with pytest.raises(ValueError, match="no live finding K-3"):
             suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}, "K-3": {"dec": "fix"}})
-        assert _row(eng, 1)["suggested_decision"] is None
+        assert export_triage(eng, cycle_id)["proposals"] is None  # no row, no participant
 
 
 class TestClose:
-    def test_close_is_refused_while_a_finding_is_undecided(self, triaged):
+    def test_a_finding_left_undecided_is_closed_as_discuss_left_open(self, triaged):
+        """Triage lanes §7 / D6: an undecided finding becomes discuss at
+        the close, note NULL, basis left_open, stamped by the close."""
         eng, cycle_id = triaged
         decide(eng, cycle_id, {"K-1": {"dec": "fix"}})
-        with pytest.raises(ValueError, match="1 finding\\(s\\) undecided — K-2"):
-            close_triage(eng, cycle_id, source="chat")
-        with eng.connect() as conn:
-            assert conn.execute(sa.select(triage_cycles.c.closed_at)).scalar_one() is None
+        out = close_triage(eng, cycle_id, source="chat 2026-12-09")
+        assert out["left_open"] == [2]
+        assert out["closed"]["answers"]["K-2"] == {"dec": "discuss", "opt": "", "note": "",
+                                                   "basis": "left_open"}
+        k2 = _row(eng, 2)
+        assert (k2["decision"], k2["decision_note"], k2["decided_by"], k2["decision_source"],
+                k2["decision_basis"]) == ("discuss", None, "owner", "chat 2026-12-09",
+                                          "left_open")
+        assert k2["decision_basis_at"] == k2["decided_at"]
 
     def test_a_discuss_decision_lets_the_cycle_close(self, triaged):
         eng, cycle_id = triaged
@@ -585,10 +606,12 @@ class TestClose:
             "date": today, "source": "chat 2026-10-13", "rubric": 2,
             "notes": ["Executed: K-1.", "K-2 stays open."],
             "answers": {
-                "K-1": {"dec": "fix", "opt": "a", "note": "go"},
-                "K-2": {"dec": "discuss", "opt": "", "note": "left open by the owner"},
+                "K-1": {"dec": "fix", "opt": "a", "note": "go", "basis": "own"},
+                "K-2": {"dec": "discuss", "opt": "", "note": "left open by the owner",
+                        "basis": "own"},
             },
         }
+        assert out["left_open"] == []
         assert export_triage(eng, cycle_id)["closed"] == out["closed"]
         json.dumps(out)  # JSON-native payload
 
@@ -1090,9 +1113,12 @@ class TestCycleRace:
         assert _count(eng, findings) == 1
         assert row["decision"] is None and row["suggested_decision"] is None
 
-    def test_a_finding_committed_while_the_close_waits_refuses_the_close(
+    def test_a_finding_committed_while_the_close_waits_is_closed_as_left_open(
         self, concurrent_engine, lock_probe,
     ):
+        """The close reads the findings after the cycle lock (§7): one
+        committed while it waits is recorded as discuss, left open — never
+        left undecided in a closed cycle."""
         eng = concurrent_engine
         cycle_id = _setup(eng)
         _recorded(eng, cycle_id, finding())
@@ -1105,10 +1131,11 @@ class TestCycleRace:
             eng, lock_probe, cycle_id,
             lambda: close_triage(eng, cycle_id, source="chat"), insert_undecided)
 
-        assert isinstance(outcome, ValueError), outcome
-        assert "undecided — K-2" in str(outcome)
+        assert not isinstance(outcome, Exception), outcome
+        assert outcome["left_open"] == [2]
         with eng.connect() as conn:
-            assert conn.execute(sa.select(triage_cycles.c.closed_at)).scalar_one() is None
+            assert conn.execute(sa.select(findings.c.decision).where(
+                findings.c.seq == 2)).scalar_one() == "discuss"
 
 
 # ── K-5: the origin of a decision ────────────────────────────────────────────
@@ -1393,7 +1420,7 @@ class TestResolveCycle:
         assert record_findings(eng, "rev-x", [finding()], **kw)["cycle_id"] == 2
         suggest_findings(eng, "rev-x", "Codex", {"K-1": {"dec": "fix"}}, **kw)
         assert decide(eng, "rev-x", {"K-1": {"dec": "fix"}}, **kw) == {
-            "decided": 1, "undecided": []}
+            "decided": 1, "undecided": [], "auto_reverted": []}
         assert export_triage(eng, "rev-x", **kw)["cycle"]["id"] == 2
         assert len(list_findings(eng, "proj-a", cycle="rev-x")["rows"]) == 1
         assert len(list_findings(eng, "proj-a", cycle=2)["rows"]) == 1
@@ -1985,7 +2012,8 @@ class TestDecideFromText:
         out = decide_findings_from_text(
             eng, cycle_id, page_text(card_line("K-1", "Fix teraz", opt="a", note="ok")),
             **OWNER)
-        assert out == {"decided": 1, "undecided": [], "parsed": 1, "skipped": []}
+        assert out == {"decided": 1, "undecided": [], "parsed": 1, "skipped": [],
+                       "auto_skipped": [], "auto_reverted": []}
         k1, k2 = _row(eng, 1), _row(eng, 2)
         assert (k1["decision"], k1["decision_opt"], k1["decision_note"]) == ("fix", "a", "ok")
         assert (k1["decided_by"], k1["decision_source"]) == (
@@ -1995,7 +2023,8 @@ class TestDecideFromText:
     def test_undecided_lists_the_findings_still_open_after_a_partial_text(self, triaged):
         eng, _cycle_id = triaged
         out = decide_findings_from_text(eng, "rev-1", "K-2: note", project="proj-a", **OWNER)
-        assert out == {"decided": 1, "undecided": [1], "parsed": 1, "skipped": []}
+        assert out == {"decided": 1, "undecided": [1], "parsed": 1, "skipped": [],
+                       "auto_skipped": [], "auto_reverted": []}
 
     def test_a_valid_line_then_an_invalid_one_writes_nothing(self, triaged):
         eng, cycle_id = triaged
@@ -2067,13 +2096,17 @@ class TestParseDecisionBatch:
         assert parse_decision_batch(text, cards=CARDS_AB) == {
             "decisions": {"K-1": {"dec": "fix", "opt": "a", "note": None}},
             "skipped": ["K-2", "K-10"],
+            "skipped_opts": {"K-2": None, "K-10": "a"},
             "prefill_line": None,
+            "page_digest": None,
+            "annotations": {},
         }
 
     def test_a_text_of_skipped_lines_only_has_no_decisions(self):
         text = page_text(card_line("K-2", NO_DECISION), card_line("K-1", NO_DECISION))
         assert parse_decision_batch(text, cards=CARDS_AB) == {
-            "decisions": {}, "skipped": ["K-2", "K-1"], "prefill_line": None}
+            "decisions": {}, "skipped": ["K-2", "K-1"], "skipped_opts": {"K-2": None, "K-1": None},
+            "prefill_line": None, "page_digest": None, "annotations": {}}
         assert parse_decision_text(text, cards=CARDS_AB) == {}
 
     @pytest.mark.parametrize("text", ["", "   \n", HEADER, page_text(prefill=True)])
@@ -2107,7 +2140,8 @@ class TestDecideFromTextBatch:
         text = page_text(card_line("K-1", "Zweryfikuj", opt="b", rec=False),
                          card_line("K-2", NO_DECISION))
         out = decide_findings_from_text(eng, cycle_id, text, **OWNER)
-        assert out == {"decided": 1, "undecided": [], "parsed": 1, "skipped": ["K-2"]}
+        assert out == {"decided": 1, "undecided": [], "parsed": 1, "skipped": ["K-2"],
+                       "auto_skipped": [], "auto_reverted": []}
         assert _decided(eng, 2)[:3] == ("backlog", None, "earlier")
         assert _decided(eng, 1)[:2] == ("verify", "b")
 
@@ -2119,7 +2153,8 @@ class TestDecideFromTextBatch:
                          prefill=True)
         out = decide_findings_from_text(eng, cycle_id, text, decided_by="someone else",
                                         decision_source="other")
-        assert out == {"decided": 0, "undecided": [2], "parsed": 0, "skipped": ["K-1", "K-2"]}
+        assert out == {"decided": 0, "undecided": [2], "parsed": 0, "skipped": ["K-1", "K-2"],
+                       "auto_skipped": [], "auto_reverted": []}
         assert (_row(eng, 1), _row(eng, 2)) == before
 
     def test_skipped_lines_only_still_refuse_a_closed_cycle(self, triaged):
@@ -2188,8 +2223,9 @@ class TestDecisionTextOrigin:
         if writer == "decide":
             decide(eng, cycle_id, {"K-1": {"dec": "verify"}})
         else:
-            suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "backlog"}})
+            suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
             accept(eng, cycle_id, overwrite=True)
+            assert _decided(eng, 1)[:2] == ("fix", "a")
         assert _decided(eng, 1)[4] is None
 
     def test_suggest_never_touches_the_origin(self, triaged):
@@ -2209,17 +2245,19 @@ class TestClosedOrigin:
         self, triaged,
     ):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-2": {"dec": "note", "note": "proposal"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-2": {"dec": "fix", "note": "proposal"}})
         text = page_text(card_line("K-1", "Fix teraz", opt="a", note="Tak — (a)."),
                          card_line("K-2", NO_DECISION), prefill=True)
         decide_findings_from_text(eng, cycle_id, text, **OWNER)
         accept(eng, cycle_id, expected_digest=_seen_digest(eng, cycle_id))
 
         closed = close_triage(eng, cycle_id, source="chat")["closed"]
+        # a version 1 text leaves the basis unknown (triage lanes §6.1)
         assert closed["answers"]["K-1"] == {"dec": "fix", "opt": "a", "note": "Tak — (a).",
                                             "origin": PREFILL}
         assert closed["answers"]["K-2"] == {
-            "dec": "note", "opt": "", "note": "[accepted proposal Codex] proposal"}
+            "dec": "fix", "opt": "", "note": "[accepted proposal claude-code, Codex] Codex: proposal",
+            "basis": "accepted", "accepted": ["claude-code", "Codex"]}
         assert export_triage(eng, cycle_id)["closed"] == closed
 
     def test_a_decision_rewritten_without_the_prefill_line_carries_no_origin(
@@ -2234,86 +2272,163 @@ class TestClosedOrigin:
         assert answers["K-1"]["dec"] == "verify"
 
 
-# ── #930 §8: accepting an agent's proposals ──────────────────────────────────
+# ── triage lanes §6.2: the owner's bulk acceptance of the agreed positions ───
 
 
 def accept(eng, cycle, **kw):
-    return accept_suggestions(eng, cycle, **{"expected_by": "Codex", **OWNER, **kw})
+    """accept_suggestions with the owner's stamp, bound by default to the
+    digest of the export the owner sees now."""
+    if "expected_digest" not in kw:
+        kw["expected_digest"] = export_triage(eng, cycle, project=kw.get("project"))["digest"]
+    return accept_suggestions(eng, cycle, **{**OWNER, **kw})
+
+
+def _proposal_ids(eng, by):
+    """The current proposal row ids of the participant labelled `by`, by seq."""
+    with eng.connect() as conn:
+        return dict(conn.execute(
+            sa.select(findings.c.seq, finding_proposals.c.id)
+            .join(findings, findings.c.id == finding_proposals.c.finding_id)
+            .join(triage_participants,
+                  triage_participants.c.id == finding_proposals.c.participant_id)
+            .where(triage_participants.c.label == by,
+                   finding_proposals.c.superseded_at.is_(None))).all())
+
+
+@pytest.fixture
+def three(engine):
+    """A cycle opened by claude-code with K-1 (options a / b, class fix,
+    recommended a), K-2 (no options, class fix) and K-3 (as K-1)."""
+    cycle_id = _setup(engine)
+    _recorded(engine, cycle_id, finding(), finding(fp="second", opts=[]), finding(fp="third"))
+    return engine, cycle_id
 
 
 class TestAcceptSuggestions:
-    def test_each_proposal_becomes_the_decision_with_the_prefixed_note(self, triaged):
+    def test_each_agreed_position_becomes_the_decision_naming_its_voices(self, triaged):
+        """The coordinator's baseline and Codex hold fix (a) on K-1 and fix on
+        K-2: both are agreed. The note names every voice holding the
+        position, then each proposer's note marked with its label."""
         eng, cycle_id = triaged
         suggest_findings(eng, cycle_id, "Codex", {
-            "K-1": {"dec": "fix", "opt": "b", "note": "bo [b] · prościej"},
-            "K-2": {"dec": "backlog"},  # no note
+            "K-1": {"dec": "fix", "opt": "a", "note": "bo [b] · prościej"},
+            "K-2": {"dec": "fix"},  # no note
         })
         out = accept(eng, cycle_id)
-        assert out == {"decided": 2, "undecided": [], "without_suggestion": [],
-                       "already_decided": []}
+        assert out == {"decided": 2, "undecided": [], "incomplete": [], "not_agreed": [],
+                       "already_decided": [], "auto_reverted": []}
         k1, k2 = _row(eng, 1), _row(eng, 2)
         assert (k1["decision"], k1["decision_opt"], k1["decision_note"]) == (
-            "fix", "b", "[accepted proposal Codex] bo [b] · prościej")
+            "fix", "a", "[accepted proposal claude-code, Codex] Codex: bo [b] · prościej")
         assert (k2["decision"], k2["decision_opt"], k2["decision_note"]) == (
-            "backlog", None, "[accepted proposal Codex]")
+            "fix", None, "[accepted proposal claude-code, Codex]")
         assert (k1["decided_by"], k1["decision_source"]) == (
             OWNER["decided_by"], OWNER["decision_source"])
+        rows = _proposal_ids(eng, "Codex")
+        assert (k1["decision_basis"], json.loads(k1["decision_basis_ref"])) == (
+            "accepted", {"proposals": [rows[1]], "baseline": {"dec": "fix", "opt": "a"}})
+        assert k1["decision_basis_at"] == k1["decided_at"]
         # the proposal itself stays recorded as a proposal
-        assert (k1["suggested_decision"], k1["suggested_by"]) == ("fix", "Codex")
+        assert export_triage(eng, cycle_id)["proposals"]["K-1"][1]["dec"] == "fix"
 
-    def test_findings_without_a_proposal_are_left_untouched_and_listed(self, triaged):
+    def test_a_coordinator_revision_and_two_counters_are_named_in_voice_order(self, triaged):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-2": {"dec": "note"}})
-        out = accept(eng, "rev-1", project="proj-a")
-        assert out == {"decided": 1, "undecided": [1], "without_suggestion": ["K-1"],
-                       "already_decided": []}
+        suggest_findings(eng, cycle_id, "claude-code", {
+            "K-1": {"dec": "fix", "opt": "a", "note": "keep (a)", "reason": "restated"}},
+            role="coordinator")
+        suggest_findings(eng, cycle_id, "Gemini", {"K-1": {"dec": "fix", "opt": "a", "note": "g"},
+                                                   "K-2": {"dec": "fix"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"},
+                                                  "K-2": {"dec": "fix", "note": "c"}})
+        accept(eng, cycle_id)
+        k1, k2 = _row(eng, 1), _row(eng, 2)
+        assert k1["decision_note"] == (
+            "[accepted proposal claude-code, Gemini, Codex] claude-code: keep (a) · Gemini: g")
+        assert k2["decision_note"] == "[accepted proposal claude-code, Gemini, Codex] Codex: c"
+        ref = json.loads(k1["decision_basis_ref"])
+        assert ref == {"proposals": sorted([_proposal_ids(eng, label)[1]
+                                            for label in ("claude-code", "Gemini", "Codex")]),
+                       "baseline": None}
+
+    def test_findings_left_alone_are_listed_once_as_incomplete_or_not_agreed(self, three):
+        """K-1: every counter answered, two positions → not_agreed. K-2:
+        Codex never answered → incomplete. K-3: agreed → accepted."""
+        eng, cycle_id = three
+        suggest_findings(eng, cycle_id, "Gemini", {"K-1": {"dec": "fix", "opt": "a"},
+                                                   "K-2": {"dec": "fix"},
+                                                   "K-3": {"dec": "fix", "opt": "a"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "b"},
+                                                  "K-3": {"dec": "fix", "opt": "a"}})
+        out = accept(eng, cycle_id)
+        assert (out["decided"], out["incomplete"], out["not_agreed"]) == (1, ["K-2"], ["K-1"])
+        assert out["undecided"] == [1, 2]
+        assert (_row(eng, 1)["decision"], _row(eng, 2)["decision"]) == (None, None)
+        assert _row(eng, 3)["decision"] == "fix"
+
+    def test_a_stale_answer_is_no_answer(self, triaged):
+        """§2.4: a verification makes every current row stale — the finding
+        has no complete answer until the counter confirms it."""
+        eng, cycle_id = triaged
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"},
+                                                  "K-2": {"dec": "fix"}})
+        verify_finding(eng, cycle_id, "K-1", "reproduced", "red test", "claude-code")
+        out = accept(eng, cycle_id)
+        assert (out["decided"], out["incomplete"]) == (1, ["K-1"])
         assert _row(eng, 1)["decision"] is None
 
-    def test_no_proposal_at_all_is_refused(self, triaged):
+    @pytest.mark.parametrize("setup", ["no counter", "disputed", "incomplete"])
+    def test_nothing_agreed_is_refused(self, triaged, setup):
         eng, cycle_id = triaged
-        with pytest.raises(ValueError, match="nothing to accept"):
-            accept(eng, cycle_id)
-
-    def test_proposals_of_another_author_are_refused_whole(self, triaged):
-        """Mixed authors: the owner saw Codex's proposals; one by another
-        agent refuses the whole acceptance."""
-        eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
-        suggest_findings(eng, cycle_id, "other-agent", {"K-2": {"dec": "note"}})
-        with pytest.raises(ValueError, match="K-2 by 'other-agent'"):
+        if setup == "disputed":
+            suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "b"},
+                                                      "K-2": {"dec": "note"}})
+        elif setup == "incomplete":
+            suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+            suggest_findings(eng, cycle_id, "Gemini", {"K-2": {"dec": "fix"}})
+        with pytest.raises(ValueError, match="is agreed by every voice — nothing to accept"):
             accept(eng, cycle_id)
         assert _row(eng, 1)["decision"] is None and _row(eng, 2)["decision"] is None
 
-    def test_the_author_comparison_is_exact(self, triaged):
+    def test_expected_by_names_the_cycles_one_counter_voice(self, triaged):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
-        with pytest.raises(ValueError, match="not all by 'codex'"):
-            accept(eng, cycle_id, expected_by="codex")
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+        with pytest.raises(ValueError, match="expected the proposals of 'codex' alone.*'Codex'"):
+            accept(eng, cycle_id, expected_by="codex")  # exact comparison
+        suggest_findings(eng, cycle_id, "Gemini", {"K-2": {"dec": "fix"}})
+        with pytest.raises(ValueError, match="counter voices of triage cycle rev-1 are "
+                                             "'Codex', 'Gemini'"):
+            accept(eng, cycle_id, expected_by="Codex")
+        assert _row(eng, 1)["decision"] is None
+        withdraw_participant(eng, cycle_id, "Gemini", "duplicate run")
+        assert accept(eng, cycle_id, expected_by="Codex")["decided"] == 1
 
     def test_an_existing_decision_refuses_unless_overwrite(self, triaged):
         eng, cycle_id = triaged
         decide(eng, cycle_id, {"K-1": {"dec": "reject", "note": "owner said no"}})
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}, "K-2": {"dec": "note"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"},
+                                                  "K-2": {"dec": "fix"}})
         with pytest.raises(ValueError, match="K-1 already decided"):
             accept(eng, cycle_id)
         assert _row(eng, 1)["decision_note"] == "owner said no"
         assert _row(eng, 2)["decision"] is None
         out = accept(eng, cycle_id, overwrite=True)
         assert out["already_decided"] == ["K-1"] and out["decided"] == 2
-        assert _row(eng, 1)["decision"] == "fix"
+        assert (_row(eng, 1)["decision"], _row(eng, 1)["decision_basis"]) == ("fix", "accepted")
 
     def test_a_promoted_finding_keeps_the_k2_refusal(self, triaged):
         eng, cycle_id = triaged
         decide(eng, cycle_id, {"K-1": {"dec": "fix"}})
         item_id = promote_finding_to_item(eng, 1)["id"]
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "reject"}, "K-2": {"dec": "note"}})
+        suggest_findings(eng, cycle_id, "claude-code", {
+            "K-1": {"dec": "reject", "reason": "fixed elsewhere"}}, role="coordinator")
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "reject"}, "K-2": {"dec": "fix"}})
         with pytest.raises(ValueError, match=f"close item #{item_id} first"):
             accept(eng, cycle_id, overwrite=True)
         assert _row(eng, 2)["decision"] is None
 
     def test_a_closed_cycle_is_refused(self, triaged):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
         decide(eng, cycle_id, {"K-1": {"dec": "fix"}, "K-2": {"dec": "note"}})
         close_triage(eng, cycle_id, source="chat")
         with pytest.raises(ValueError, match="is closed"):
@@ -2321,14 +2436,14 @@ class TestAcceptSuggestions:
 
     @pytest.mark.parametrize(("kw", "match"), [
         ({"expected_by": ""}, "expected_by is required"),
-        ({"expected_by": None}, "expected_by is required"),
+        ({"expected_by": 5}, "expected_by is required"),
         ({"decided_by": ""}, "decided_by is required"),
         ({"decision_source": None}, "decision_source is required"),
         ({"overwrite": "yes"}, "overwrite must be true or false"),
     ])
     def test_bad_arguments_are_refused(self, triaged, kw, match):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
         with pytest.raises(ValueError, match=match):
             accept(eng, cycle_id, **kw)
         assert _row(eng, 1)["decision"] is None
@@ -2336,73 +2451,10 @@ class TestAcceptSuggestions:
 
 # ── #930 K-32: acceptance bound to the digest of what the owner saw ──────────
 
-DIGEST_CARDS = [
-    {"id": "K-1", "title": "T", "fp": "fp", "S": 2, "O": "?", "E": 1, "K": "S",
-     "origin": "diff", "type": "correctness", "src": "codex", "ctx": ["c"],
-     "opts": [{"k": "a", "t": "do a", "why": "", "rec": True, "root": True},
-              {"k": "b", "t": "do b", "why": "w", "rec": False, "root": False}]},
-    {"id": "K-2", "title": "U", "fp": "fp2", "S": 1, "O": 1, "E": 0, "K": "M",
-     "origin": "pre", "type": "opinion", "src": "panel", "ctx": [], "opts": []},
-]
-DIGEST_ANSWERS = {"K-1": {"dec": "fix", "opt": "a", "note": "n", "by": "Codex"}}
-
-
-def _variant(path, value):
-    cards = json.loads(json.dumps(DIGEST_CARDS))
-    answers = json.loads(json.dumps(DIGEST_ANSWERS))
-    target = {"cards": cards, "answers": answers}
-    *head, last = path
-    node = target
-    for step in head:
-        node = node[step]
-    node[last] = value
-    return cards, answers
-
-
-class TestSuggestionDigest:
-    BASE = suggestion_digest(7, DIGEST_CARDS, DIGEST_ANSWERS)
-
-    def test_it_is_a_sha256_hex_and_deterministic(self):
-        assert re.fullmatch(r"[0-9a-f]{64}", self.BASE)
-        assert suggestion_digest(7, DIGEST_CARDS, dict(DIGEST_ANSWERS)) == self.BASE
-
-    @pytest.mark.parametrize(("path", "value"), [
-        (("answers", "K-1", "note"), "n2"),            # same author, revised note
-        (("answers", "K-1", "dec"), "verify"),
-        (("answers", "K-1", "opt"), "b"),
-        (("answers", "K-1", "by"), "codex"),           # another author
-        (("answers", "K-2"), {"dec": "note", "opt": "", "note": "", "by": "Codex"}),
-        (("cards", 0, "title"), "T2"),
-        (("cards", 0, "fp"), "fp-x"),
-        (("cards", 0, "S"), 3),
-        (("cards", 0, "O"), 2),
-        (("cards", 1, "type"), "spec"),
-        (("cards", 0, "opts", 0, "t"), "do a better"),
-        (("cards", 0, "opts", 1, "why"), "other"),
-        (("cards", 0, "opts", 0, "rec"), False),
-        (("cards", 0, "opts", 0, "root"), False),
-    ])
-    def test_every_part_the_owner_reads_changes_it(self, path, value):
-        assert suggestion_digest(7, *_variant(path, value)) != self.BASE
-
-    def test_the_cycle_and_the_card_set_and_order_change_it(self):
-        assert suggestion_digest(8, DIGEST_CARDS, DIGEST_ANSWERS) != self.BASE
-        assert suggestion_digest(7, DIGEST_CARDS[:1], DIGEST_ANSWERS) != self.BASE
-        assert suggestion_digest(7, DIGEST_CARDS[::-1], DIGEST_ANSWERS) != self.BASE
-
-    def test_none_and_empty_mean_the_same_and_display_only_keys_do_not_count(self):
-        cards, answers = _variant(("cards", 0, "ctx"), ["other context"])
-        cards[0]["reviewers"] = ["codex"]
-        cards[1]["src"] = "someone else"
-        assert suggestion_digest(7, cards, answers) == self.BASE
-        empty = {"K-1": {"dec": "fix", "opt": "", "note": "", "by": "Codex"}}
-        none = {"K-1": {"dec": "fix", "opt": None, "note": None, "by": "Codex"}}
-        assert suggestion_digest(7, DIGEST_CARDS, empty) == suggestion_digest(
-            7, DIGEST_CARDS, none)
-
 
 def _seen_digest(eng, cycle_id):
-    """The SUGGESTED.digest of the export the owner saw."""
+    """The digest of the export the owner saw (the version 1 view carries
+    the same value while it exists)."""
     return export_triage(eng, cycle_id)["suggested"]["digest"]
 
 
@@ -2410,14 +2462,16 @@ class TestAcceptDigest:
     def test_the_export_digest_is_the_shared_function_of_its_cards_and_proposals(
         self, triaged,
     ):
+        """Triage lanes §4.4 / §5: the version 1 view carries the version 2
+        digest — triage_digest of the export itself; the version 1 digest
+        algorithm is not kept."""
         eng, cycle_id = triaged
         suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "b"}})
         suggest_findings(eng, cycle_id, "Other", {"K-2": {"dec": "note", "note": "x"}})
         export = export_triage(eng, cycle_id)
-        assert export["suggested"]["digest"] == suggestion_digest(cycle_id, export["cards"], {
-            "K-1": {"dec": "fix", "opt": "b", "note": None, "by": "Codex"},
-            "K-2": {"dec": "note", "opt": None, "note": "x", "by": "Other"},
-        })
+        assert export["suggested"]["digest"] == export["digest"] == triage_digest(
+            cycle_id, export["cards"], export["participants"], export["proposals"],
+            export["dependencies"])
 
     def test_the_digest_seen_accepts(self, triaged):
         eng, cycle_id = triaged
@@ -2425,21 +2479,30 @@ class TestAcceptDigest:
         out = accept(eng, cycle_id, expected_digest=_seen_digest(eng, cycle_id))
         assert out["decided"] == 1 and _row(eng, 1)["decision"] == "fix"
 
+    def test_a_decision_recorded_since_the_page_was_built_keeps_its_digest(self, triaged):
+        """Decisions are outside the digest (§4.4): the owner decides K-2 by
+        hand, then accepts what the same page showed."""
+        eng, cycle_id = triaged
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+        seen = _seen_digest(eng, cycle_id)
+        decide(eng, cycle_id, {"K-2": {"dec": "backlog"}})
+        assert accept(eng, cycle_id, expected_digest=seen)["decided"] == 1
+
     def test_a_revision_by_the_same_author_refuses_the_old_digest(self, triaged):
         """expected_by alone cannot tell the revision apart: same author."""
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "note": "v1"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a", "note": "v1"}})
         seen = _seen_digest(eng, cycle_id)
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "reject", "note": "v2"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a", "note": "v2"}})
         with pytest.raises(ValueError, match="changed since the export the owner saw"):
-            accept(eng, cycle_id, expected_digest=seen)
+            accept(eng, cycle_id, expected_digest=seen, expected_by="Codex")
         assert _row(eng, 1)["decision"] is None
         accept(eng, cycle_id, expected_digest=_seen_digest(eng, cycle_id))
-        assert _row(eng, 1)["decision"] == "reject"
+        assert _row(eng, 1)["decision_note"] == "[accepted proposal claude-code, Codex] Codex: v2"
 
     def test_a_card_recorded_after_the_export_refuses_the_old_digest(self, triaged):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
         seen = _seen_digest(eng, cycle_id)
         _recorded(eng, cycle_id, finding(fp="third"))
         with pytest.raises(ValueError, match="changed since the export"):
@@ -2448,14 +2511,14 @@ class TestAcceptDigest:
 
     def test_expected_by_stays_an_additional_check(self, triaged):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
-        with pytest.raises(ValueError, match="not all by 'Other'"):
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+        with pytest.raises(ValueError, match="expected the proposals of 'Other' alone"):
             accept(eng, cycle_id, expected_by="Other", expected_digest=_seen_digest(eng, cycle_id))
 
-    @pytest.mark.parametrize("bad", ["", "  ", 5])
-    def test_a_blank_digest_is_refused_not_skipped(self, triaged, bad):
+    @pytest.mark.parametrize("bad", ["", "  ", 5, None])
+    def test_a_missing_or_blank_digest_is_refused_not_skipped(self, triaged, bad):
         eng, cycle_id = triaged
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
         with pytest.raises(ValueError, match="expected_digest is required"):
             accept(eng, cycle_id, expected_digest=bad)
         assert _row(eng, 1)["decision"] is None
@@ -2521,11 +2584,12 @@ class TestNewWritersRace:
         eng = concurrent_engine
         cycle_id = _setup(eng)
         _recorded(eng, cycle_id, finding())
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
         decide(eng, cycle_id, {"K-1": {"dec": "note"}})
+        seen = export_triage(eng, cycle_id)["digest"]
         competitor = {
             "decide_text": lambda: decide_findings_from_text(eng, cycle_id, "K-1: fix", **OWNER),
-            "accept": lambda: accept(eng, cycle_id, overwrite=True),
+            "accept": lambda: accept(eng, cycle_id, overwrite=True, expected_digest=seen),
             "update": lambda: update_triage(eng, cycle_id, artifact_url="https://x/y"),
         }[writer]
 
@@ -2537,16 +2601,17 @@ class TestNewWritersRace:
         assert row["decision"] == "note"
         assert export_triage(eng, cycle_id)["cycle"]["artifact_url"] is None
 
-    def test_a_proposal_changed_while_the_acceptance_waits_refuses_it(
+    def test_an_older_clients_proposal_written_while_the_acceptance_waits_refuses_it(
         self, concurrent_engine, lock_probe,
     ):
-        """Acceptance is bound to the proposals the owner saw: a proposal by
-        another author committed while accept_suggestions waits for the
-        cycle lock is read after the lock and refuses the acceptance."""
+        """Triage lanes §9: a proposal an older client writes into
+        suggested_* while accept_suggestions waits for the cycle lock is
+        read after the lock and refuses the acceptance."""
         eng = concurrent_engine
         cycle_id = _setup(eng)
         _recorded(eng, cycle_id, finding(), finding(fp="second"))
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+        seen = export_triage(eng, cycle_id)["digest"]
 
         def late_proposal(conn):
             conn.execute(findings.update().where(
@@ -2554,11 +2619,12 @@ class TestNewWritersRace:
                 suggested_decision="reject", suggested_by="other-agent",
                 suggested_at=datetime.now(UTC)))
 
-        outcome = _hold_and_race(eng, lock_probe, cycle_id, lambda: accept(eng, cycle_id),
+        outcome = _hold_and_race(eng, lock_probe, cycle_id,
+                                 lambda: accept(eng, cycle_id, expected_digest=seen),
                                  late_proposal)
 
         assert isinstance(outcome, ValueError), outcome
-        assert "K-2 by 'other-agent'" in str(outcome)
+        assert "K-2 carry a proposal written by an older dct client" in str(outcome)
         assert _row(eng, 1)["decision"] is None
 
     def test_a_same_author_revision_while_the_acceptance_waits_refuses_its_digest(
@@ -2570,14 +2636,18 @@ class TestNewWritersRace:
         eng = concurrent_engine
         cycle_id = _setup(eng)
         _recorded(eng, cycle_id, finding())
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "note": "v1"}})
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a",
+                                                          "note": "v1"}})
         seen = _seen_digest(eng, cycle_id)
 
         def revision(conn):
-            conn.execute(findings.update().where(
-                findings.c.cycle_id == cycle_id, findings.c.seq == 1).values(
-                suggested_decision="reject", suggested_note="v2",
-                suggested_at=datetime.now(UTC)))
+            [row] = conn.execute(sa.select(finding_proposals)).mappings().all()
+            now = datetime.now(UTC)
+            conn.execute(finding_proposals.update().values(superseded_at=now))
+            conn.execute(finding_proposals.insert().values(
+                finding_id=row["finding_id"], participant_id=row["participant_id"],
+                decision="fix", opt="a", note="v2", revision=2, was_decision="fix",
+                was_opt="a", created_at=now))
 
         outcome = _hold_and_race(eng, lock_probe, cycle_id,
                                  lambda: accept(eng, cycle_id, expected_digest=seen), revision)
@@ -2605,11 +2675,12 @@ class TestCycleLanguage:
                                     )["cycle_id"] for lang in ("pl", "en", "default")}
         for cycle_id in cycles.values():
             _recorded(engine, cycle_id, finding())
-            suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": "fix", "note": "go"}})
+            suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a",
+                                                                 "note": "go"}})
             accept(engine, cycle_id)
-        assert _notes(engine, cycles["pl"]) == ["[zaakceptowana propozycja Codex] go"]
-        assert _notes(engine, cycles["en"]) == ["[accepted proposal Codex] go"]
-        assert _notes(engine, cycles["default"]) == ["[accepted proposal Codex] go"]
+        assert _notes(engine, cycles["pl"]) == ["[zaakceptowana propozycja me, Codex] Codex: go"]
+        assert _notes(engine, cycles["en"]) == ["[accepted proposal me, Codex] Codex: go"]
+        assert _notes(engine, cycles["default"]) == ["[accepted proposal me, Codex] Codex: go"]
 
     def test_the_language_is_stored_exported_and_validated(self, engine):
         create_project(engine, "proj-a", "A")

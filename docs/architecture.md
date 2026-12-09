@@ -145,19 +145,27 @@ dct/workflows/session.py — [one impl] G1 composed ops: get_context_snapshot /
                            CLI and skills; single transaction each)
 dct/workflows/task_mirror.py — Append-only client plan/task observations
 dct/workflows/changelog_import.py — Explicit validated historical changelog import
-dct/workflows/triage.py  — [one impl] Triage findings ledger (#909): cycles,
-                           batch-atomic record / decide / suggest of findings,
-                           close (CLOSED payload), promotion to an item,
+dct/workflows/triage.py  — [one impl] Triage findings ledger (#909, triage
+                           lanes): cycles, batch-atomic record / decide of
+                           findings, participants and their proposal
+                           revisions (suggest_findings, withdraw_participant),
+                           verifications (verify_finding), dependencies
+                           (set_dependencies), the coordinator's annotations
+                           (annotate_findings), the decision basis of every
+                           decision, close (left-open findings recorded as
+                           discuss; closed record), promotion to an item,
                            recurrence by normalised fingerprint, reviewer
-                           precision, CARDS / CLOSED export for the triage
-                           page; classify() is the one port of the template's
-                           class rule; suggestion_digest() is the one hash of
-                           a cycle's cards + proposals (export's
-                           SUGGESTED.digest, checked by accept_suggestions
-                           under the cycle lock); parse_decision_batch() the
-                           one parser of the page's decision text; writers of
-                           an open cycle serialise on its row
-                           (db.lock_cycle_row)
+                           precision; cycle_snapshot() is the one read of a
+                           cycle behind the version 2 export (export_triage,
+                           also its blind projection) and every check made
+                           under the cycle lock — its export's `digest`
+                           (triage_derive.triage_digest) is what
+                           accept_suggestions and a version 2 decision text
+                           are checked against; refuse_legacy_writes() the
+                           older-client detection (§9);
+                           parse_decision_batch() the one parser of the
+                           page's decision text; writers of an open cycle
+                           serialise on its row (db.lock_cycle_row)
 dct/workflows/triage_derive.py — [one impl] Derived values of a triage cycle
                            (#1146, #1148, pure, no DB): derive() — voices,
                            positions, complete / agreed and lanes (LANE_ORDER)
@@ -188,45 +196,38 @@ dct/workflows/review_coverage.py — Review coverage proof (#1155, no DB):
                            is ignored. Exit 0 proven, 1 not proven, 2
                            unusable input. It proves what was read, never
                            that it was understood.
-dct/workflows/triage_page.py — Triage page builder (#930, no DB):
+dct/workflows/triage_page.py — Triage page builder (#930, #931, no DB):
                            validate_plain_layer(text, export) checks the
                            plain-language layer (#988, `plain.json` beside
                            the page; `dct triage page --plain`) against the
                            cycle's cards.
                            build_triage_page(export, template_html, ...)
-                           fills the three constants (CARDS / CLOSED /
-                           SUGGESTED, via page_constants_json) and the
-                           metadata placeholders of the ORIGINAL template
-                           once — inserted ledger text is never re-scanned.
-                           Metadata has two escaping contexts: HTML outside
-                           <script> (HTML-escaped) and a quoted JS string
-                           literal inside it (JS string escapes, read back
-                           verbatim; `/`, `[` and `]` are escaped too, a
-                           second layer so a value cannot reshape a regex);
-                           any other script position — code, a comment, a
-                           regex or template literal — is REFUSED, never
-                           substituted. The scan tells a regex `/` from
-                           division by the token before it (K-42 / K-43): a
-                           `)` closing an if / while / for / with head →
-                           regex; a `)` of a call or grouping, an
-                           identifier, number, literal, `]` or a postfix
-                           `++` / `--` (after an operand, same line) →
-                           division; a `/` it cannot classify (after `}`,
-                           or after `of` / `await` / `yield` — keyword or
-                           identifier — directly or through a `++` / `--`,
-                           K-46) → the template is refused naming the line,
-                           never guessed. A template literal with an
-                           unescaped `${` (K-47) is refused naming the line
-                           — the scan does not follow the code inside it;
-                           plain ones and an escaped `\${` are kept.
-                           STORAGE_KEY =
+                           replaces the text of the template's ONE
+                           `<script type="application/json"
+                           id="triage-data">` block with page_constants_json
+                           of {meta, storageKey, strings, rubric, version,
+                           cards, participants, proposals, dependencies,
+                           closed, digest} (and the version 1 `suggested`
+                           view the shipped page still reads) — no value can
+                           close the element, and the page reads it with
+                           JSON.parse — and fills the metadata placeholders
+                           of the ORIGINAL template, outside every script,
+                           once and HTML-escaped; inserted ledger text is
+                           never re-scanned. A template without the block,
+                           with several, or still declaring `const CARDS` /
+                           `CLOSED` / `SUGGESTED` / `STRINGS` for the build to
+                           fill, and a placeholder inside a script, are
+                           refused. storageKey =
                            `triage-<project slug>-<code slug>-c<cycle id>-v1`
                            (the immutable id last, so the key is injective;
                            drafts kept under the earlier key order are not
                            migrated — ledger decisions and proposals are
-                           unaffected). Used by `dct triage page`; the
-                           template dct ships is dct/assets/triage-page.html
-                           (#991; SHIPPED_TEMPLATE)
+                           unaffected). Used by `dct triage page`, which also
+                           writes cards.json (the export) and
+                           cards-blind.json (the blind export) beside the
+                           page; the template dct ships is
+                           dct/assets/triage-page.html (#991;
+                           SHIPPED_TEMPLATE)
 dct/workflows/release/   — Release workflow (K-72): proof layer, read-only for
                            index, refs, work tree and database (the plan may
                            write unreferenced git objects to build the future
@@ -389,8 +390,12 @@ Two helpers in `dct/db.py` serialise writers that read-then-write:
   commits).
 - `lock_cycle_row(conn, cycle_id)` — the open-cycle contract of the triage
   ledger (#909): every writer that requires an open cycle (record / decide /
-  suggest findings) and `close_triage` take it, so nothing is written into a
-  cycle after its close. Where it sits among each operation's locks: Lock
+  suggest findings, the decision text and the acceptance, withdraw a
+  participant, verify a finding, set dependencies, annotate findings,
+  update the page link) and `close_triage` take it, so nothing is written
+  into a cycle after its close; the checks against the cycle's digest and
+  derived values run under it, on `cycle_snapshot` of the same
+  transaction. Where it sits among each operation's locks: Lock
   order below. Lock-in: `tests/test_triage_schema.py`.
 
 #### Lock order
@@ -401,8 +406,9 @@ The row locks each operation takes explicitly, in the order it takes them
 | Operation | Explicit locks, in order |
 |---|---|
 | `record_findings` | project row → cycle row (first_seen is project-wide, so recorders of one project queue on the project first) |
-| `decide_findings` | cycle row → the promoted item row of each finding re-decided reject / note (`lock_item_row`, K-2) |
-| `suggest_findings`, `close_triage` | cycle row |
+| `decide_findings`, `decide_findings_from_text`, `accept_suggestions` | cycle row → the promoted item row of each finding re-decided reject / note (`lock_item_row`, K-2) |
+| `suggest_findings`, `withdraw_participant`, `set_dependencies`, `annotate_findings`, `update_triage`, `close_triage` | cycle row |
+| `verify_finding` | cycle row → finding row |
 | `promote_finding_to_item` | cycle row → finding row; the new item then takes FK `KEY SHARE` locks (project row on insert, item row on the finding's back-link) |
 | `promote_checkpoint_to_item`, `promote_section_to_item` | their own checkpoint / section row; the new item takes FK `KEY SHARE` locks as above |
 | gate contract (`update_item` / `resolve_item`, `add_checkpoint`, `checkpoints.set_status`) | item row (`lock_item_row`) |

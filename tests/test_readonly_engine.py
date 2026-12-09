@@ -50,8 +50,10 @@ READ_ONLY_COMMANDS = [
     ["release", "takeover", "--project", "proj-a", "--version", "1.0.0", "--no-push"],
     ["release", "version-files", "--project", "proj-a"],
     ["release", "version-files", "--project", "proj-a", "--none"],
-    # #930: the triage export and the page build (template written by _cli).
+    # #930: the triage export, its blind projection (triage lanes §5.1) and
+    # the page build (template written by _cli).
     ["triage", "export", "rev-1", "--project", "proj-a"],
+    ["triage", "export", "rev-1", "--project", "proj-a", "--blind"],
     ["triage", "page", "rev-1", "--project", "proj-a", "--template", "triage-template.html",
      "--out", "rev-1.html"],
 ]
@@ -150,7 +152,8 @@ def test_current_schema_reads_and_changes_nothing(tmp_path, args, shown):
 
 def test_triage_page_builds_from_a_current_schema_and_changes_nothing(tmp_path):
     """#930: `dct triage page` reads the cycle through the read-only engine —
-    the page is written, the database stays byte-identical."""
+    the page and the files beside it are written, the database stays
+    byte-identical."""
     db_path = tmp_path / "triage.db"
     _rollback_journal_db(db_path)
     eng = get_engine(f"sqlite:///{db_path}")
@@ -165,8 +168,10 @@ def test_triage_page_builds_from_a_current_schema_and_changes_nothing(tmp_path):
     before = _state(db_path)
     out = _cli(db_path, READ_ONLY_COMMANDS[-1], tmp_path)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "1 cards, closed=no, suggested=none" in out.stdout
+    assert "1 cards, closed=no, digest=" in out.stdout
     assert 'id="triage-data"' in (tmp_path / "rev-1.html").read_text(encoding="utf-8")
+    assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".json") == [
+        "cards-blind.json", "cards.json"]
     assert _state(db_path) == before
 
 

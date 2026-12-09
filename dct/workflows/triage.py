@@ -3,19 +3,26 @@
 A triage cycle (`triage_cycles`, one review round of a project) owns findings
 (`findings`); a finding owns its fix options (`finding_options`). A finding
 carries the rubric v2 fields (stored under full names, accepted and exported
-under the template's short keys too), the class derived by rubric.classify()
-plus an optional coordinator override with its reason, an agent's suggestion
-(the template's SUGGESTED — a proposal, never a decision), the owner's
-decision with the comment VERBATIM, an optional promotion to an item and the
-recurrence link by normalised fingerprint (first_seen_id, project-wide).
+under the page's short keys too), the class derived by rubric.classify()
+plus an optional coordinator override with its reason, the owner's decision
+with the comment VERBATIM and its basis, an optional promotion to an item
+and the recurrence link by normalised fingerprint (first_seen_id,
+project-wide). Triage lanes (contract 2026-12-09): a cycle's voices are its
+participants (`triage_participants`); their positions are proposal
+revisions (`finding_proposals` — never decisions); a finding also owns its
+verifications (`finding_verifications`) and the cycle its dependencies
+(`finding_dependencies`). Everything derived from them (voices, positions,
+lanes, the digest) is computed by dct.workflows.triage_derive over one
+read of the cycle (cycle_snapshot).
 
 Contracts:
 - Core shape: `engine` first, dicts out, EVERY write one transaction — a
   batch with one invalid entry writes nothing.
-- Open-cycle contract: record / decide / suggest require an open cycle and
-  close_triage closes it; all four take db.lock_cycle_row, so a finding or a
-  decision lands before the close reads the cycle or is refused after it —
-  never written into a closed cycle.
+- Open-cycle contract: every writer of a cycle's findings, proposals,
+  participants, verifications, dependencies and annotations requires an open
+  cycle and close_triage closes it; all take db.lock_cycle_row, so a write
+  lands before the close reads the cycle or is refused after it — never
+  written into a closed cycle.
 - Explicit row locks (db.lock_row: FOR NO KEY UPDATE on PostgreSQL, the
   whole database on SQLite), per operation, in the order taken; every
   operation follows the one order project row → cycle row → finding row →
@@ -27,7 +34,12 @@ Contracts:
                              accept_suggestions (one shared step,
                              _decide_locked)
     suggest_findings         cycle
-    close_triage             cycle
+    withdraw_participant     cycle
+    verify_finding           cycle → finding
+    set_dependencies         cycle
+    annotate_findings        cycle
+    close_triage             cycle (its left-open findings through
+                             _decide_locked: a discuss locks no item)
     update_triage            cycle
     promote_finding_to_item  cycle → finding (the cycle id is read first,
                              unlocked, to find which cycle to lock)
@@ -46,29 +58,36 @@ Contracts:
 - Widths: every VARCHAR value goes through ensure_fits (refused, never
   truncated); value domains (rubric enums, decisions, classes) are checked
   here, not by CHECK constraints.
-- Export: CARDS / CLOSED / SUGGESTED use the template's field names exactly
-  (dct's additions are optional keys, present only when set: CARDS
-  `reviewers`, CLOSED.answers[K-n].`origin`, K-45); the page itself is built from the export only, by
-  dct.workflows.triage_page.build_triage_page.
+- Export: export_triage's version 2 dict (contract §5) is the page's data;
+  a card keeps the page's field names, every addition is an optional key
+  present only when set, and an exported card records back unchanged. The
+  page itself is built from the export only, by
+  dct.workflows.triage_page.build_triage_page. An open cycle holding a
+  proposal written by a client older than the participant model is refused
+  (refuse_legacy_writes, §9).
 - Reviewer identity (#930 §2a): `src` stays the free-text display value;
   the canonical reviewer tokens of a finding live in finding_reviewers and
   are never guessed from `src`. reviewer_precision counts per token.
-- Owner decisions arrive as a dict (decide_findings), as the page's pasted
-  decision text (decide_findings_from_text — parse_decision_batch is the one
-  parser of it, every language of the string table (#991): skipped
-  no-decision cards, K-31, and the prefill
-  line stored in decision_text_origin, K-40) or as an acceptance of an
-  agent's proposals (accept_suggestions, bound to the suggestion_digest of
-  the export the owner saw, K-32); all three validate and write through one
-  connection-level step under the cycle lock, and change ONLY the findings
-  they address.
+- Owner decisions arrive as a dict (decide_findings, basis 'own'), as the
+  page's pasted decision text (decide_findings_from_text —
+  parse_decision_batch is the one parser of it, every language of the
+  string table (#991): skipped no-decision cards, K-31, the prefill line
+  stored in decision_text_origin, K-40, and in a version 2 text the page
+  line binding it to the triage digest with the accepted and automatic
+  annotations, triage lanes §6.1) or as the owner's bulk acceptance of the
+  agreed positions (accept_suggestions, bound to the digest of the export
+  the owner saw, §6.2); close_triage records the findings left undecided
+  as 'discuss' (basis 'left_open', §7). All of them validate and write
+  through one connection-level step under the cycle lock (_decide_locked,
+  which also writes the decision basis and ends the automatic notes a
+  write on their sources stops), and change ONLY the findings they
+  address.
 - JSON: every returned value is JSON-serialisable (datetimes as ISO strings);
   page_constants_json is the one serializer of those values into a page.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import unicodedata
@@ -83,17 +102,24 @@ from dct.core.projects import resolve_project_id
 from dct.core.provenance import get_provenance
 from dct.core.sprint import _json_safe, _parse_since_conn, _to_cols_rows
 from dct.db import (
+    PARTICIPANT_COORDINATOR,
+    PARTICIPANT_COUNTER,
+    finding_dependencies,
     finding_options,
+    finding_proposals,
     finding_reviewers,
+    finding_verifications,
     findings,
     items,
     lock_cycle_row,
     lock_item_row,
     lock_row,
+    project_transaction,
     projects,
     triage_cycles,
+    triage_participants,
 )
-from dct.workflows import rubric, triage_strings
+from dct.workflows import rubric, triage_derive, triage_strings
 
 # ── input vocabulary ─────────────────────────────────────────────────────────
 
@@ -164,14 +190,42 @@ FINDING_COLS = [
     "id", "cycle_code", "seq", "S", "O", "E", "K", "origin", "type", "class",
     "decision", "decision_opt", "item_id", "first_seen_id", "source", "title",
 ]
-HISTORY_COLS = ["id", "cycle_code", "opened_at", "seq", "decision", "decision_opt", "item_id"]
+HISTORY_COLS = ["id", "cycle_code", "opened_at", "seq", "decision", "decision_opt", "item_id",
+                "basis"]
 PRECISION_COLS = ["reviewer", "decision", "n"]
+UNANSWERED_COLS = ["reviewer", "n"]
 
 # #930 §2a: a canonical reviewer token (lowercased on write, then matched).
 REVIEWER_TOKEN = re.compile(r"[a-z0-9][a-z0-9:._-]*")
 # reviewer_precision's bucket of decided findings that carry no token — so
 # nothing is silently dropped from the count. Not a valid token (parentheses).
 UNATTRIBUTED = "(unattributed)"
+
+# Triage lanes value domains (contract 2026-12-09 §2).
+PARTICIPANT_ROLES = (PARTICIPANT_COORDINATOR, PARTICIPANT_COUNTER)
+VERIFICATION_RESULTS = ("reproduced", "not_reproduced", "confirmed_by_reading", "refuted")
+DEPENDENCY_EFFECTS = ("moot", "info")
+DECISION_BASES = ("own", "accepted", "auto", "left_open")
+# Bases that are not the owner's answer (§5, §7): close_triage needs one
+# other answer, reviewer_precision counts them apart as `unanswered`.
+UNANSWERED_BASES = ("auto", "left_open")
+# decided_by of the findings close_triage records as left open (§7).
+CLOSE_DECIDED_BY = "owner"
+
+# Keys an export adds to a card from the ledger's other tables (§3): an
+# exported card records back unchanged, so record_findings drops them.
+DERIVED_CARD_KEYS = ("prev", "lane", "agreed", "positions", "orig", "verified", "diff",
+                     "exchange", "same_fix", "spot", "decided_before")
+
+# The decision columns of an undecided finding: a decision that returns to
+# undecided (an automatic note whose dependencies are gone, §2.5 / §6.1)
+# clears every one of them, the stamp and the basis included.
+UNDECIDED_VALUES: dict = dict.fromkeys((
+    "decision", "decision_opt", "decision_note", "decided_at", "decided_by",
+    "decision_source", "decision_actor_type", "decision_actor_client",
+    "decision_session_id", "decision_actor_source", "decision_text_origin",
+    "decision_basis", "decision_basis_ref", "decision_basis_at",
+))
 
 
 def _now() -> datetime:
@@ -188,8 +242,8 @@ _SCRIPT_UNSAFE = str.maketrans({
 
 def page_constants_json(value, *, indent: int | None = 2) -> str:
     """`value` as JSON safe to embed in an inline HTML <script> (K-1) — the
-    one serializer of the triage page's constants (CARDS / CLOSED /
-    SUGGESTED) for the CLI and any page generator.
+    one serializer of the triage page's data block for the CLI and any page
+    generator.
 
     Non-ASCII stays readable (ensure_ascii=False); `<`, `>`, `&`, U+2028 and
     U+2029 are written as \\uXXXX escapes, so no text (a finding quoting
@@ -314,17 +368,16 @@ def _seq_value(value, where: str) -> int:
 
 
 def _card_shape(raw, where: str) -> dict:
-    """Accept the exported CARD shape on input (K-13): `id` 'K-<n>' becomes
-    seq; the §4 flags at the top level join `flags`; `prev` (#992, the
-    export's link to an earlier occurrence, derived from the ledger) is
-    dropped. Each field still has one
-    spelling per finding — id with seq, or a flag both at the top level and
-    inside flags, is refused. Everything else passes through to _canonical
-    (unknown keys are refused there)."""
+    """Accept the exported card shape on input (K-13): `id` 'K-<n>' becomes
+    seq; the §4 flags at the top level join `flags`; every key the export
+    derives from the ledger's other tables (DERIVED_CARD_KEYS: `prev`,
+    #992, and the lanes keys of contract §3) is dropped. Each field still
+    has one spelling per finding — id with seq, or a flag both at the top
+    level and inside flags, is refused. Everything else passes through to
+    _canonical (unknown keys are refused there)."""
     if not isinstance(raw, Mapping):
         raise ValueError(f"{where}: expected an object, got {type(raw).__name__}")  # noqa: TRY004 — every refusal is a ValueError
-    out = dict(raw)
-    out.pop("prev", None)
+    out = {k: v for k, v in raw.items() if k not in DERIVED_CARD_KEYS}
     if "id" in out:
         if "seq" in out:
             raise ValueError(f"{where}: id and seq name the same field — pass one of them")
@@ -625,6 +678,10 @@ def open_triage(
     shipped string table, refused otherwise — fixed for the cycle's life:
     every page build, the lede and accept_suggestions' note prefix use it.
     Adapters resolve an omitted value from `[triage] language`, else `en`.
+    The same transaction creates the cycle's coordinator participant
+    (triage lanes §2.1, label = `created_by`, never withdrawn) and stamps
+    proposals_imported_at: a cycle opened here has no version 1 proposals
+    to take over (§9).
     """
     where = "open_triage"
     language = triage_strings.check_language(language, f"{where}: language")
@@ -638,6 +695,8 @@ def open_triage(
     }
     _int_in_range(rubric_version, "rubric_version", RUBRIC_VERSION_MAX, where)
     ensure_fits(triage_cycles, values)
+    ensure_fits(triage_participants, {"label": values["created_by"]},
+                {"label": f"{where}: created_by"})
     now = _now()
     try:
         with engine.begin() as conn:
@@ -656,9 +715,13 @@ def open_triage(
             cycle_id = conn.execute(
                 triage_cycles.insert().values(
                     project_id=project_id, rubric_version=rubric_version, language=language,
-                    opened_at=now, created_at=now, updated_at=now, **values,
+                    opened_at=now, created_at=now, updated_at=now,
+                    proposals_imported_at=now, **values,
                 )
             ).inserted_primary_key[0]
+            conn.execute(triage_participants.insert().values(
+                cycle_id=cycle_id, label=values["created_by"], role=PARTICIPANT_COORDINATOR,
+                created_at=now))
     except sa.exc.IntegrityError as exc:
         # A concurrent open of the same code won the live-unique index.
         raise ValueError(
@@ -795,9 +858,14 @@ def _seq_of_key(key) -> int:
     raise ValueError(f"finding key {key!r}: expected 'K-<n>' or a seq number")
 
 
-def _resolve_answers(conn: sa.Connection, cycle_id: int, answers, label: str) -> list[tuple]:
+def _resolve_answers(
+    conn: sa.Connection, cycle_id: int, answers, label: str,
+    spellings: dict[str, tuple[str, ...]] = _DECISION_SPELLINGS,
+) -> list[tuple]:
     """Validate a decisions / suggestions map against the cycle's live
-    findings → [(finding row, dec, opt, note)]. Atomic by construction: any
+    findings → [(finding row, dec, opt, note, entry)], `entry` the
+    canonical entry (its other keys of `spellings`, e.g. a proposal's
+    `reason`, are the caller's to validate). Atomic by construction: any
     bad entry raises before the caller writes."""
     if not isinstance(answers, Mapping) or not answers:
         raise ValueError(f"{label} must be a non-empty object keyed by 'K-<n>' or seq")
@@ -813,7 +881,7 @@ def _resolve_answers(conn: sa.Connection, cycle_id: int, answers, label: str) ->
         seen.add(seq)
         if seq not in live:
             raise ValueError(f"{where}: no live finding K-{seq} in this cycle")
-        entry = _canonical(raw, _DECISION_SPELLINGS, where)
+        entry = _canonical(raw, spellings, where)
         dec = _enum(entry.get("dec"), rubric.DECISIONS, "dec", where)
         opt = entry.get("opt")
         if opt == "":
@@ -825,7 +893,7 @@ def _resolve_answers(conn: sa.Connection, cycle_id: int, answers, label: str) ->
                     f"{where}: opt {opt!r} is not an option of K-{seq}"
                     + (f" (options: {', '.join(keys)})" if keys else " (it has no options)"))
         note = _optional_text(entry.get("note"), "note", where)
-        resolved.append((live[seq], dec, opt, note))
+        resolved.append((live[seq], dec, opt, note, entry))
     return resolved
 
 
@@ -867,8 +935,8 @@ def decide_findings(
     decision_source: str,
     project: str | None = None,
 ) -> dict:
-    """Record the OWNER's decisions in an OPEN cycle, atomically →
-    {decided: n, undecided: [seq…]}.
+    """Record the OWNER's own decisions in an OPEN cycle, atomically →
+    {decided: n, undecided: [seq…], auto_reverted: ['K-<n>'…]}.
 
     `cycle` = the cycle's id, or its code with `project` (resolve_cycle).
     Keys: 'K-<n>' or the seq; values {dec, opt?, note?} — dec one of
@@ -889,9 +957,14 @@ def decide_findings(
     fields refreshed — an unknown one becomes NULL, never left from the
     previous client); a closed cycle refuses. 'reject' / 'note' on a
     finding whose promoted item is still open is refused, naming the item
-    to close first (K-2). Locks: the cycle row, then the promoted item of
-    each such reject / note (lock order: module docstring). `undecided`
-    lists the live findings still without a decision.
+    to close first (K-2). Every decision is recorded with basis 'own'
+    (triage lanes §6.1: an acceptance is recorded only through an input
+    bound to a digest — a version 2 text or accept_suggestions). Locks: the
+    cycle row, then the promoted item of each such reject / note (lock
+    order: module docstring). `undecided` lists the live findings still
+    without a decision; `auto_reverted` the automatic notes this write
+    ended (a decision on one of their sources that stops it acting,
+    _end_auto_notes), now undecided.
     """
     stamp = _decision_stamp(decided_by, decision_source, "decide_findings")
     now = _now()
@@ -928,26 +1001,178 @@ def _decision_stamp(decided_by, decision_source, where: str) -> dict:
 
 
 def _decide_locked(
-    conn: sa.Connection, cycle_id: int, decisions, stamp: dict, now: datetime,
+    conn: sa.Connection, cycle_id: int, decisions, stamp: dict, now: datetime, *,
+    bases: Mapping[int, tuple[str, str | None]] | None = None, default_basis: str | None = "own",
+    end_auto_notes: bool = True,
 ) -> dict:
     """The ONE connection-level decision step (decide_findings,
-    decide_findings_from_text, accept_suggestions): the caller holds the
-    cycle row lock of an open cycle (_lock_open_cycle) in this transaction.
-    Reads the live findings and options, validates EVERY entry
-    (_resolve_answers, then _refuse_open_promotion — which locks the item of
-    each promoted reject / note: lock order cycle → item) before the first
-    write, so one bad entry writes nothing; then writes each addressed
-    finding's decision with `stamp` (_decision_stamp). Findings not
-    addressed keep their stored state. → {decided: n, undecided: [seq…]}
-    with `undecided` read after the writes."""
+    decide_findings_from_text, accept_suggestions, close_triage's
+    left-open findings): the caller holds the cycle row lock of an open
+    cycle (_lock_open_cycle) in this transaction. Reads the live findings
+    and options, validates EVERY entry (_resolve_answers, then
+    _refuse_open_promotion — which locks the item of each promoted reject /
+    note: lock order cycle → item) before the first write, so one bad entry
+    writes nothing; then writes each addressed finding's decision with
+    `stamp` (_decision_stamp) and, in the same UPDATE, its basis (triage
+    lanes §2.3): `bases` {seq: (basis, canonical JSON reference or None)},
+    `default_basis` with no reference for a finding it does not name;
+    decision_basis_at = decided_at — or all three NULL for a basis None (a
+    version 1 text, §6.1: the basis stays unknown). Findings not addressed
+    keep their stored state, except
+    that with `end_auto_notes` an automatic note this write ended returns to
+    undecided (_end_auto_notes). → {decided: n, undecided: [seq…],
+    auto_reverted: ['K-<n>'…]} with `undecided` read after the writes."""
+    bases = bases or {}
+    for basis in {default_basis, *(b for b, _ref in bases.values())} - {None}:
+        _enum(basis, DECISION_BASES, "decision basis", "decisions")
     resolved = _resolve_answers(conn, cycle_id, decisions, "decisions")
-    for row, dec, _opt, _note in resolved:
+    for row, dec, _opt, _note, _entry in resolved:
         _refuse_open_promotion(conn, row, dec)
-    for row, dec, opt, note in resolved:
+    written: dict[int, tuple[str, str | None]] = {}
+    for row, dec, opt, note, _entry in resolved:
+        basis, ref = bases.get(row["seq"], (default_basis, None))
         conn.execute(findings.update().where(findings.c.id == row["id"]).values(
-            decision=dec, decision_opt=opt, decision_note=note,
-            decided_at=now, updated_at=now, **stamp))
-    return {"decided": len(resolved), "undecided": _undecided(conn, cycle_id)}
+            decision=dec, decision_opt=opt, decision_note=note, decided_at=now, updated_at=now,
+            decision_basis=basis, decision_basis_ref=ref,
+            decision_basis_at=None if basis is None else now, **stamp))
+        written[row["id"]] = (dec, opt)
+    reverted = _end_auto_notes(conn, cycle_id, written, now) if end_auto_notes else []
+    return {"decided": len(resolved), "undecided": _undecided(conn, cycle_id),
+            "auto_reverted": reverted}
+
+
+def _end_auto_notes(conn: sa.Connection, cycle_id: int,
+                    written: Mapping[int, tuple[str, str | None]], now: datetime) -> list[str]:
+    """Triage lanes §6.1: an automatic note ends with a decision WRITE on
+    one of its sources that stops that source's edge acting, when no other
+    recorded source still acts — each such finding returns to undecided →
+    ['K-<n>'…]. `written` = {finding id: (decision, variant)} of this write.
+    A source this write did not touch keeps the state its note observed (a
+    variant only selected on the page keeps supporting it) unless the
+    ledger decided it after the note — then its stored decision and
+    variant count; a dependency row no longer live supports nothing. The
+    rule itself is triage_derive.acting_dependencies, over the note's own
+    sources."""
+    if not written:
+        return []
+    rows = _live_findings(conn, cycle_id)
+    by_id = {r["id"]: r for r in rows}
+    live = set(by_id)
+    noted = [r for r in rows if r["id"] not in written and known_basis(r) == "auto"]
+    refs = {r["id"]: json.loads(r["decision_basis_ref"] or "{}").get("dependencies", [])
+            for r in noted}
+    ids = {int(s["id"]) for sources in refs.values() for s in sources}
+    deps = {d["id"]: d for d in conn.execute(sa.select(finding_dependencies).where(
+        finding_dependencies.c.id.in_(ids), finding_dependencies.c.deleted_at.is_(None))
+    ).mappings()} if ids else {}
+    reverted = []
+    for r in noted:
+        edges, state = [], {}
+        for source in refs[r["id"]]:
+            d = deps.get(int(source["id"]))
+            if d is None or d["first_finding_id"] not in live or d["then_finding_id"] not in live:
+                continue
+            first = d["first_finding_id"]
+            edges.append({"id": d["id"], "first": first, "opt": d["trigger_opt"],
+                          "then": d["then_finding_id"], "effect": d["effect"]})
+            stored = by_id[first]
+            if first in written:
+                dec, opt = written[first]
+            elif stored["decided_at"] is not None and stored["decided_at"] > r["decided_at"]:
+                dec, opt = stored["decision"], stored["decision_opt"]
+            else:
+                dec, opt = source.get("decision"), source.get("opt")
+            state[first] = {"opt": opt, "decision": dec}
+        if not any(e["first"] in written for e in edges):
+            continue
+        if not triage_derive.acting_dependencies(edges, state).get(r["id"]):
+            conn.execute(findings.update().where(findings.c.id == r["id"])
+                         .values(updated_at=now, **UNDECIDED_VALUES))
+            reverted.append(f"K-{r['seq']}")
+    return reverted
+
+
+# ── participants and proposals (triage lanes §2.1, §2.2) ─────────────────────
+
+_PROPOSAL_SPELLINGS: dict[str, tuple[str, ...]] = {**_DECISION_SPELLINGS, "reason": ("reason",)}
+
+
+def _participants(conn: sa.Connection, cycle_id: int) -> list[dict]:
+    """The cycle's live participants, the coordinator first, then by id."""
+    rows = [dict(r) for r in conn.execute(
+        sa.select(triage_participants).where(
+            triage_participants.c.cycle_id == cycle_id,
+            triage_participants.c.deleted_at.is_(None))
+    ).mappings()]
+    return sorted(rows, key=lambda p: (p["role"] != PARTICIPANT_COORDINATOR, p["id"]))
+
+
+def _require_imported(cycle: Mapping, where: str) -> None:
+    """A cycle without proposals_imported_at was opened by a client older
+    than the participant model after the last bootstrap (§9): it has no
+    coordinator yet, and its proposals live in suggested_* until the next
+    bootstrap takes them over."""
+    if cycle["proposals_imported_at"] is None:
+        raise ValueError(
+            f"{where}: triage cycle {cycle['code']} was opened by an older dct client and its "
+            "proposals are not taken over yet — start dct again (each start takes such a "
+            "cycle over), then retry")
+
+
+def _coordinator(participants: list[dict], cycle: Mapping, where: str) -> dict:
+    coordinators = [p for p in participants if p["role"] == PARTICIPANT_COORDINATOR]
+    if len(coordinators) != 1:
+        raise ValueError(
+            f"{where}: triage cycle {cycle['code']} has {len(coordinators)} coordinator "
+            "participants — exactly one expected")
+    return coordinators[0]
+
+
+def _withdrawn_refusal(participant: Mapping, cycle: Mapping, where: str) -> ValueError:
+    when = participant["withdrawn_at"].strftime("%Y-%m-%d")
+    return ValueError(
+        f"{where}: {participant['label']!r} withdrew from triage cycle {cycle['code']} on "
+        f"{when} ({participant['withdrawn_reason']}) — a withdrawn voice does not come back; "
+        "a new label is a new participant")
+
+
+def _participant_for(participants: list[dict], cycle: Mapping, label: str, role: str,
+                     where: str) -> dict | None:
+    """The participant a submission under (`label`, `role`) writes as (§2.1);
+    None = a new counter participant, created by the caller. Refused: role
+    'coordinator' under another label than the coordinator's, a NEW counter
+    under the coordinator's label (a counter row of that label made by the
+    §9 import is accepted), a withdrawn participant's label."""
+    coordinator = _coordinator(participants, cycle, where)
+    if role == PARTICIPANT_COORDINATOR:
+        if coordinator["label"] != label:
+            raise ValueError(
+                f"{where}: the coordinator of triage cycle {cycle['code']} is "
+                f"{coordinator['label']!r} — role 'coordinator' submits under that label only")
+        return coordinator
+    match = next((p for p in participants
+                  if p["role"] == PARTICIPANT_COUNTER and p["label"] == label), None)
+    if match is not None:
+        if match["withdrawn_at"] is not None:
+            raise _withdrawn_refusal(match, cycle, where)
+        return match
+    if coordinator["label"] == label:
+        raise ValueError(
+            f"{where}: {label!r} is the coordinator of triage cycle {cycle['code']} — submit "
+            "its own position with role 'coordinator', or propose under another label")
+    return None
+
+
+def _position_text(dec: str | None, opt: str | None) -> str:
+    return f"{dec} ({opt})" if opt else str(dec)
+
+
+def _recommended_opt(options: list[dict]) -> str | None:
+    return next((o["key"] for o in options if o["is_recommended"]), None)
+
+
+def _baseline(row: Mapping, options: list[dict]) -> tuple[str, str | None]:
+    return rubric.baseline_position(_effective_class(row), _recommended_opt(options))
 
 
 def suggest_findings(
@@ -956,40 +1181,494 @@ def suggest_findings(
     by: str,
     suggestions: dict[str, dict],
     *,
+    role: str = PARTICIPANT_COUNTER,
     project: str | None = None,
 ) -> dict:
-    """Record an agent's proposals (the template's SUGGESTED) in an OPEN
-    cycle, atomically → {suggested: n}. `cycle` = id, or code with
-    `project` (resolve_cycle). Same keys and validation as decide_findings;
-    writes only suggested_* (never the decision, its origin or the
-    decision_* writer provenance); `by` names the proposer (e.g. 'Codex').
+    """Record one participant's positions on findings of an OPEN cycle
+    (triage lanes §2.2), atomically → {suggested: n new revisions,
+    unchanged: ['K-<n>'…] (idempotent retries), participant: {id, label,
+    role}}.
+
+    `cycle` = id, or code with `project` (resolve_cycle). `by` = the
+    participant's label (≤ 200 chars); `role` = 'counter' (default: an
+    agent's proposals) or 'coordinator' (the coordinator's revision of its
+    baseline, under the cycle's coordinator label only). A counter is
+    resolved by its label, or created by its first submission — refused
+    under the coordinator's label and under a withdrawn participant's label;
+    another label never overwrites a participant's rows. Keys: 'K-<n>' or
+    the seq; values {dec, opt?, note?, reason?} — dec one of
+    rubric.DECISIONS, opt an option key of that finding ('' / None = none).
+    Per finding: no current row → revision 1 (the coordinator's first row
+    requires `reason` and keeps its baseline as was_*); identical (dec, opt,
+    note) on a current row that is not stale → unchanged; identical
+    position on a stale row → a new revision confirming it; a different
+    (dec, opt) → a new revision, `reason` required; only the note differs →
+    a new revision. A new revision supersedes the current row and stores
+    the position it replaced (was_*). Never writes a decision or
+    suggested_*; every addressed finding's suggested_imported_at is set to
+    its suggested_at, which clears a proposal an older client wrote there
+    (§9). Locks: the cycle row."""
+    where = "suggest_findings"
+    by = _required_text(by, "by", where)
+    role = _enum(role, PARTICIPANT_ROLES, "role", where)
+    ensure_fits(triage_participants, {"label": by}, {"label": f"{where}: by"})
+    now = _now()
+    with engine.begin() as conn:
+        cycle_id, _project = _resolve_cycle(conn, project, cycle)
+        cycle_row = _lock_open_cycle(conn, cycle_id)
+        _require_imported(cycle_row, where)
+        resolved = _resolve_answers(conn, cycle_id, suggestions, "suggestions",
+                                    _PROPOSAL_SPELLINGS)
+        participant = _participant_for(_participants(conn, cycle_id), cycle_row, by, role, where)
+        ids = [row["id"] for row, *_rest in resolved]
+        options = _live_options(conn, ids)
+        current: dict[int, Mapping] = {}
+        if participant is not None:
+            current = {r["finding_id"]: r for r in conn.execute(
+                sa.select(finding_proposals).where(
+                    finding_proposals.c.finding_id.in_(ids),
+                    finding_proposals.c.participant_id == participant["id"],
+                    finding_proposals.c.deleted_at.is_(None),
+                    finding_proposals.c.superseded_at.is_(None))
+            ).mappings()}
+        writes, unchanged = [], []
+        for row, dec, opt, note, entry in resolved:
+            at = f"suggestions['K-{row['seq']}']"
+            reason = _optional_text(entry.get("reason"), "reason", at) or None
+            note = note or None
+            now_row = current.get(row["id"])
+            if now_row is None:
+                if role == PARTICIPANT_COORDINATOR:
+                    was = _baseline(row, options[row["id"]])
+                    if reason is None:
+                        raise ValueError(
+                            f"{at}: reason is required — the coordinator's first proposal on "
+                            f"K-{row['seq']} replaces its baseline {_position_text(*was)}")
+                else:
+                    was = (None, None)
+                revision = 1
+            else:
+                was = (now_row["decision"], now_row["opt"])
+                if (was == (dec, opt) and now_row["note"] == note
+                        and now_row["stale_since"] is None):
+                    unchanged.append(f"K-{row['seq']}")
+                    continue
+                if was != (dec, opt) and reason is None:
+                    raise ValueError(
+                        f"{at}: reason is required — the position changes from "
+                        f"{_position_text(*was)} to {_position_text(dec, opt)}")
+                revision = now_row["revision"] + 1
+            writes.append({"finding_id": row["id"], "decision": dec, "opt": opt, "note": note,
+                           "revision": revision, "reason": reason, "was_decision": was[0],
+                           "was_opt": was[1], "replaces": None if now_row is None
+                           else now_row["id"]})
+        if participant is None:
+            pid = conn.execute(triage_participants.insert().values(
+                cycle_id=cycle_id, label=by, role=PARTICIPANT_COUNTER, created_at=now,
+            )).inserted_primary_key[0]
+            participant = {"id": pid, "label": by, "role": PARTICIPANT_COUNTER}
+        for w in writes:
+            replaces = w.pop("replaces")
+            if replaces is not None:
+                conn.execute(finding_proposals.update().where(finding_proposals.c.id == replaces)
+                             .values(superseded_at=now))
+            conn.execute(finding_proposals.insert().values(
+                participant_id=participant["id"], created_at=now, **w))
+        conn.execute(findings.update().where(
+            findings.c.id.in_(ids), findings.c.suggested_at.is_not(None),
+            findings.c.suggested_at.is_distinct_from(findings.c.suggested_imported_at),
+        ).values(suggested_imported_at=findings.c.suggested_at))
+    return {"suggested": len(writes), "unchanged": unchanged,
+            "participant": {k: participant[k] for k in ("id", "label", "role")}}
+
+
+def withdraw_participant(
+    engine: sa.Engine, cycle: int | str, by: str, reason: str, *, project: str | None = None,
+) -> dict:
+    """Withdraw a counter participant of an OPEN cycle (triage lanes §2.1) →
+    {cycle_id, participant: {id, label, role}, withdrawn_at}.
+
+    `by` = the counter's label, `reason` required. A withdrawn participant
+    is no longer a voice (§4.1); its rows stay as history and its label
+    stays taken — a later submission under it is refused. The coordinator
+    is never withdrawn; an unknown or already withdrawn label is refused.
     Locks: the cycle row."""
-    by = _required_text(by, "by", "suggest_findings")
-    ensure_fits(findings, {"suggested_by": by})
+    where = "withdraw_participant"
+    by = _required_text(by, "by", where)
+    reason = _required_text(reason, "reason", where)
+    now = _now()
+    with engine.begin() as conn:
+        cycle_id, _project = _resolve_cycle(conn, project, cycle)
+        cycle_row = _lock_open_cycle(conn, cycle_id)
+        _require_imported(cycle_row, where)
+        participants = _participants(conn, cycle_id)
+        match = next((p for p in participants
+                      if p["role"] == PARTICIPANT_COUNTER and p["label"] == by), None)
+        if match is None:
+            if _coordinator(participants, cycle_row, where)["label"] == by:
+                raise ValueError(
+                    f"{where}: {by!r} is the coordinator of triage cycle {cycle_row['code']} "
+                    "— the coordinator is never withdrawn")
+            raise ValueError(
+                f"{where}: no counter participant {by!r} in triage cycle {cycle_row['code']}")
+        if match["withdrawn_at"] is not None:
+            raise _withdrawn_refusal(match, cycle_row, where)
+        conn.execute(triage_participants.update().where(triage_participants.c.id == match["id"])
+                     .values(withdrawn_at=now, withdrawn_reason=reason))
+    return {"cycle_id": cycle_id,
+            "participant": {k: match[k] for k in ("id", "label", "role")},
+            "withdrawn_at": _json_safe(now)}
+
+
+# ── verifications (triage lanes §2.4) ────────────────────────────────────────
+
+# verify_finding's `changes`: the card key → the findings column it moves.
+_VERIFIED_FIELDS: dict[str, tuple[str, ...]] = {
+    "impact": ("S",), "reachability": ("O",), "evidence": ("E",),
+}
+_CARD_KEY = {"impact": "S", "reachability": "O", "evidence": "E"}
+
+
+def _card_value(field: str, value):
+    return _o_value(value) if field == "reachability" else value
+
+
+def _live_finding(conn: sa.Connection, cycle_id: int, seq: int) -> sa.RowMapping | None:
+    return conn.execute(sa.select(findings).where(
+        findings.c.cycle_id == cycle_id, findings.c.seq == seq, findings.c.deleted_at.is_(None))
+    ).mappings().first()
+
+
+def verify_finding(
+    engine: sa.Engine,
+    cycle: int | str,
+    key,
+    result: str,
+    text: str,
+    verified_by: str,
+    *,
+    evidence: str | None = None,
+    changes: Mapping | None = None,
+    reason: str | None = None,
+    project: str | None = None,
+) -> dict:
+    """Record a verification of one finding of an OPEN cycle (triage lanes
+    §2.4) → {cycle_id, finding: 'K-<n>', verification_id, changed: {S|O|E:
+    {from, to}}, class_rec, override_kept: ['K-<n>'] or [], decided_before:
+    ['K-<n>'] or [], stale: n}.
+
+    `key` = 'K-<n>' or the seq; `result` one of VERIFICATION_RESULTS; `text`
+    (what was checked and found) and `verified_by` (≤ 200) required;
+    `evidence` = the red test's path or the code reference (≤ 500);
+    `changes` = {S?, O?, E?} the values the verification establishes — a
+    value equal to the current one is not a change; `reason` is required
+    when any field changes. One transaction: the row is appended (each
+    changed field with its _from / _to); the finding's S / O / E are
+    updated and class_rec re-derived (rubric.classify) — an override is
+    kept and the finding listed under override_kept when the derived class
+    changed under it; every live current proposal row of the finding,
+    the coordinator's included, becomes stale (`stale` counts the rows
+    marked now); a decision already recorded is NOT changed — the finding is
+    listed under decided_before and the export marks it. Locks: the cycle
+    row, then the finding row."""
+    where = "verify_finding"
+    seq = _seq_of_key(key)
+    result = _enum(result, VERIFICATION_RESULTS, "result", where)
+    text = _required_text(text, "text", where)
+    verified_by = _required_text(verified_by, "verified_by", where)
+    evidence = _optional_text(evidence, "evidence", where) or None
+    reason = _optional_text(reason, "reason", where) or None
+    wanted = {} if changes is None else _canonical(changes, _VERIFIED_FIELDS, f"{where}: changes")
+    targets = {
+        field: _reachability(value, where) if field == "reachability"
+        else _level(value, f"{_CARD_KEY[field]} ({field})", where)
+        for field, value in wanted.items()
+    }
+    ensure_fits(finding_verifications, {"verified_by": verified_by, "evidence": evidence},
+                {"verified_by": f"{where}: verified_by", "evidence": f"{where}: evidence"})
     now = _now()
     with engine.begin() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         _lock_open_cycle(conn, cycle_id)
-        resolved = _resolve_answers(conn, cycle_id, suggestions, "suggestions")
-        for row, dec, opt, note in resolved:
+        found = _live_finding(conn, cycle_id, seq)
+        if found is None or not lock_row(conn, findings, found["id"]):
+            raise ValueError(f"{where}: no live finding K-{seq} in this cycle")
+        row = _live_finding(conn, cycle_id, seq)
+        changed = {f: (row[f], v) for f, v in targets.items() if row[f] != v}
+        if changed and reason is None:
+            raise ValueError(
+                f"{where}: reason is required — the verification changes "
+                + ", ".join(_CARD_KEY[f] for f in changed) + f" of K-{seq}")
+        pairs = {}
+        for field, (old, new) in changed.items():
+            pairs[f"{field}_from"], pairs[f"{field}_to"] = old, new
+        verification_id = conn.execute(finding_verifications.insert().values(
+            finding_id=row["id"], result=result, text=text, evidence=evidence,
+            verified_by=verified_by, change_reason=reason, created_at=now, **pairs,
+        )).inserted_primary_key[0]
+        class_rec = row["class_rec"]
+        if changed:
+            values = {f: new for f, (_old, new) in changed.items()}
+            class_rec = rubric.classify(_card_fields({**row, **values}))
             conn.execute(findings.update().where(findings.c.id == row["id"]).values(
-                suggested_decision=dec, suggested_opt=opt, suggested_note=note,
-                suggested_by=by, suggested_at=now, updated_at=now))
-    return {"suggested": len(resolved)}
+                class_rec=class_rec, updated_at=now, **values))
+        stale = conn.execute(finding_proposals.update().where(
+            finding_proposals.c.finding_id == row["id"],
+            finding_proposals.c.deleted_at.is_(None),
+            finding_proposals.c.superseded_at.is_(None),
+            finding_proposals.c.stale_since.is_(None),
+        ).values(stale_since=now)).rowcount
+    label = f"K-{seq}"
+    return {
+        "cycle_id": cycle_id, "finding": label, "verification_id": verification_id,
+        "changed": {_CARD_KEY[f]: {"from": _card_value(f, old), "to": _card_value(f, new)}
+                    for f, (old, new) in changed.items()},
+        "class_rec": class_rec,
+        "override_kept": [label] if row["class_override"] and class_rec != row["class_rec"]
+        else [],
+        "decided_before": [label] if row["decision"] is not None else [],
+        "stale": stale,
+    }
 
 
-# ── decision text / acceptance / cycle update (#930) ─────────────────────────
+# ── dependencies (triage lanes §2.5) ─────────────────────────────────────────
+
+_DEPENDENCY_SPELLINGS: dict[str, tuple[str, ...]] = {
+    "first": ("first",), "opt": ("opt",), "then": ("then",), "effect": ("effect",),
+    "why": ("why",), "text": ("text",),
+}
+
+
+def _parse_dependencies(dependencies, where: str) -> list[dict]:
+    """The input of set_dependencies expanded to pairs {first, opt, then,
+    effect, why, text} (first / then as seqs), checked for everything that
+    needs no database: shape, required keys, effect, first ≠ then, a pair
+    listed twice, a loop of the moot graph."""
+    if not isinstance(dependencies, list):
+        raise ValueError(f"{where}: dependencies must be a list ([] clears the cycle's set)")  # noqa: TRY004 — every refusal is a ValueError
+    pairs: list[dict] = []
+    seen: set[tuple] = set()
+    for i, raw in enumerate(dependencies):
+        at = f"{where}: dependencies[{i}]"
+        d = _canonical(raw, _DEPENDENCY_SPELLINGS, at)
+        missing = [k for k in _DEPENDENCY_SPELLINGS if k not in d]
+        if missing:
+            raise ValueError(f"{at}: {', '.join(missing)} required")
+        first = _seq_of_key(d["first"])
+        opt = _required_text(d["opt"], "opt (the triggering variant)", at)
+        effect = _enum(d["effect"], DEPENDENCY_EFFECTS, "effect", at)
+        why = _required_text(d["why"], "why", at)
+        text = _required_text(d["text"], "text", at)
+        thens = d["then"]
+        if not isinstance(thens, list) or not thens:
+            raise ValueError(f"{at}: then must be a non-empty list of 'K-<n>'")
+        for raw_then in thens:
+            then = _seq_of_key(raw_then)
+            if then == first:
+                raise ValueError(f"{at}: K-{first} cannot depend on itself")
+            pair = (first, opt, then)
+            if pair in seen:
+                raise ValueError(f"{at}: K-{first} ({opt}) → K-{then} is listed twice")
+            seen.add(pair)
+            pairs.append({"first": first, "opt": opt, "then": then, "effect": effect,
+                          "why": why, "text": text})
+    loop = triage_derive.moot_cycle(pairs)
+    if loop is not None:
+        raise ValueError(f"{where}: moot dependencies form a loop: {triage_derive.loop_text(loop)}")
+    return pairs
+
+
+def _auto_dependency_ids(row: Mapping) -> set[int]:
+    """The dependency rows an automatic note rests on (its basis reference,
+    auto_basis_ref)."""
+    ref = json.loads(row["decision_basis_ref"] or "{}")
+    return {int(source["id"]) for source in ref.get("dependencies", [])}
+
+
+def set_dependencies(
+    engine: sa.Engine,
+    cycle: int | str,
+    dependencies: list[dict],
+    recorded_by: str,
+    *,
+    project: str | None = None,
+) -> dict:
+    """Replace the dependency set of an OPEN cycle (triage lanes §2.5) →
+    {cycle_id, dependencies: n live pairs, added: n, removed: n,
+    auto_reverted: ['K-<n>'…]}.
+
+    FULL REPLACE: `dependencies` = [{first, opt, then: ['K-<n>'…], effect,
+    why, text}] ([] clears), expanded to one pair per `then`; first / then
+    'K-<n>' or seqs, opt the triggering variant (a live option of first),
+    effect 'moot' | 'info', why (shown before the choice) and text (shown
+    once triggered) required; `recorded_by` required (≤ 200). Refused, with
+    nothing written: a finding that is not live in this cycle, first =
+    then, an option that is not first's, a pair listed twice, a loop of the
+    moot graph (named). A live row identical to a wanted pair (first, opt,
+    then, effect, why, text) is kept; every other live row of the cycle is
+    soft-deleted and the missing pairs inserted. In the same transaction
+    every finding whose automatic note (decision basis 'auto') rests only on
+    rows this call removes returns to undecided (auto_reverted). Locks: the
+    cycle row."""
+    where = "set_dependencies"
+    recorded_by = _required_text(recorded_by, "recorded_by", where)
+    ensure_fits(finding_dependencies, {"recorded_by": recorded_by},
+                {"recorded_by": f"{where}: recorded_by"})
+    pairs = _parse_dependencies(dependencies, where)
+    now = _now()
+    with engine.begin() as conn:
+        cycle_id, _project = _resolve_cycle(conn, project, cycle)
+        _lock_open_cycle(conn, cycle_id)
+        rows = _live_findings(conn, cycle_id)
+        live = {r["seq"]: r for r in rows}
+        options = _live_options(conn, [r["id"] for r in rows])
+        wanted = set()
+        for p in pairs:
+            at = f"{where}: K-{p['first']} ({p['opt']}) → K-{p['then']}"
+            for seq in (p["first"], p["then"]):
+                if seq not in live:
+                    raise ValueError(f"{at}: no live finding K-{seq} in this cycle")
+            keys = [o["key"] for o in options[live[p["first"]]["id"]]]
+            if p["opt"] not in keys:
+                raise ValueError(
+                    f"{at}: {p['opt']!r} is not an option of K-{p['first']}"
+                    + (f" (options: {', '.join(keys)})" if keys else " (it has no options)"))
+            wanted.add((live[p["first"]]["id"], p["opt"], live[p["then"]]["id"], p["effect"],
+                        p["why"], p["text"]))
+        existing = conn.execute(sa.select(finding_dependencies).where(
+            finding_dependencies.c.cycle_id == cycle_id,
+            finding_dependencies.c.deleted_at.is_(None))).mappings().all()
+
+        def identity(r: Mapping) -> tuple:
+            return (r["first_finding_id"], r["trigger_opt"], r["then_finding_id"], r["effect"],
+                    r["why"], r["text"])
+
+        kept = {identity(r): r["id"] for r in existing if identity(r) in wanted}
+        removed = [r["id"] for r in existing if identity(r) not in kept]
+        if removed:
+            conn.execute(finding_dependencies.update()
+                         .where(finding_dependencies.c.id.in_(removed)).values(deleted_at=now))
+        added = []
+        for first_id, opt, then_id, effect, why, text in sorted(wanted - set(kept)):
+            added.append(conn.execute(finding_dependencies.insert().values(
+                cycle_id=cycle_id, first_finding_id=first_id, trigger_opt=opt,
+                then_finding_id=then_id, effect=effect, why=why, text=text,
+                recorded_by=recorded_by, created_at=now,
+            )).inserted_primary_key[0])
+        live_after = set(kept.values()) | set(added)
+        reverted = []
+        for r in rows:
+            if known_basis(r) != "auto":
+                continue
+            rests_on = _auto_dependency_ids(r)
+            if rests_on & set(removed) and not rests_on & live_after:
+                conn.execute(findings.update().where(findings.c.id == r["id"])
+                             .values(updated_at=now, **UNDECIDED_VALUES))
+                reverted.append(f"K-{r['seq']}")
+    return {"cycle_id": cycle_id, "dependencies": len(wanted), "added": len(added),
+            "removed": len(removed), "auto_reverted": reverted}
+
+
+# ── annotations of the exchange round (triage lanes §2.3) ────────────────────
+
+_ANNOTATION_SPELLINGS: dict[str, tuple[str, ...]] = {
+    "difference": ("difference",), "exchange": ("exchange",), "same_fix": ("same_fix",),
+    "spot": ("spot",),
+}
+_ANNOTATION_COLUMNS = {"difference": "difference", "exchange": "exchange_note",
+                       "same_fix": "same_fix_note"}
+
+
+def annotate_findings(
+    engine: sa.Engine,
+    cycle: int | str,
+    annotations: dict[str, dict],
+    by: str,
+    *,
+    project: str | None = None,
+) -> dict:
+    """The coordinator's annotations of findings of an OPEN cycle (triage
+    lanes §2.3), atomically → {cycle_id, annotated: n, spot: 'K-<n>' | None
+    (the cycle's spot check after the call)}.
+
+    `annotations` = {'K-<n>' | seq: {difference?, exchange?, same_fix?,
+    spot?}}: difference (one sentence on what separates the positions; its
+    author `by`, required, ≤ 200, is stored with it), exchange (the outcome
+    of the exchange round), same_fix (the "same fix as K-n" marker, ≤ 300)
+    — each a string, "" clears it — and spot (true / false: the one agreed
+    finding shown expanded). An omitted key is unchanged; an entry with no
+    key, an unknown key, a finding not live in the cycle, a finding
+    addressed twice or a second live spot check in the cycle (clear the
+    other one in the same call) refuses the whole call. Locks: the cycle
+    row."""
+    where = "annotate_findings"
+    by = _required_text(by, "by", where)
+    ensure_fits(findings, {"difference_by": by}, {"difference_by": f"{where}: by"})
+    if not isinstance(annotations, Mapping) or not annotations:
+        raise ValueError(f"{where}: annotations must be a non-empty object keyed by 'K-<n>' or seq")
+    parsed: dict[int, dict] = {}
+    for key, raw in annotations.items():
+        at = f"{where}: annotations[{key!r}]"
+        seq = _seq_of_key(key)
+        if seq in parsed:
+            raise ValueError(f"{at}: K-{seq} is addressed twice")
+        entry = _canonical(raw, _ANNOTATION_SPELLINGS, at)
+        if not entry:
+            raise ValueError(f"{at}: nothing to annotate (difference, exchange, same_fix, spot)")
+        values: dict = {}
+        for name, column in _ANNOTATION_COLUMNS.items():
+            if name in entry:
+                text = entry[name]
+                if not isinstance(text, str):
+                    raise ValueError(f"{at}: {name} must be a string (\"\" clears it)")
+                values[column] = text or None
+        if "difference" in values:
+            values["difference_by"] = by if values["difference"] is not None else None
+        if "spot" in entry:
+            values["spot_check"] = _flag(entry["spot"], "spot", at)
+        ensure_fits(findings, values, {"same_fix_note": f"{at}: same_fix"})
+        parsed[seq] = values
+    now = _now()
+    with engine.begin() as conn:
+        cycle_id, _project = _resolve_cycle(conn, project, cycle)
+        _lock_open_cycle(conn, cycle_id)
+        live = {r["seq"]: r for r in _live_findings(conn, cycle_id)}
+        missing = sorted(seq for seq in parsed if seq not in live)
+        if missing:
+            raise ValueError(f"{where}: no live finding {', '.join(f'K-{s}' for s in missing)} "
+                             "in this cycle")
+        spots = sorted(seq for seq, r in live.items()
+                       if parsed.get(seq, {}).get("spot_check", r["spot_check"]))
+        if len(spots) > 1:
+            raise ValueError(
+                f"{where}: at most one spot check per cycle, got "
+                + ", ".join(f"K-{s}" for s in spots)
+                + " — clear the other one (spot: false) in the same call")
+        for seq, values in parsed.items():
+            conn.execute(findings.update().where(findings.c.id == live[seq]["id"])
+                         .values(updated_at=now, **values))
+    return {"cycle_id": cycle_id, "annotated": len(parsed),
+            "spot": f"K-{spots[0]}" if spots else None}
+
+
+# ── decision text / acceptance / cycle update (#930, triage lanes §6) ───────
 
 # The decision text's words come from the string table of every shipped
 # language (dct.workflows.triage_strings, #991): decision labels, the
-# no-decision label, the prefill prefix, the variant and note words — so a
-# text in any language parses, Polish texts written before the table included.
-# The header line ("Triage <topic> (<project>) — … (<stamp>), rubric v<n>:")
-# is matched by shape; it is skipped before the first card line.
+# no-decision label, the prefill prefix, the variant and note words, and the
+# version 2 page, accepted and auto words — so a text in any language
+# parses, Polish texts written before the table included. The header line
+# ("Triage <topic> (<project>) — … (<stamp>), rubric v<n>:") is matched by
+# shape; it is skipped before the first card line.
 _TEXT_HEADER = re.compile(r"Triage\b.*:")
 _TEXT_CARD = re.compile(r"[Kk]-([0-9]+)\s*:\s*(.*)")
 _TEXT_SEGMENT = " · "
 _TEXT_ANNOTATION = re.compile(r"\s*\[[^\]]*\]")
+_TEXT_BRACKET = re.compile(r"\[([^\]]*)\]")
+_TEXT_SOURCE = re.compile(r"[Kk]-([0-9]+)\s*\(([^()]*)\)")
+# What follows `<page word>:` on the page line of a version 2 text (§6.1).
+_PAGE_VERSION = re.compile(r"v([0-9]+)\s+(\S+)", re.IGNORECASE)
+_PAGE_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _note_split(rest: str) -> tuple[str, str | None]:
@@ -1004,50 +1683,139 @@ def _note_split(rest: str) -> tuple[str, str | None]:
     return rest[:at], rest[at + len(sep):].removeprefix(" ") or None
 
 
+def _words(key: str) -> str:
+    return "|".join(re.escape(w) for w in triage_strings.text_words(key))
+
+
 def _variant_pattern() -> re.Pattern:
-    words = "|".join(re.escape(w) for w in triage_strings.text_words("text.variant"))
-    return re.compile(rf"({words}) \(([^()]*)\)", re.IGNORECASE)
+    return re.compile(rf"({_words('text.variant')}) \(([^()]*)\)", re.IGNORECASE)
+
+
+def _page_digest(line: str, rest: str, where: str) -> str:
+    """The digest of a version 2 page line `<page word>: v2 <digest>`."""
+    m = _PAGE_VERSION.fullmatch(rest.strip())
+    if m is None:
+        raise ValueError(f"{where}: a page line is '<page word>: v2 <digest>', got {line!r}")
+    if m.group(1) != "2":
+        raise ValueError(f"{where}: page version v{m.group(1)} is not one this dct reads (v2)")
+    digest = m.group(2).lower()
+    if not _PAGE_DIGEST.fullmatch(digest):
+        raise ValueError(f"{where}: {m.group(2)!r} is not a page digest (64 hex digits)")
+    return digest
+
+
+def _auto_sources(listed: str, seq: int, options: Mapping[int, list[str]], mark: str,
+                  where: str) -> list[dict]:
+    """The sources an automatic note names, [{first: 'K-<a>', opt}] in text
+    order — each a card of the cycle other than the line's own, with one of
+    its options, named once."""
+    items = [item.strip() for item in listed.split(",")] if listed.strip() else []
+    if not items:
+        raise ValueError(f"{where}: [{mark}] names no source — '[<auto word> K-<n> (<k>), …]'")
+    sources: list[dict] = []
+    seen: set[tuple[int, str]] = set()
+    for item in items:
+        m = _TEXT_SOURCE.fullmatch(item)
+        if m is None:
+            raise ValueError(f"{where}: {item!r} in [{mark}] is not 'K-<n> (<k>)'")
+        first, opt = int(m.group(1)), m.group(2)
+        if first not in options:
+            raise ValueError(f"{where}: [{mark}] names K-{first}, no card of this cycle")
+        if first == seq:
+            raise ValueError(f"{where}: [{mark}] names K-{seq} itself")
+        if opt not in options[first]:
+            raise ValueError(f"{where}: [{mark}] names K-{first} ({opt}), not an option of K-{first}")
+        if (first, opt) in seen:
+            raise ValueError(f"{where}: [{mark}] names K-{first} ({opt}) twice")
+        seen.add((first, opt))
+        sources.append({"first": f"K-{first}", "opt": opt})
+    return sources
+
+
+def _mark_patterns() -> tuple[frozenset[str], re.Pattern]:
+    """(the accepted words case-folded, the automatic-note pattern) of every
+    shipped language."""
+    return (frozenset(w.casefold() for w in triage_strings.text_words("text.accepted")),
+            re.compile(rf"({_words('text.auto')})(?:\s+(.*))?", re.IGNORECASE | re.DOTALL))
+
+
+def _line_marks(marks: list[str], seq: int, options: Mapping[int, list[str]],
+                patterns: tuple[frozenset[str], re.Pattern], where: str) -> dict | None:
+    """The version 2 annotations of one card line → {"accepted": True} or
+    {"auto": [sources]} or None; every other bracket is display only."""
+    accepted_words, auto_re = patterns
+    out: dict = {}
+    for raw in marks:
+        mark = raw.strip()
+        if mark.casefold() in accepted_words:
+            kind, value = "accepted", True
+        elif (auto := auto_re.fullmatch(mark)) is not None:
+            kind, value = "auto", _auto_sources(auto.group(2) or "", seq, options, mark, where)
+        else:
+            continue
+        if kind in out:
+            raise ValueError(f"{where}: [{mark}] is given twice")
+        out[kind] = value
+    if len(out) > 1:
+        raise ValueError(f"{where}: a line is an accepted position or an automatic note, not both")
+    return out or None
 
 
 def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
-    """Parse the page's generated decision text ("Tekst do wklejenia") →
+    """Parse the page's generated decision text ("Text to paste") →
     {"decisions": {"K-<n>": {dec, opt, note}}, "skipped": ["K-<n>"…],
-    "prefill_line": str | None} — a pure function, the one parser of that
-    text (decide_findings_from_text, the CLI and MCP adapters;
-    parse_decision_text returns only its decisions).
+    "skipped_opts": {"K-<n>": opt or None}, "prefill_line": str | None,
+    "page_digest": str | None, "annotations": {"K-<n>": {line, accepted:
+    True} | {line, auto: [{first: 'K-<a>', opt}]}}} — a pure function, the
+    one parser of that text (decide_findings_from_text, the CLI and MCP
+    adapters; parse_decision_text returns only its decisions).
 
     Grammar (frozen, #930 §8), line by line (\\n, \\r\\n, \\r or any other
     str.splitlines boundary; trailing whitespace of a line ignored; blank
     lines skipped):
     - before the first card line, a header line `Triage … :` and a line
       starting with a prefill prefix (`Starting point:`, `Punkt wyjścia:` —
-      text.prefill_prefix of any language) are skipped (each at most once); the
-      latter is returned verbatim (stripped) as `prefill_line` (K-40: it
-      proves the form was seeded from proposals, not who wrote each note),
-      None without one;
+      text.prefill_prefix of any language) are skipped (each at most once,
+      the header first); the latter is returned verbatim (stripped) as
+      `prefill_line` (K-40: it proves the form was seeded from proposals,
+      not who wrote each note), None without one;
+    - version 2 (triage lanes §6.1): after them, still before the first
+      card line, at most one page line `<page word>: v2 <digest>`
+      (text.page of any language — `Page`, `Strona` — case-insensitive;
+      the digest 64 hex digits, returned lower-cased as `page_digest`).
+      Without it the text is version 1: `page_digest` None, `annotations`
+      {} — no bracket is interpreted;
     - every other non-blank line is a card line
       `K-<n>: <label>[ · <variant word> (<k>)][ [annotation]…][ · <note word>: <note>]`
       — words of any shipped language (`variant` / `wariant`, `notes` /
       `uwagi`).
       K-<n> is canonicalised (K-01 = K-1) and must name a card of `cards`
-      (the export's CARDS: `id`, `opts[].k`); a card addressed twice is
+      (the export's cards: `id`, `opts[].k`); a card addressed twice is
       refused. <label> is a decision label of any shipped language or a
       canonical token fix / verify / backlog / reject / note / discuss —
       case-insensitive, with → / -> / — / – / "/" interchangeable as
       separators and whitespace collapsed. The variant (optional) must be an
       option key of that card. Bracketed annotations before the note are
-      ignored. The note is everything after the EARLIEST note separator of
-      any language with one leading space dropped — brackets, `·` and a
-      repeated separator inside it kept verbatim; an empty note is None.
+      display only, except in a version 2 text `[<accepted word>]` (the
+      line takes one of the finding's positions) and `[<auto word> K-<a>
+      (<k>), …]` (an automatic note resting on those sources: cards of the
+      cycle other than the line's own, each with one of its options, named
+      once; the line's decision must be note) — words of any language,
+      case-insensitive; one of them per line, each at most once; returned
+      in `annotations` with the 1-based line number. The note is
+      everything after the EARLIEST note separator of any language with
+      one leading space dropped — brackets, `·` and a repeated separator
+      inside it kept verbatim; an empty note is None.
     - K-31: a card line whose label is the no-decision label of any
       language ("— (no decision)", "— (brak decyzji)" — the page's
       undecided card) with an empty note is NOT addressed: listed in
-      `skipped` (in text order), absent from `decisions` — the card keeps
-      its stored state. Its key, duplicates and variant are still
-      validated. The same line WITH a non-empty note refuses the whole
+      `skipped` (in text order) with its variant in `skipped_opts`, absent
+      from `decisions` — the card keeps its stored state. Its key,
+      duplicates and variant are still validated. The same line WITH a
+      non-empty note, or with a version 2 annotation, refuses the whole
       text (the owner wrote a comment without choosing a decision).
-    Any other non-blank line, a malformed card line, an unknown K-<n> or
-    option, or a text without a card line (empty, header only) →
+    Any other non-blank line, a malformed card or page line, an unknown
+    K-<n> or option, or a text without a card line (empty, header only) →
     ValueError naming the 1-based line. A text of skipped lines only is
     valid: decisions = {}. A card not mentioned is in neither list."""
     if not isinstance(text, str):
@@ -1060,9 +1828,14 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
         options[int(m.group(1))] = [o["k"] for o in card.get("opts") or []]
     vocabulary = triage_strings.vocabulary()
     variant_re = _variant_pattern()
+    page_re = re.compile(rf"({_words('text.page')})\s*:(.*)", re.IGNORECASE)
+    patterns = _mark_patterns()
     decisions: dict[str, dict] = {}
     skipped: list[str] = []
+    skipped_opts: dict[str, str | None] = {}
+    annotations: dict[str, dict] = {}
     prefill_line: str | None = None
+    page_digest: str | None = None
     header_seen = prefill_seen = False
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.rstrip()
@@ -1073,15 +1846,18 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
         card = _TEXT_CARD.fullmatch(stripped)
         first = not decisions and not skipped
         if card is None:
-            if first and not header_seen and not prefill_seen \
-                    and _TEXT_HEADER.fullmatch(stripped):
-                header_seen = True
-                continue
-            if first and not prefill_seen and stripped.startswith(
-                    triage_strings.text_words("text.prefill_prefix")):
-                prefill_seen = True
-                prefill_line = stripped
-                continue
+            if first and page_digest is None:
+                if not header_seen and not prefill_seen and _TEXT_HEADER.fullmatch(stripped):
+                    header_seen = True
+                    continue
+                if not prefill_seen and stripped.startswith(
+                        triage_strings.text_words("text.prefill_prefix")):
+                    prefill_seen = True
+                    prefill_line = stripped
+                    continue
+                if (page := page_re.fullmatch(stripped)) is not None:
+                    page_digest = _page_digest(stripped, page.group(2), where)
+                    continue
             raise ValueError(
                 f"{where}: not a decision line — expected 'K-<n>: <decision>"
                 f"[ · variant (<k>)][ · notes: <note>]', got {stripped!r}")
@@ -1092,8 +1868,7 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
             raise ValueError(f"{where}: no card {key} in this cycle")
         if key in decisions or key in skipped:
             raise ValueError(f"{where}: {key} is addressed twice")
-        rest = card.group(2)
-        rest, note = _note_split(rest)
+        rest, note = _note_split(card.group(2))
         segments = _TEXT_ANNOTATION.sub("", rest).strip().split(_TEXT_SEGMENT)
         label = segments[0].strip()
         meaning = vocabulary.get(triage_strings.label_key(label))
@@ -1116,23 +1891,37 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
                     f"{where}: {variant.group(1)} ({opt}) is not an option of {key}"
                     + (f" (options: {', '.join(options[seq])})" if options[seq]
                        else " (it has no options)"))
+        marks = None if page_digest is None else _line_marks(
+            _TEXT_BRACKET.findall(rest), seq, options, patterns, where)
         if undecided:
             if note is not None:
                 raise ValueError(
                     f"{where}: {key} has a note but no decision ({label!r}) "
                     "— choose a decision for it or remove the note; nothing was recorded")
+            if marks is not None:
+                raise ValueError(
+                    f"{where}: {key} carries [{', '.join(marks)}] but no decision ({label!r}) "
+                    "— nothing was recorded")
             skipped.append(key)
+            skipped_opts[key] = opt
             continue
+        if marks is not None and "auto" in marks and dec != "note":
+            raise ValueError(
+                f"{where}: an automatic note is decided note, got {label!r} — nothing was recorded")
         decisions[key] = {"dec": dec, "opt": opt, "note": note}
+        if marks is not None:
+            annotations[key] = {"line": number, **marks}
     if not decisions and not skipped:
         raise ValueError("decision text has no card line ('K-<n>: <decision> …')")
-    return {"decisions": decisions, "skipped": skipped, "prefill_line": prefill_line}
+    return {"decisions": decisions, "skipped": skipped, "skipped_opts": skipped_opts,
+            "prefill_line": prefill_line, "page_digest": page_digest,
+            "annotations": annotations}
 
 
 def parse_decision_text(text: str, *, cards: list[dict]) -> dict[str, dict]:
     """The decisions of parse_decision_batch only → {"K-<n>": {dec, opt,
-    note}} (skipped no-decision lines and the prefill line are
-    dropped; an all-skipped text gives {})."""
+    note}} (skipped no-decision lines, the prefill and page lines and the
+    annotations are dropped; an all-skipped text gives {})."""
     return parse_decision_batch(text, cards=cards)["decisions"]
 
 
@@ -1142,6 +1931,93 @@ def _parse_cards(conn: sa.Connection, cycle_id: int) -> list[dict]:
     options = _live_options(conn, [r["id"] for r in rows])
     return [{"id": f"K-{r['seq']}", "opts": [{"k": o["key"]} for o in options[r["id"]]]}
             for r in rows]
+
+
+def _position_holders(snap: Mapping, seq: int, dec: str, opt: str | None) -> dict | None:
+    """Who holds the position (dec, opt) on finding `seq` of a
+    cycle_snapshot (§4.1) → {proposals: [current, not stale row ids],
+    baseline: the coordinator's baseline {dec, opt} when the coordinator
+    holds it without a row of its own, else None, labels: [voices, the
+    coordinator first, then counters by id], notes: [(label, row note)]};
+    None when no voice holds it."""
+    want = (dec, opt or None)
+    coordinator = snap["coordinator"]
+    voices = [coordinator] + [p for p in snap["participants"]
+                              if p["role"] == PARTICIPANT_COUNTER and p["withdrawn_at"] is None]
+    out: dict = {"proposals": [], "baseline": None, "labels": [], "notes": []}
+    for voice in voices:
+        row = snap["proposals"].get((seq, voice["id"]))
+        if row is not None and row["stale_since"] is None:
+            if (row["decision"], row["opt"] or None) == want:
+                out["proposals"].append(row["id"])
+                out["labels"].append(voice["label"])
+                out["notes"].append((voice["label"], row["note"]))
+        elif voice is coordinator:
+            baseline = snap["derived"]["findings"][seq]["baseline"]
+            if (baseline["dec"], baseline["opt"] or None) == want:
+                out["baseline"] = dict(baseline)
+                out["labels"].append(voice["label"])
+    return out if out["labels"] else None
+
+
+def _sources_text(sources) -> str:
+    return ", ".join(f"K-{first} ({opt})" for first, opt in sorted(sources)) or "none"
+
+
+def _text_bases(snap: Mapping, batch: Mapping, where: str) -> tuple[dict, list[str]]:
+    """The decision bases of a version 2 text checked against the ledger
+    (triage lanes §6.1 items 2-4), under the cycle lock → ({seq: (basis,
+    basis reference)} for every accepted line and every automatic note to
+    record — any other decided line is 'own'; auto_skipped: ['K-<n>'…],
+    the automatic notes not applied because the ledger already holds an
+    answer whose basis is not auto). Refuses, naming the line, an accepted
+    line that is none of the finding's positions and an automatic note that
+    does not name exactly the moot sources acting on its finding — acting
+    judged on the text overlaid on the ledger: a decided line gives its
+    decision and variant, a no-decision line its variant with the decision
+    the ledger holds, a finding absent from the text its ledger state."""
+    rows = {r["seq"]: r for r in snap["rows"]}
+    derived = snap["derived"]["findings"]
+    decisions = batch["decisions"]
+    state = {seq: {"opt": r["decision_opt"], "decision": r["decision"]}
+             for seq, r in rows.items()}
+    for key, d in decisions.items():
+        state[_seq_of_key(key)] = {"opt": d["opt"], "decision": d["dec"]}
+    for key, opt in batch["skipped_opts"].items():
+        seq = _seq_of_key(key)
+        state[seq] = {"opt": opt, "decision": rows[seq]["decision"]}
+    acting = triage_derive.acting_dependencies(snap["dependencies"], state)
+    bases: dict[int, tuple[str, str | None]] = {}
+    auto_skipped: list[str] = []
+    for key, mark in batch["annotations"].items():
+        seq = _seq_of_key(key)
+        at = f"{where}: line {mark['line']} ({key})"
+        line = decisions[key]
+        if mark.get("accepted"):
+            holders = _position_holders(snap, seq, line["dec"], line["opt"])
+            if holders is None:
+                held = "; ".join(f"{_position_text(p['dec'], p['opt'])} by {', '.join(p['by'])}"
+                                 for p in derived[seq]["positions"])
+                raise ValueError(
+                    f"{at}: accepted {_position_text(line['dec'], line['opt'])}, which is not "
+                    f"a position of {key} (positions: {held}) — nothing was recorded")
+            bases[seq] = ("accepted", accepted_basis_ref(holders["proposals"],
+                                                         holders["baseline"]))
+            continue
+        named = {(_seq_of_key(s["first"]), s["opt"]) for s in mark["auto"]}
+        sources = acting.get(seq, [])
+        if named != {(d["first"], d["opt"]) for d in sources}:
+            raise ValueError(
+                f"{at}: the automatic note names {_sources_text(named)}, but the sources "
+                f"acting on {key} are {_sources_text((d['first'], d['opt']) for d in sources)}"
+                " — nothing was recorded")
+        row = rows[seq]
+        if row["decision"] is not None and known_basis(row) != "auto":
+            auto_skipped.append(key)
+            continue
+        bases[seq] = ("auto", auto_basis_ref([{"id": d["id"], **state[d["first"]]}
+                                              for d in sources]))
+    return bases, auto_skipped
 
 
 def decide_findings_from_text(
@@ -1154,7 +2030,8 @@ def decide_findings_from_text(
     project: str | None = None,
 ) -> dict:
     """Record the OWNER's decisions pasted as the page's decision text →
-    {decided: n, undecided: [seq…], parsed: n, skipped: ['K-<n>'…]}.
+    {decided: n, undecided: [seq…], parsed: n, skipped: ['K-<n>'…],
+    auto_skipped: ['K-<n>'…], auto_reverted: ['K-<n>'…]}.
 
     `cycle` = id, or code with `project` (resolve_cycle). The text is parsed
     (parse_decision_batch, against the cycle's live cards read first)
@@ -1169,111 +2046,152 @@ def decide_findings_from_text(
     nothing (decided 0). The text's starting-point line, when present, is
     stored verbatim in decision_text_origin of every finding it decides
     (K-40 — never in decision_note / decision_source; a later decision
-    without it resets the field to NULL). `undecided` is the post-write
-    state. Locks: as decide_findings."""
-    stamp = _decision_stamp(decided_by, decision_source, "decide_findings_from_text")
+    without it resets the field to NULL). `parsed` counts the decided
+    lines, `undecided` is the post-write state.
+
+    Version 1 text (no page line) keeps its exact meaning: no annotation is
+    read and the basis stays unknown (NULL). Version 2 text (triage lanes §6.1), in
+    the same transaction: refused while the cycle holds a proposal an older
+    client wrote (refuse_legacy_writes), and unless the page digest equals
+    the cycle's current triage digest (decisions are outside it, so a
+    second partial paste of one page stays valid); an [accepted] line is
+    recorded with basis 'accepted' and the rows (and baseline) of that
+    position, refused when it is none of the finding's positions; an
+    automatic note with basis 'auto' and, per source, the dependency row
+    and the source's observed variant and decision — refused unless it
+    names exactly the acting moot sources and is decided note — but never
+    over an answer the ledger holds with another basis (listed in
+    `auto_skipped`, not written); every other decided line with basis
+    'own'. `auto_reverted`: findings whose automatic note this write ended
+    (_decide_locked). Locks: as decide_findings."""
+    where = "decide_findings_from_text"
+    stamp = _decision_stamp(decided_by, decision_source, where)
     with engine.connect() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         cards = _parse_cards(conn, cycle_id)
     batch = parse_decision_batch(text, cards=cards)
-    decisions = batch["decisions"]
+    decisions = dict(batch["decisions"])
     stamp["decision_text_origin"] = batch["prefill_line"]
+    bases: dict = {}
+    auto_skipped: list[str] = []
     now = _now()
     with engine.begin() as conn:
         _lock_open_cycle(conn, cycle_id)
+        if batch["page_digest"] is not None:
+            snap = cycle_snapshot(conn, cycle_id, where=where)
+            refuse_legacy_writes(snap, where)
+            current = snap["export"]["digest"]
+            if batch["page_digest"] != current:
+                raise ValueError(
+                    f"{where}: the cycle changed since this page was built (page digest "
+                    f"{batch['page_digest']}, now {current}) — rebuild the page; nothing "
+                    "was recorded")
+            bases, auto_skipped = _text_bases(snap, batch, where)
+            for key in auto_skipped:
+                del decisions[key]
         if decisions:
-            out = _decide_locked(conn, cycle_id, decisions, stamp, now)
+            out = _decide_locked(conn, cycle_id, decisions, stamp, now, bases=bases,
+                                 default_basis="own" if batch["page_digest"] else None)
         else:
-            out = {"decided": 0, "undecided": _undecided(conn, cycle_id)}
-    return {**out, "parsed": len(decisions), "skipped": batch["skipped"]}
+            out = {"decided": 0, "undecided": _undecided(conn, cycle_id), "auto_reverted": []}
+    return {**out, "parsed": len(batch["decisions"]), "skipped": batch["skipped"],
+            "auto_skipped": auto_skipped}
 
 
 def accept_suggestions(
     engine: sa.Engine,
     cycle: int | str,
     *,
-    expected_by: str,
+    expected_digest: str,
     decided_by: str,
     decision_source: str,
-    expected_digest: str | None = None,
+    expected_by: str | None = None,
     overwrite: bool = False,
     project: str | None = None,
 ) -> dict:
-    """The OWNER accepts the agent's proposals as final → {decided: n,
-    undecided: [seq…], without_suggestion: ['K-<n>'…], already_decided:
-    ['K-<n>'…]}.
+    """The OWNER's explicit bulk acceptance of the agreed positions
+    (triage lanes §6.2, D1, D8) → {decided: n, undecided: [seq…],
+    incomplete: ['K-<n>'…], not_agreed: ['K-<n>'…], already_decided:
+    ['K-<n>'…], auto_reverted: ['K-<n>'…]}.
 
-    `cycle` = id, or code with `project` (resolve_cycle). Every live finding
-    carrying a suggestion is addressed: decision = suggested_decision, opt =
-    suggested_opt, note = the accepted-proposal prefix in the CYCLE's
-    language (#991: "[accepted proposal <by>]", "[zaakceptowana propozycja
-    <by>]") + " " + the suggested note (just the bracketed prefix when the
-    proposal has no note), <by>
-    being THAT finding's suggested_by. Bound to the proposals the owner saw:
-    refused when any addressed finding's suggested_by differs from
-    `expected_by` (required), and — K-32 — when `expected_digest` (the
-    SUGGESTED.digest of the export the owner saw; None skips the check in
-    this workflow, the MCP / CLI / skill adapters always pass it) differs
-    from suggestion_digest recomputed from the rows read under the cycle
-    lock: a proposal revised (even by the same author), added or withdrawn,
-    or a card recorded or changed since that export refuses the whole
-    acceptance. Refused when no finding has a suggestion, and
-    when an addressed finding already has a decision unless `overwrite`
-    (then it is replaced and still listed in already_decided). Findings
-    without a suggestion are left untouched (without_suggestion). One
-    transaction under the cycle lock; suggestions are read after the lock
-    and written through the decide_findings step (_decide_locked: stamp,
-    provenance, K-2 refusal, atomicity). Locks: as decide_findings."""
+    `cycle` = id, or code with `project` (resolve_cycle). Addresses exactly
+    the live findings that are agreed (every voice of the cycle holds the
+    one position, §4.1) and writes that position with basis 'accepted' and
+    the rows (and baseline) holding it; note = the accepted-proposal prefix
+    in the CYCLE's language naming those voices, then each proposer's note
+    marked with its label (triage_strings.accepted_note). Every other live
+    finding is left alone and listed once: `incomplete` (not every counter
+    voice has a current answer) or `not_agreed` (complete, several
+    positions). Bound to the page the owner saw: `expected_digest`
+    (required — the digest of the export the published page was built
+    from) must equal the cycle's triage digest recomputed under the cycle
+    lock; `expected_by` (optional extra check) = the label of the cycle's
+    one counter voice. Refused, nothing written: an open cycle holding a
+    proposal an older client wrote (refuse_legacy_writes), a digest or
+    expected_by mismatch, no agreed finding, an agreed finding already
+    decided unless `overwrite` (then replaced and still listed in
+    already_decided), any decide_findings refusal. One transaction under the
+    cycle lock through the decide_findings step (_decide_locked: stamp,
+    provenance, K-2 refusal, atomicity, the end of automatic notes). Locks:
+    as decide_findings."""
     where = "accept_suggestions"
-    expected_by = _required_text(expected_by, "expected_by", where)
+    expected_digest = _required_text(expected_digest, "expected_digest", where)
+    if expected_by is not None:
+        expected_by = _required_text(expected_by, "expected_by", where)
     if not isinstance(overwrite, bool):
         raise ValueError(f"{where}: overwrite must be true or false, got {overwrite!r}")  # noqa: TRY004 — every refusal is a ValueError
-    if expected_digest is not None:
-        expected_digest = _required_text(expected_digest, "expected_digest", where)
     stamp = _decision_stamp(decided_by, decision_source, where)
     now = _now()
     with engine.begin() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         cycle_row = _lock_open_cycle(conn, cycle_id)
-        rows = _live_findings(conn, cycle_id)
-        addressed = [r for r in rows if r["suggested_decision"] is not None]
-        if not addressed:
-            raise ValueError(
-                f"{where}: no finding of triage cycle {cycle_row['code']} has a suggestion "
-                "— nothing to accept")
-        foreign = [r for r in addressed if r["suggested_by"] != expected_by]
-        if foreign:
-            raise ValueError(
-                f"{where}: the proposals are not all by {expected_by!r} — "
-                + ", ".join(f"K-{r['seq']} by {r['suggested_by']!r}" for r in foreign)
-                + " (nothing accepted; show the owner the current proposals first)")
-        if expected_digest is not None:
-            options = _live_options(conn, [r["id"] for r in rows])
-            current = _rows_digest(cycle_id, rows, options)
-            if current != expected_digest:
+        snap = cycle_snapshot(conn, cycle_id, where=where)
+        refuse_legacy_writes(snap, where)
+        if expected_by is not None:
+            counters = [p["label"] for p in snap["participants"]
+                        if p["role"] == PARTICIPANT_COUNTER and p["withdrawn_at"] is None]
+            if counters != [expected_by]:
                 raise ValueError(
-                    f"{where}: the proposals or cards of triage cycle {cycle_row['code']} "
-                    f"changed since the export the owner saw (digest {expected_digest!r}, "
-                    f"now {current!r}) — nothing accepted; rebuild the page from the "
-                    "current export and show it to the owner first")
-        already = [f"K-{r['seq']}" for r in addressed if r["decision"] is not None]
+                    f"{where}: expected the proposals of {expected_by!r} alone, but the counter "
+                    f"voices of triage cycle {cycle_row['code']} are "
+                    + (", ".join(repr(c) for c in counters) or "none")
+                    + " — nothing accepted; show the owner the current proposals first")
+        current = snap["export"]["digest"]
+        if current != expected_digest:
+            raise ValueError(
+                f"{where}: the proposals or cards of triage cycle {cycle_row['code']} "
+                f"changed since the export the owner saw (digest {expected_digest!r}, "
+                f"now {current!r}) — nothing accepted; rebuild the page from the "
+                "current export and show it to the owner first")
+        derived = snap["derived"]["findings"]
+        agreed = [r for r in snap["rows"] if derived[r["seq"]]["agreed"]]
+        if not agreed:
+            raise ValueError(
+                f"{where}: no finding of triage cycle {cycle_row['code']} is agreed by every "
+                "voice — nothing to accept (a finding without a complete answer is decided "
+                "by the owner by hand)")
+        already = [f"K-{r['seq']}" for r in agreed if r["decision"] is not None]
         if already and not overwrite:
             raise ValueError(
                 f"{where}: {', '.join(already)} already decided — nothing accepted "
-                "(overwrite=true replaces those decisions with the proposals)")
-        decisions = {}
-        for r in addressed:
-            prefix = triage_strings.accepted_prefix(cycle_row["language"], r["suggested_by"])
-            note = r["suggested_note"]
+                "(overwrite=true replaces those decisions with the agreed positions)")
+        decisions, bases = {}, {}
+        for r in agreed:
+            (position,) = derived[r["seq"]]["positions"]
+            holders = _position_holders(snap, r["seq"], position["dec"], position["opt"])
             decisions[f"K-{r['seq']}"] = {
-                "dec": r["suggested_decision"], "opt": r["suggested_opt"],
-                "note": f"{prefix} {note}" if note else prefix,
+                "dec": position["dec"], "opt": position["opt"],
+                "note": triage_strings.accepted_note(cycle_row["language"], holders["labels"],
+                                                     holders["notes"]),
             }
-        out = _decide_locked(conn, cycle_id, decisions, stamp, now)
+            bases[r["seq"]] = ("accepted", accepted_basis_ref(holders["proposals"],
+                                                              holders["baseline"]))
+        out = _decide_locked(conn, cycle_id, decisions, stamp, now, bases=bases)
+    left = [r for r in snap["rows"] if not derived[r["seq"]]["agreed"]]
     return {
         **out,
-        "without_suggestion": [f"K-{r['seq']}" for r in rows
-                               if r["suggested_decision"] is None],
+        "incomplete": [f"K-{r['seq']}" for r in left if not derived[r["seq"]]["complete"]],
+        "not_agreed": [f"K-{r['seq']}" for r in left if derived[r["seq"]]["complete"]],
         "already_decided": already,
     }
 
@@ -1336,19 +2254,112 @@ def _decision_rows(rows: list[Mapping]) -> list[dict]:
              "note": r["decision_note"]} for r in rows]
 
 
-def _closed_payload(cycle: Mapping, rows: list[Mapping]) -> dict:
-    """The template's CLOSED constant from a closed cycle and its findings —
-    the ONE builder close_triage and export_triage share. answers[K-n] =
-    {dec, opt, note} plus `origin` (#930 K-45) = the stored
-    decision_text_origin verbatim — the starting-point line of the pasted
-    decision text that decided it — ONLY when that is non-NULL: a decision
-    recorded any other way (decide_findings, accept_suggestions) has no
-    `origin` key, never null or "". `note` stays decision_note alone."""
+# ── decision basis (triage lanes §2.3, §6) ───────────────────────────────────
+
+
+def known_basis(row: Mapping) -> str | None:
+    """The decision basis of a findings row (own | accepted | auto |
+    left_open), or None when it is unknown: undecided, decided before the
+    column existed, or — decision_basis_at differing from decided_at — a
+    decision an older client overwrote without knowing the basis columns."""
+    at = row["decision_basis_at"]
+    if row["decision"] is None or at is None or at != row["decided_at"]:
+        return None
+    return row["decision_basis"]
+
+
+def _canonical_json(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def accepted_basis_ref(proposal_ids: list[int], baseline: Mapping | None) -> str:
+    """decision_basis_ref of basis 'accepted' (§2.3) — canonical JSON
+    {"proposals": [proposal row ids, ascending], "baseline": {dec, opt} or
+    null}: the rows of the accepted position, and the coordinator's
+    baseline when the coordinator held that position without a row."""
+    return _canonical_json({
+        "proposals": sorted(int(i) for i in proposal_ids),
+        "baseline": None if baseline is None else {"dec": baseline["dec"],
+                                                   "opt": baseline["opt"] or None},
+    })
+
+
+def auto_basis_ref(sources: list[Mapping]) -> str:
+    """decision_basis_ref of basis 'auto' (§6.1) — canonical JSON
+    {"dependencies": [{id, opt, decision}]}, one entry per acting source,
+    ascending by id: `id` the finding_dependencies row, `opt` / `decision`
+    the source's state observed when the note was recorded (its variant and
+    its decision, null for none)."""
+    return _canonical_json({"dependencies": sorted(
+        ({"id": int(s["id"]), "opt": s.get("opt") or None, "decision": s.get("decision")}
+         for s in sources), key=lambda s: s["id"])})
+
+
+def _basis_display(conn: sa.Connection, rows: list[Mapping]) -> dict[int, dict]:
+    """{finding id: {"accepted": [labels]} | {"auto": ["K-<n> (<k>)"…]}} —
+    the basis reference of each finding decided with a known basis
+    'accepted' / 'auto', resolved for display (§5). Rows are read by id
+    whatever their state: a superseded proposal or a removed dependency
+    still names what was accepted or acted. Accepted labels: the
+    coordinator first, then by participant id."""
+    accepted: dict[int, dict] = {}
+    auto: dict[int, list[int]] = {}
+    for r in rows:
+        basis = known_basis(r)
+        if basis == "accepted":
+            accepted[r["id"]] = json.loads(r["decision_basis_ref"] or "{}")
+        elif basis == "auto":
+            auto[r["id"]] = sorted(_auto_dependency_ids(r))
+    out: dict[int, dict] = {}
+    if accepted:
+        cycle_ids = {r["cycle_id"] for r in rows}
+        voices = {p["id"]: p for p in conn.execute(sa.select(triage_participants).where(
+            triage_participants.c.cycle_id.in_(cycle_ids))).mappings()}
+        proposal_ids = {int(i) for ref in accepted.values() for i in ref.get("proposals", [])}
+        voice_of = dict(conn.execute(
+            sa.select(finding_proposals.c.id, finding_proposals.c.participant_id)
+            .where(finding_proposals.c.id.in_(proposal_ids))).all()) if proposal_ids else {}
+        coordinator = next((p for p in voices.values()
+                            if p["role"] == PARTICIPANT_COORDINATOR and p["deleted_at"] is None),
+                           None)
+        for fid, ref in accepted.items():
+            held = {voices[voice_of[i]]["id"] for i in ref.get("proposals", []) if i in voice_of}
+            if ref.get("baseline") is not None and coordinator is not None:
+                held.add(coordinator["id"])
+            ordered = sorted(held, key=lambda pid: (
+                voices[pid]["role"] != PARTICIPANT_COORDINATOR, pid))
+            out[fid] = {"accepted": [voices[pid]["label"] for pid in ordered]}
+    if auto:
+        dep_ids = {i for ids in auto.values() for i in ids}
+        sources = {r.id: f"K-{r.seq} ({r.trigger_opt})" for r in conn.execute(
+            sa.select(finding_dependencies.c.id, finding_dependencies.c.trigger_opt,
+                      findings.c.seq)
+            .join(findings, findings.c.id == finding_dependencies.c.first_finding_id)
+            .where(finding_dependencies.c.id.in_(dep_ids)))}
+        for fid, ids in auto.items():
+            out[fid] = {"auto": [sources[i] for i in ids if i in sources]}
+    return out
+
+
+def _closed_payload(cycle: Mapping, rows: list[Mapping],
+                    display: Mapping[int, dict] | None = None) -> dict:
+    """The closed record of a closed cycle and its findings — the ONE
+    builder close_triage and export_triage share. answers[K-n] = {dec, opt,
+    note} plus, each ONLY when set (never null or ""): `origin` (#930 K-45)
+    = the stored decision_text_origin verbatim — the starting-point line of
+    the pasted decision text that decided it; `basis` = the known decision
+    basis (known_basis); `accepted` / `auto` = that basis resolved for
+    display (`display`, _basis_display). `note` stays decision_note alone."""
     notes = cycle["closed_notes"]
     answers = _answers(_decision_rows(rows), "")
     for r in rows:
+        answer = answers[f"K-{r['seq']}"]
         if r["decision_text_origin"] is not None:
-            answers[f"K-{r['seq']}"]["origin"] = r["decision_text_origin"]
+            answer["origin"] = r["decision_text_origin"]
+        basis = known_basis(r)
+        if basis is not None:
+            answer["basis"] = basis
+            answer.update((display or {}).get(r["id"], {}))
     return {
         "date": cycle["closed_at"].strftime("%Y-%m-%d"),
         "source": cycle["closed_source"],
@@ -1361,17 +2372,22 @@ def _closed_payload(cycle: Mapping, rows: list[Mapping]) -> dict:
 def close_triage(
     engine: sa.Engine, cycle: int | str, *, source: str, notes=None, project: str | None = None,
 ) -> dict:
-    """Close an open cycle with the owner's answers →
-    {cycle_id, closed_at, closed: CLOSED-payload} (answers[K-n] = {dec, opt,
-    note} + `origin` only when decided from a pasted text with a "Punkt
-    wyjścia" line — _closed_payload). `cycle` = id, or code with `project`
-    (resolve_cycle).
+    """Close an open cycle with the owner's answers (triage lanes §7, D6) →
+    {cycle_id, closed_at, closed: the closed record, left_open: [seq…]}
+    (answers[K-n] = {dec, opt, note} + `origin`, `basis`, `accepted` /
+    `auto` only when set — _closed_payload). `cycle` = id, or code with
+    `project` (resolve_cycle).
 
-    Refused while any live finding is undecided (the message lists them); a
-    'discuss' decision counts as decided (recorded as open, owner rule
-    2026-09-28). `source` = where the answers are recorded (CLOSED.source);
-    `notes` = a string or a list of paragraphs (CLOSED.notes). Locks: the
-    cycle row.
+    In one transaction under the cycle lock: refused while the cycle holds a
+    proposal an older client wrote (refuse_legacy_writes), and when the
+    cycle has findings but none holds an owner answer (a decision whose
+    basis is neither 'auto' nor 'left_open'; a decision of unknown basis
+    counts); then every live undecided finding is written as 'discuss',
+    note NULL, basis 'left_open', stamped decided_by 'owner' and
+    decision_source = `source` (listed in `left_open`) — a write that ends
+    no automatic note; then the cycle closes. `source` = where the answers
+    are recorded (closed.source); `notes` = a string or a list of
+    paragraphs (closed.notes). Locks: the cycle row.
     """
     where = "close_triage"
     source = _required_text(source, "source", where)
@@ -1385,21 +2401,30 @@ def close_triage(
         raise ValueError(f"{where}: notes must be a string or a list of strings")
     ensure_fits(triage_cycles, {"closed_source": source}, {"closed_source": "source"})
     now = _now()
+    stamp = _decision_stamp(CLOSE_DECIDED_BY, source, where)
     with engine.begin() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         cycle_row = _lock_open_cycle(conn, cycle_id)
-        undecided = _undecided(conn, cycle_id)
-        if undecided:
+        refuse_legacy_writes(cycle_snapshot(conn, cycle_id, where=where), where)
+        rows = _live_findings(conn, cycle_id)
+        if rows and not any(r["decision"] is not None and known_basis(r) not in UNANSWERED_BASES
+                            for r in rows):
             raise ValueError(
-                f"Cannot close triage cycle {cycle_row['code']}: {len(undecided)} finding(s) "
-                "undecided — " + ", ".join(f"K-{s}" for s in undecided)
-                + " (record the owner's answer, 'discuss' for one left open)")
+                f"Cannot close triage cycle {cycle_row['code']}: no finding holds an owner "
+                "answer — record the owner's decisions first (the close records every finding "
+                "still undecided as 'discuss', left open)")
+        left_open = [r["seq"] for r in rows if r["decision"] is None]
+        if left_open:
+            _decide_locked(conn, cycle_id, {f"K-{seq}": {"dec": "discuss"} for seq in left_open},
+                           stamp, now, bases=dict.fromkeys(left_open, ("left_open", None)),
+                           end_auto_notes=False)
         conn.execute(triage_cycles.update().where(triage_cycles.c.id == cycle_id).values(
             closed_at=now, closed_source=source, closed_notes=notes_text, updated_at=now))
         closed_cycle = _cycle_row(conn, cycle_id)
-        payload = _closed_payload(closed_cycle, _live_findings(conn, cycle_id))
+        rows = _live_findings(conn, cycle_id)
+        payload = _closed_payload(closed_cycle, rows, _basis_display(conn, rows))
     return {"cycle_id": cycle_id, "closed_at": _json_safe(closed_cycle["closed_at"]),
-            "closed": payload}
+            "closed": payload, "left_open": left_open}
 
 
 # ── promote ──────────────────────────────────────────────────────────────────
@@ -1661,7 +2686,8 @@ def list_findings(
 def finding_history(engine: sa.Engine, project: str, fingerprint: str) -> dict:
     """Every live finding of the project with this (normalised) fingerprint,
     chronologically across cycles — the recurrence / regression view →
-    {cols: HISTORY_COLS, rows}."""
+    {cols: HISTORY_COLS, rows}; `basis` = the decision's known basis
+    (known_basis), None when undecided or unknown."""
     fingerprint = _required_text(fingerprint, "fingerprint", "finding_history")
     with engine.connect() as conn:
         q = (_project_findings_query(_project_id(conn, project))
@@ -1669,109 +2695,71 @@ def finding_history(engine: sa.Engine, project: str, fingerprint: str) -> dict:
              .order_by(triage_cycles.c.opened_at, findings.c.id))
         rows = [{"id": r["id"], "cycle_code": r["cycle_code"], "opened_at": r["opened_at"],
                  "seq": r["seq"], "decision": r["decision"],
-                 "decision_opt": r["decision_opt"], "item_id": r["item_id"]}
+                 "decision_opt": r["decision_opt"], "item_id": r["item_id"],
+                 "basis": known_basis(r)}
                 for r in conn.execute(q).mappings()]
     return _to_cols_rows(rows, HISTORY_COLS)
 
 
 def reviewer_precision(engine: sa.Engine, project: str, *, since: str | None = None) -> dict:
     """Decided findings counted per reviewer token and decision →
-    {cols: [reviewer, decision, n], rows} (#930 §2a). A finding with two
-    reviewer tokens counts once for each; a decided finding without tokens
-    counts under UNATTRIBUTED ("(unattributed)"), so nothing is silently
-    dropped — the sum of n can therefore exceed the decided findings.
-    `since` limits the count to the cohort of findings RECORDED since an
-    anchor — findings.created_at, not decided_at (the snapshot vocabulary:
-    last_release | all | <N>h | ISO date); None = all time. Undecided
-    findings are not counted."""
+    {cols: [reviewer, decision, n], rows, unanswered: {cols: [reviewer, n],
+    rows}} (#930 §2a, triage lanes §5). A finding with two reviewer tokens
+    counts once for each; a decided finding without tokens counts under
+    UNATTRIBUTED ("(unattributed)"), so nothing is silently dropped — the
+    sum of n can therefore exceed the decided findings. `rows` count the
+    owner's answers; a finding decided with the known basis 'left_open' or
+    'auto' (UNANSWERED_BASES — the close's or the page's, not the owner's
+    answer) counts only in `unanswered`, per reviewer, outside the
+    per-decision rows. `since` limits the count to the cohort of findings
+    RECORDED since an anchor — findings.created_at, not decided_at (the
+    snapshot vocabulary: last_release | all | <N>h | ISO date); None = all
+    time. Undecided findings are not counted."""
+    unanswered = sa.and_(findings.c.decision_basis.in_(UNANSWERED_BASES),
+                         findings.c.decision_basis_at == findings.c.decided_at)
+    answered = sa.or_(findings.c.decision_basis.is_(None),
+                      findings.c.decision_basis.not_in(UNANSWERED_BASES),
+                      findings.c.decision_basis_at.is_(None),
+                      findings.c.decision_basis_at != findings.c.decided_at)
     with engine.connect() as conn:
         project_id = _project_id(conn, project)
         anchor = None
         if since is not None:
             anchor, _label = _parse_since_conn(conn, project_id, since)
+
         # Grouped on the raw token (NULL = no reviewer row) and named in
         # Python: a bound literal in a coalesce() would be two different
         # parameters in SELECT and GROUP BY on PostgreSQL; the sort is done
         # here too, so NULL ordering does not differ between backends.
-        q = (
-            sa.select(finding_reviewers.c.reviewer, findings.c.decision,
-                      sa.func.count().label("n"))
-            .select_from(
-                findings.join(triage_cycles, triage_cycles.c.id == findings.c.cycle_id)
-                .outerjoin(finding_reviewers, sa.and_(
-                    finding_reviewers.c.finding_id == findings.c.id,
-                    finding_reviewers.c.deleted_at.is_(None))))
-            .where(
-                triage_cycles.c.project_id == project_id,
-                triage_cycles.c.deleted_at.is_(None),
-                findings.c.deleted_at.is_(None),
-                findings.c.decision.is_not(None),
+        def counted(condition, *columns):
+            q = (
+                sa.select(finding_reviewers.c.reviewer, *columns, sa.func.count().label("n"))
+                .select_from(
+                    findings.join(triage_cycles, triage_cycles.c.id == findings.c.cycle_id)
+                    .outerjoin(finding_reviewers, sa.and_(
+                        finding_reviewers.c.finding_id == findings.c.id,
+                        finding_reviewers.c.deleted_at.is_(None))))
+                .where(
+                    triage_cycles.c.project_id == project_id,
+                    triage_cycles.c.deleted_at.is_(None),
+                    findings.c.deleted_at.is_(None),
+                    findings.c.decision.is_not(None),
+                    condition,
+                )
+                .group_by(finding_reviewers.c.reviewer, *columns)
             )
-            .group_by(finding_reviewers.c.reviewer, findings.c.decision)
-        )
-        if anchor is not None:
-            q = q.where(findings.c.created_at >= anchor)
+            if anchor is not None:
+                q = q.where(findings.c.created_at >= anchor)
+            return [r._mapping for r in conn.execute(q)]
+
         rows = sorted(
-            ({"reviewer": r.reviewer or UNATTRIBUTED, "decision": r.decision, "n": r.n}
-             for r in conn.execute(q)),
+            ({"reviewer": r["reviewer"] or UNATTRIBUTED, "decision": r["decision"], "n": r["n"]}
+             for r in counted(answered, findings.c.decision)),
             key=lambda r: (r["reviewer"], r["decision"]))
-    return _to_cols_rows(rows, PRECISION_COLS)
-
-
-# ── suggestion digest (#930 K-32) ────────────────────────────────────────────
-
-# The card fields a proposal is judged against: what the owner reads on the
-# page next to it. Options: key, text, why, recommended, root.
-_DIGEST_CARD_FIELDS = ("id", "title", "fp", "S", "O", "E", "K", "origin", "type")
-
-
-def suggestion_digest(cycle_id: int, cards: list[dict], suggested_answers: dict) -> str:
-    """The canonical hash of the proposals a reader saw → sha256 hex — the
-    ONE implementation shared by export_triage (SUGGESTED.digest) and
-    accept_suggestions(expected_digest=…) (K-32).
-
-    Input: the cycle id; the cycle's CARDS in page order (export_triage's
-    cards — id, title, fp, S / O / E / K / origin / type and every option's
-    k / t / why / rec / root count; other keys are ignored); and per card
-    with a proposal {"K-<n>": {dec, opt, note, by}} (opt / note None and ""
-    alike; by = THAT card's proposer). Canonical JSON (sorted keys, no
-    whitespace, UTF-8) of all three, so any change to a proposal, its
-    author, a card's rubric fields or wording, an option, or the card set
-    itself yields another digest — a revision by the same author included."""
-    payload = {
-        "v": 1,
-        "cycle": int(cycle_id),
-        "cards": [
-            {**{f: c.get(f) for f in _DIGEST_CARD_FIELDS},
-             "opts": [{"k": o.get("k"), "t": o.get("t"), "why": o.get("why") or "",
-                       "rec": bool(o.get("rec")), "root": bool(o.get("root"))}
-                      for o in c.get("opts") or []]}
-            for c in cards
-        ],
-        "answers": {
-            str(key): {"dec": a.get("dec"), "opt": a.get("opt") or "",
-                       "note": a.get("note") or "", "by": a.get("by")}
-            for key, a in suggested_answers.items()
-        },
-    }
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _digest_answers(rows: list[Mapping]) -> dict:
-    """suggestion_digest's per-card proposals of the findings rows."""
-    return {
-        f"K-{r['seq']}": {"dec": r["suggested_decision"], "opt": r["suggested_opt"],
-                          "note": r["suggested_note"], "by": r["suggested_by"]}
-        for r in rows if r["suggested_decision"] is not None
-    }
-
-
-def _rows_digest(cycle_id: int, rows: list[Mapping], options: dict[int, list[dict]]) -> str:
-    """suggestion_digest of a cycle's live findings rows (by seq) and their
-    options — what export_triage publishes and accept_suggestions recomputes."""
-    return suggestion_digest(
-        cycle_id, [_card(r, options[r["id"]], []) for r in rows], _digest_answers(rows))
+        left = sorted(({"reviewer": r["reviewer"] or UNATTRIBUTED, "n": r["n"]}
+                       for r in counted(unanswered)), key=lambda r: r["reviewer"])
+    return {**_to_cols_rows(rows, PRECISION_COLS),
+            "unanswered": _to_cols_rows(left, UNANSWERED_COLS)}
 
 
 # ── export ───────────────────────────────────────────────────────────────────
@@ -1779,16 +2767,18 @@ def _rows_digest(cycle_id: int, rows: list[Mapping], options: dict[int, list[dic
 
 def _previous_occurrences(conn: sa.Connection, cycle: Mapping,
                           rows: list[Mapping]) -> dict[int, dict]:
-    """{finding id: {cycle, id, dec, opt}} — for each live finding of `cycle`,
-    its latest live occurrence (same fingerprint_norm) in an EARLIER live
-    cycle of the same project (#992): the code, its K-n, its decision and
-    variant (None while undecided). One query for the whole cycle."""
+    """{finding id: {cycle, id, dec, opt, basis}} — for each live finding of
+    `cycle`, its latest live occurrence (same fingerprint_norm) in an
+    EARLIER live cycle of the same project (#992): the code, its K-n, its
+    decision, variant and known basis (known_basis; None while undecided or
+    unknown). One query for the whole cycle."""
     norms = sorted({r["fingerprint_norm"] for r in rows})
     if not norms:
         return {}
     earlier = conn.execute(
         sa.select(findings.c.fingerprint_norm, findings.c.seq, findings.c.decision,
-                  findings.c.decision_opt, triage_cycles.c.code)
+                  findings.c.decision_opt, findings.c.decided_at, findings.c.decision_basis,
+                  findings.c.decision_basis_at, triage_cycles.c.code)
         .join(triage_cycles, triage_cycles.c.id == findings.c.cycle_id)
         .where(
             triage_cycles.c.project_id == cycle["project_id"],
@@ -1798,9 +2788,10 @@ def _previous_occurrences(conn: sa.Connection, cycle: Mapping,
             findings.c.fingerprint_norm.in_(norms),
         )
         .order_by(triage_cycles.c.id, findings.c.seq)
-    )
-    latest = {r.fingerprint_norm: {"cycle": r.code, "id": f"K-{r.seq}", "dec": r.decision,
-                                   "opt": r.decision_opt} for r in earlier}
+    ).mappings()
+    latest = {r["fingerprint_norm"]: {"cycle": r["code"], "id": f"K-{r['seq']}",
+                                      "dec": r["decision"], "opt": r["decision_opt"],
+                                      "basis": known_basis(r)} for r in earlier}
     return {r["id"]: latest[r["fingerprint_norm"]] for r in rows
             if r["fingerprint_norm"] in latest}
 
@@ -1821,11 +2812,57 @@ def _live_reviewers(conn: sa.Connection, finding_ids: list[int]) -> dict[int, li
     return out
 
 
+def _current_proposals(conn: sa.Connection, finding_ids: list[int]) -> list[dict]:
+    """The live current proposal rows (superseded_at NULL) of the findings."""
+    if not finding_ids:
+        return []
+    return [dict(r) for r in conn.execute(
+        sa.select(finding_proposals).where(
+            finding_proposals.c.finding_id.in_(finding_ids),
+            finding_proposals.c.deleted_at.is_(None),
+            finding_proposals.c.superseded_at.is_(None),
+        ).order_by(finding_proposals.c.id)
+    ).mappings()]
+
+
+def _live_verifications(conn: sa.Connection, finding_ids: list[int]) -> dict[int, list[dict]]:
+    """The live verifications per finding, oldest first."""
+    out: dict[int, list[dict]] = {fid: [] for fid in finding_ids}
+    if not finding_ids:
+        return out
+    for r in conn.execute(
+        sa.select(finding_verifications).where(
+            finding_verifications.c.finding_id.in_(finding_ids),
+            finding_verifications.c.deleted_at.is_(None),
+        ).order_by(finding_verifications.c.id)
+    ).mappings():
+        out[r["finding_id"]].append(dict(r))
+    return out
+
+
+def _live_dependencies(conn: sa.Connection, cycle_id: int,
+                       seq_of: Mapping[int, int]) -> list[dict]:
+    """The live dependencies of the cycle as [{id, first, opt, then, effect,
+    why, text}] (first / then as seqs), ordered by first, opt, then. A row
+    with an endpoint that is not a live finding of the cycle is not live
+    (§2.5)."""
+    rows = conn.execute(sa.select(finding_dependencies).where(
+        finding_dependencies.c.cycle_id == cycle_id,
+        finding_dependencies.c.deleted_at.is_(None))).mappings()
+    out = [{"id": r["id"], "first": seq_of[r["first_finding_id"]], "opt": r["trigger_opt"],
+            "then": seq_of[r["then_finding_id"]], "effect": r["effect"], "why": r["why"],
+            "text": r["text"]}
+           for r in rows if r["first_finding_id"] in seq_of and r["then_finding_id"] in seq_of]
+    return sorted(out, key=lambda d: (d["first"], d["opt"], d["then"], d["id"]))
+
+
 def _card(row: Mapping, options: list[dict], reviewers: list[str]) -> dict:
-    """One template CARD — field names exactly as the template's CARDS, plus
-    `reviewers` (#930 §2a, the canonical tokens) when the finding has any;
-    like the optional flags it is absent otherwise, so an exported CARD
-    records back unchanged (record_findings refuses an empty list)."""
+    """One exported card from the findings row alone — the page's card field
+    names, plus `reviewers` (#930 §2a, the canonical tokens) when the
+    finding has any; like the optional flags it is absent otherwise, so an
+    exported card records back unchanged (record_findings refuses an empty
+    list). The keys derived from the other tables are added by the export
+    (DERIVED_CARD_KEYS)."""
     card = {
         "id": f"K-{row['seq']}",
         "title": row["title"],
@@ -1848,67 +2885,312 @@ def _card(row: Mapping, options: list[dict], reviewers: list[str]) -> dict:
     return card
 
 
-def _suggested_payload(rows: list[Mapping], digest: str) -> dict | None:
-    with_suggestion = [r for r in rows if r["suggested_decision"] is not None]
-    if not with_suggestion:
+def _changed_fields(verification: Mapping) -> dict:
+    """{S|O|E: {from, to}} — the fields one verification changed."""
+    return {_CARD_KEY[f]: {"from": _card_value(f, verification[f"{f}_from"]),
+                           "to": _card_value(f, verification[f"{f}_to"])}
+            for f in _VERIFIED_FIELDS if verification[f"{f}_to"] is not None}
+
+
+def _verification_keys(row: Mapping, verifications: list[dict]) -> dict:
+    """A card's `orig` (the reviewer's value of each field a verification
+    changed: the _from of the earliest one that changed it), `verified`
+    (oldest first) and `decided_before` (a verification recorded after the
+    current decision) — each only when set."""
+    out: dict = {}
+    orig = {}
+    for v in verifications:
+        for key, change in _changed_fields(v).items():
+            orig.setdefault(key, change["from"])
+    if orig:
+        out["orig"] = orig
+    if verifications:
+        out["verified"] = [
+            {"result": v["result"], "text": v["text"], "evidence": v["evidence"],
+             "by": v["verified_by"], "date": v["created_at"].strftime("%Y-%m-%d"),
+             "changed": _changed_fields(v), "reason": v["change_reason"]}
+            for v in verifications]
+        if row["decision"] is not None and any(
+                v["created_at"] > row["decided_at"] for v in verifications):
+            out["decided_before"] = True
+    return out
+
+
+def _annotation_keys(row: Mapping) -> dict:
+    out: dict = {}
+    if row["difference"] is not None:
+        out["diff"] = {"text": row["difference"], "by": row["difference_by"]}
+    if row["exchange_note"] is not None:
+        out["exchange"] = row["exchange_note"]
+    if row["same_fix_note"] is not None:
+        out["same_fix"] = row["same_fix_note"]
+    if row["spot_check"]:
+        out["spot"] = True
+    return out
+
+
+def _proposal_fields(row: Mapping) -> dict:
+    return {"dec": row["decision"], "opt": row["opt"], "note": row["note"],
+            "rev": row["revision"], "stale": row["stale_since"] is not None,
+            "was": {"dec": row["was_decision"], "opt": row["was_opt"]}, "reason": row["reason"]}
+
+
+def _suggested_payload(rows: list[Mapping], coordinator: Mapping, counters: list[dict],
+                       current: Mapping[tuple[int, int], Mapping], digest: str) -> dict | None:
+    """The version 1 `suggested` view (§5), kept for one release: {by, date,
+    answers: {K-n: {dec, opt, note, by}}, digest} built from the counter
+    rows, per-card author, `by` / `date` of the latest row — only while no
+    finding has more than one counter proposal and the coordinator has no
+    revision; else, or without any counter proposal, None. `digest` is the
+    version 2 digest."""
+    if any(pid == coordinator["id"] for _seq, pid in current):
         return None
-    latest = max(with_suggestion, key=lambda r: (r["suggested_at"], r["id"]))
-    answers = _answers(
-        [{"seq": r["seq"], "suggested_decision": r["suggested_decision"],
-          "suggested_opt": r["suggested_opt"], "suggested_note": r["suggested_note"]}
-         for r in with_suggestion], "suggested_")
-    # #945: each proposal names its own proposer — the top-level `by` is only
-    # the latest one, and the page labels every card with who proposed it.
-    for r in with_suggestion:
-        answers[f"K-{r['seq']}"]["by"] = r["suggested_by"]
-    return {
-        "by": latest["suggested_by"],
-        "digest": digest,
-        "date": latest["suggested_at"].strftime("%Y-%m-%d"),
-        "answers": answers,
+    answers: dict[str, dict] = {}
+    latest = None
+    for r in rows:
+        held = [(p, current[(r["seq"], p["id"])]) for p in counters
+                if (r["seq"], p["id"]) in current]
+        if len(held) > 1:
+            return None
+        if held:
+            voice, row = held[0]
+            answers[f"K-{r['seq']}"] = {"dec": row["decision"], "opt": row["opt"] or "",
+                                        "note": row["note"] or "", "by": voice["label"]}
+            if latest is None or (row["created_at"], row["id"]) > (
+                    latest[1]["created_at"], latest[1]["id"]):
+                latest = (voice, row)
+    if latest is None:
+        return None
+    return {"by": latest[0]["label"], "digest": digest,
+            "date": latest[1]["created_at"].strftime("%Y-%m-%d"), "answers": answers}
+
+
+def cycle_snapshot(conn: sa.Connection, cycle_id: int, *, where: str = "cycle_snapshot") -> dict:
+    """One read of a cycle and everything derived from it (triage lanes §4,
+    §5) — the ONE reader behind export_triage and every check made under
+    the cycle lock. Call it on the caller's connection: inside a read
+    transaction (export_triage) or the write transaction holding the cycle
+    lock; it reads, never writes.
+
+    → {cycle (the triage_cycles row), project (slug), rows (live findings
+    by seq), options {finding id: [option rows]}, participants (live,
+    coordinator first, then by id; dicts of the row), coordinator,
+    proposals {(seq, participant id): current proposal row},
+    verifications {finding id: [rows, oldest first]}, dependencies [{id,
+    first, opt, then, effect, why, text}] (live; first / then as seqs — the
+    input of triage_derive.acting_dependencies), derived
+    (triage_derive.derive), legacy_writes [seq…] (§9: findings whose
+    suggested_at differs from suggested_imported_at — a proposal an older
+    client wrote), export (export_triage's version 2 dict, built from this
+    read; its `digest` is the cycle's current triage digest)}.
+
+    Refused (ValueError naming `where`): a missing cycle; a cycle an older
+    client opened that the next bootstrap has not taken over yet."""
+    cycle = _cycle_row(conn, cycle_id)
+    _require_imported(cycle, where)
+    slug = conn.execute(
+        sa.select(projects.c.slug).where(projects.c.id == cycle["project_id"])
+    ).scalar_one()
+    rows = _live_findings(conn, cycle_id)
+    ids = [r["id"] for r in rows]
+    seq_of = {r["id"]: r["seq"] for r in rows}
+    options = _live_options(conn, ids)
+    participants = _participants(conn, cycle_id)
+    coordinator = _coordinator(participants, cycle, where)
+    current = {(seq_of[p["finding_id"]], p["participant_id"]): p
+               for p in _current_proposals(conn, ids)}
+    verifications = _live_verifications(conn, ids)
+    dependencies = _live_dependencies(conn, cycle_id, seq_of)
+    derived = triage_derive.derive(
+        [{"seq": r["seq"], "type": r["finding_type"], "conflict": r["conflict"],
+          "cls": _effective_class(r), "rec_opt": _recommended_opt(options[r["id"]])}
+         for r in rows],
+        [{"id": p["id"], "label": p["label"], "role": p["role"],
+          "withdrawn": p["withdrawn_at"] is not None} for p in participants],
+        [{"seq": seq, "participant_id": pid, "decision": p["decision"], "opt": p["opt"],
+          "stale": p["stale_since"] is not None} for (seq, pid), p in current.items()],
+    )
+    snapshot = {
+        "cycle": cycle, "project": slug, "rows": rows, "options": options,
+        "participants": participants, "coordinator": coordinator, "proposals": current,
+        "verifications": verifications, "dependencies": dependencies, "derived": derived,
+        "legacy_writes": [r["seq"] for r in rows
+                          if r["suggested_at"] != r["suggested_imported_at"]],
     }
+    snapshot["export"] = _export(conn, snapshot)
+    return snapshot
 
 
-def export_triage(engine: sa.Engine, cycle: int | str, *, project: str | None = None) -> dict:
-    """The page constants of a cycle → {cycle, cards, closed, suggested}.
-
-    `cycle` = id, or code with `project` (resolve_cycle). cards = the
-    template's CARDS (by seq; `reviewers` — the canonical tokens — next to
-    `src` when the finding has any; `prev` = {cycle, id, dec, opt}, its
-    latest occurrence in an earlier cycle of the project, when one exists —
-    #992, outside the suggestion digest); closed = its CLOSED when the cycle is closed
-    (the payload close_triage returned — answers[K-n] carry `origin` only
-    when set, _closed_payload), else None; suggested = its SUGGESTED {by, digest, date, answers} when any
-    finding carries a suggestion (by / date of the latest; answers[K-n] =
-    {dec, opt, note, by} — `by` = that proposal's own proposer; digest =
-    suggestion_digest of the cards and every proposal with its author —
-    the value accept_suggestions(expected_digest=…) takes back), else None. The
-    values are the stored texts, unescaped; embed them in a page only
-    through page_constants_json (K-1).
-    """
-    with engine.connect() as conn:
-        cycle_id, _project = _resolve_cycle(conn, project, cycle)
-        cycle = _cycle_row(conn, cycle_id)
-        slug = conn.execute(
-            sa.select(projects.c.slug).where(projects.c.id == cycle["project_id"])
-        ).scalar_one()
-        rows = _live_findings(conn, cycle_id)
-        options = _live_options(conn, [r["id"] for r in rows])
-        reviewers = _live_reviewers(conn, [r["id"] for r in rows])
-        previous = _previous_occurrences(conn, cycle, rows)
+def _export(conn: sa.Connection, snap: Mapping) -> dict:
+    """export_triage's version 2 dict from a cycle_snapshot (§5)."""
+    cycle, rows, derived = snap["cycle"], snap["rows"], snap["derived"]
+    coordinator, current = snap["coordinator"], snap["proposals"]
+    counters = [p for p in snap["participants"] if p["role"] == PARTICIPANT_COUNTER]
+    closed = cycle["closed_at"] is not None
+    participants = [{"id": p["id"], "label": p["label"], "role": p["role"],
+                     "withdrawn": p["withdrawn_at"] is not None} for p in snap["participants"]]
+    proposals = None
+    if current or any(p["withdrawn_at"] is None for p in counters):
+        proposals = {}
+        for r in rows:
+            seq = r["seq"]
+            own = {"by": coordinator["label"], "role": PARTICIPANT_COORDINATOR,
+                   "baseline": derived["findings"][seq]["baseline"]}
+            if (seq, coordinator["id"]) in current:
+                own.update(_proposal_fields(current[(seq, coordinator["id"])]))
+            proposals[f"K-{seq}"] = [own] + [
+                {"by": p["label"], "role": PARTICIPANT_COUNTER,
+                 **_proposal_fields(current[(seq, p["id"])])}
+                for p in counters if (seq, p["id"]) in current]
+    previous = _previous_occurrences(conn, cycle, rows)
+    reviewers = _live_reviewers(conn, [r["id"] for r in rows])
+    cards = []
+    for r in rows:
+        found = derived["findings"][r["seq"]]
+        card = _card(r, snap["options"][r["id"]], reviewers[r["id"]])
+        if r["id"] in previous:
+            card["prev"] = previous[r["id"]]
+        if derived["lanes"]:
+            card["lane"] = found["lane"]
+        if found["agreed"]:
+            card["agreed"] = True
+        if proposals is not None:
+            card["positions"] = found["positions"]
+        card.update(_verification_keys(r, snap["verifications"][r["id"]]))
+        card.update(_annotation_keys(r))
+        cards.append(card)
+    dependencies = [{"first": f"K-{d['first']}", "opt": d["opt"], "then": f"K-{d['then']}",
+                     "effect": d["effect"], "why": d["why"], "text": d["text"]}
+                    for d in snap["dependencies"]]
+    digest = triage_derive.triage_digest(cycle["id"], cards, participants, proposals,
+                                         dependencies)
+    decided = None
+    if not closed:
+        decided = {f"K-{r['seq']}": {"dec": r["decision"], "opt": r["decision_opt"],
+                                     "basis": known_basis(r)}
+                   for r in rows if r["decision"] is not None} or None
     cycle_out = {
-        "id": cycle["id"], "project": slug, "code": cycle["code"], "topic": cycle["topic"],
-        "scope": cycle["scope"], "base_commit": cycle["base_commit"],
+        "id": cycle["id"], "project": snap["project"], "code": cycle["code"],
+        "topic": cycle["topic"], "scope": cycle["scope"], "base_commit": cycle["base_commit"],
         "rubric_version": cycle["rubric_version"], "language": cycle["language"],
         "artifact_url": cycle["artifact_url"],
         "created_by": cycle["created_by"], "opened_at": cycle["opened_at"],
-        "closed_at": cycle["closed_at"],
+        "closed_at": cycle["closed_at"], "lanes": derived["lanes"],
     }
+    if closed and snap["legacy_writes"]:
+        cycle_out["legacy_writes"] = [f"K-{seq}" for seq in snap["legacy_writes"]]
     return {
+        "version": 2,
         "cycle": _json_safe(cycle_out),
-        "cards": [{**_card(r, options[r["id"]], reviewers[r["id"]]),
-                   **({"prev": previous[r["id"]]} if r["id"] in previous else {})}
-                  for r in rows],
-        "closed": _closed_payload(cycle, rows) if cycle["closed_at"] is not None else None,
-        "suggested": _suggested_payload(rows, _rows_digest(cycle_id, rows, options)),
+        "cards": cards,
+        "participants": participants,
+        "proposals": proposals,
+        "dependencies": dependencies,
+        "decided": decided,
+        "closed": _closed_payload(cycle, rows, _basis_display(conn, rows)) if closed else None,
+        "suggested": _suggested_payload(rows, coordinator, counters, current, digest),
+        "digest": digest,
     }
+
+
+def refuse_legacy_writes(snapshot: Mapping, where: str) -> None:
+    """Older-client detection (triage lanes §9, D9): raise ValueError naming
+    the findings and the remedy when an OPEN cycle of `snapshot`
+    (cycle_snapshot) holds a proposal an older client wrote into
+    suggested_*. A closed cycle is never refused: its export lists them
+    under cycle.legacy_writes. export_triage, accept_suggestions, a version 2
+    decision text and close_triage call it."""
+    legacy = snapshot["legacy_writes"]
+    if not legacy or snapshot["cycle"]["closed_at"] is not None:
+        return
+    raise ValueError(
+        f"{where}: triage cycle {snapshot['cycle']['code']}: "
+        + ", ".join(f"K-{seq}" for seq in legacy)
+        + " carry a proposal written by an older dct client, which does not know the "
+        "participant model — submit those proposals again with the current client "
+        "(suggest_findings), then retry")
+
+
+def _blind_export(snap: Mapping) -> dict:
+    """The blind projection of a cycle (§5.1): what both sides of the
+    exchange may read — no recommendation, option rationale, §4 flag, class,
+    reviewer, earlier occurrence, verification author / reason / previous
+    values, participant, proposal, position, lane, annotation, dependency,
+    decision, digest or plain layer."""
+    cycle = snap["cycle"]
+    cards = []
+    for r in snap["rows"]:
+        full = _card(r, snap["options"][r["id"]], [])
+        cards.append({
+            **{k: full[k] for k in ("id", "title", "area", "S", "O", "E", "K", "origin",
+                                    "type", "fp", "ctx")},
+            "opts": [{"k": o["k"], "t": o["t"]} for o in full["opts"]],
+            "verified": [{"result": v["result"], "text": v["text"], "evidence": v["evidence"]}
+                         for v in snap["verifications"][r["id"]]],
+        })
+    return {
+        "cycle": {"code": cycle["code"], "topic": cycle["topic"], "project": snap["project"],
+                  "language": cycle["language"], "rubric_version": cycle["rubric_version"],
+                  "scope": cycle["scope"], "base_commit": cycle["base_commit"]},
+        "cards": cards,
+    }
+
+
+def export_triage(
+    engine: sa.Engine, cycle: int | str, *, project: str | None = None, blind: bool = False,
+) -> dict:
+    """A cycle's page data (triage lanes §5) → {version: 2, cycle, cards,
+    participants, proposals, dependencies, decided, closed, suggested,
+    digest}, read in ONE read transaction (project_transaction: REPEATABLE
+    READ on PostgreSQL, an explicit BEGIN on SQLite).
+
+    `cycle` = id, or code with `project` (resolve_cycle).
+    - cycle: the cycle's fields + `lanes` (true when the cycle has a counter
+      voice) + `legacy_writes` ['K-<n>'…] for a CLOSED cycle an older client
+      wrote proposals to (absent otherwise).
+    - cards (by seq): the page's card fields (`reviewers` when recorded),
+      and only when set: `prev` {cycle, id, dec, opt, basis} (#992), `lane`,
+      `agreed: true`, `positions` [{dec, opt, by: [labels], coordinator}]
+      (whenever proposals is not null), `orig` {S|O|E: the reviewer's
+      value}, `verified` [{result, text, evidence, by, date, changed: {S|O|E:
+      {from, to}}, reason}] oldest first, `decided_before: true`, `diff`
+      {text, by}, `exchange`, `same_fix`, `spot: true` — all of them
+      DERIVED_CARD_KEYS, so an exported card records back unchanged.
+    - participants [{id, label, role, withdrawn}], coordinator first.
+    - proposals {K-n: [coordinator entry {by, role, baseline: {dec, opt}} +
+      its current row's {dec, opt, note, rev, stale, was: {dec, opt},
+      reason} when it has one; then each counter with a current row, by
+      participant id]} when the cycle has any current proposal row or a
+      counter voice, else null.
+    - dependencies [{first, opt, then, effect, why, text}] (live pairs).
+    - decided: an OPEN cycle's recorded decisions {K-n: {dec, opt, basis}}
+      (null when none, and for a closed cycle).
+    - closed: the closed record of a closed cycle (_closed_payload: answers
+      with `origin`, `basis`, `accepted` / `auto` when set), else null.
+    - suggested: the version 1 view (_suggested_payload) or null.
+    - digest: triage_derive.triage_digest of the cycle id, cards,
+      participants, proposals and dependencies exactly as exported.
+    The values are the stored texts, unescaped; embed them in a page only
+    through page_constants_json (K-1).
+
+    `blind=True` → the blind projection (§5.1) {cycle: {code, topic,
+    project, language, rubric_version, scope, base_commit}, cards: [{id,
+    title, area, S, O, E, K, origin, type, fp, ctx, opts: [{k, t}],
+    verified: [{result, text, evidence}]}]}.
+
+    Refused (ValueError): an OPEN cycle holding a proposal an older client
+    wrote (refuse_legacy_writes, §9 — the blind projection, which shows no
+    proposal, is not refused); a cycle an older client opened that the next
+    bootstrap has not taken over yet."""
+    if not isinstance(blind, bool):
+        raise ValueError(f"export_triage: blind must be true or false, got {blind!r}")  # noqa: TRY004 — every refusal is a ValueError
+    with engine.connect() as conn:
+        cycle_id, project_id = _resolve_cycle(conn, project, cycle)
+        slug = conn.execute(
+            sa.select(projects.c.slug).where(projects.c.id == project_id)).scalar_one()
+    with project_transaction(engine, slug) as (conn, _project_id):
+        snapshot = cycle_snapshot(conn, cycle_id, where="export_triage")
+    if blind:
+        return _blind_export(snapshot)
+    refuse_legacy_writes(snapshot, "export_triage")
+    return snapshot["export"]

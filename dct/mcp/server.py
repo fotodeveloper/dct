@@ -92,12 +92,15 @@ _INSTRUCTIONS = (
         "  The granular tools above remain for surgical operations.\n\n"
         "TRIAGE LEDGER (review findings, rubric v2 — deferred tools): open_triage →\n"
         "  record_findings (JSON array of findings; one bad finding = nothing written) →\n"
-        "  suggest_findings (an agent's proposals) / decide_findings (the owner's answers,\n"
-        "  verbatim) → close_triage. export_triage = the triage page's CARDS / CLOSED /\n"
-        "  SUGGESTED; list_findings, finding_history, reviewer_precision read the ledger.\n"
-        "  The owner's pasted page text → decide_findings_from_text; \"accept the proposals\"\n"
-        "  → accept_suggestions (with the SUGGESTED.digest of the PUBLISHED page, never\n"
-        "  a fresh one); the published page's link → update_triage.\n\n"
+        "  suggest_findings (a participant's proposals; role='coordinator' revises the\n"
+        "  baseline) / verify_finding / set_dependencies / annotate_findings /\n"
+        "  withdraw_participant → decide_findings (the owner's answers, verbatim) →\n"
+        "  close_triage. export_triage = the page data (blind=true: the cards a\n"
+        "  counter-model may read); list_findings, finding_history, reviewer_precision\n"
+        "  read the ledger. The owner's pasted page text → decide_findings_from_text;\n"
+        "  \"accept the proposals\" → accept_suggestions (with the digest of the\n"
+        "  PUBLISHED page's export, never a fresh one); the published page's link →\n"
+        "  update_triage.\n\n"
         "TOOL-CALL HYGIENE: pass every argument as its own top-level parameter — never\n"
         "nest one prose field in another. Free-text tools reject literal tool-call markup;\n"
         "a rejection means re-send with the fields split out."
@@ -3392,10 +3395,10 @@ def ingest_plan_file(
 
 # ── Triage findings ledger (#909) ─────────────────────────────────────────────
 # Thin MCP layer over dct/workflows/triage.py — ONE implementation shared with
-# the CLI (`dct triage export / page / decide / accept / close`); validation,
-# atomicity and the open-cycle gate
-# live there. Deferred by design (no _ALWAYS_LOAD_META): used in review
-# sessions only.
+# the CLI (`dct triage export / page / record / suggest / verify / deps /
+# annotate / withdraw / decide / accept / close`); validation, atomicity and
+# the open-cycle gate live there. Deferred by design (no _ALWAYS_LOAD_META):
+# used in review sessions only.
 
 
 @mcp.tool(structured_output=False)
@@ -3423,7 +3426,9 @@ def open_triage(
             chars. Model/session/link only when host-supplied; project suffix
             only from a prior successful DCT response or explicit user slug,
             UTC only from an actual clock/host time context/time tool. Omit
-            unknown components rather than guess or use placeholders.
+            unknown components rather than guess or use placeholders. It
+            is also the label of the cycle's coordinator participant (the
+            `by` of suggest_findings with role 'coordinator').
         project: Slug. Empty = auto-detect from CWD.
         scope: Optional — what was reviewed (diff range, files).
         base_commit: Optional fixed base commit of the cycle (≤ 64 chars).
@@ -3557,7 +3562,9 @@ def record_findings(
     "E": 2, "K": "S", "origin": "diff", "type": "correctness",
     "reviewers": ["codex"],
     "opts": [{"k": "a", "t": "...", "rec": true, "root": true}]}]
-    A re-recorded CARD is a NEW finding; decisions are never imported.
+    A re-recorded CARD is a NEW finding; decisions are never imported, and
+    the export's derived card keys (prev, lane, agreed, positions, orig,
+    verified, decided_before, diff, exchange, same_fix, spot) are ignored.
 
     The class (class_rec) is derived by the rubric §4 rule; first_seen_id
     links a recurring finding to the earliest live finding of the project
@@ -3630,7 +3637,11 @@ def decide_findings(
 
     decided_by / decision_source are an AUDIT record of who decided and where
     the words are — not authentication: they cannot prove consent, so never
-    fill them for a decision the owner did not make.
+    fill them for a decision the owner did not make. Every decision written
+    here has decision basis 'own' (an acceptance of proposals is recorded
+    only by a version 2 page text or accept_suggestions). A decision on the
+    source of a finding's automatic note that makes its dependency stop
+    acting returns that finding to undecided (listed in auto_reverted).
 
     Args:
         decisions: Non-empty JSON object keyed by "K-<n>" (shape above).
@@ -3649,8 +3660,10 @@ def decide_findings(
             mismatch is an error with nothing written. Never auto-detected
             from CWD: empty = cycle_id alone decides.
 
-    Returns: {cycle_id, project, decided: n, undecided: [seq…]} — undecided =
-        the live findings still without a decision. {"error": "..."} —
+    Returns: {cycle_id, project, decided: n, undecided: [seq…],
+        auto_reverted: ["K-n"…]} — undecided = the live findings still
+        without a decision; auto_reverted = automatic notes this write
+        ended. {"error": "..."} —
         nothing written — on an unknown key (in an entry or a K-n with no live
         finding), a K-n addressed twice, an invalid dec, an opt that is not an
         option of that finding, reject / note on a finding promoted to an
@@ -3681,22 +3694,94 @@ def suggest_findings(
     cycle_id: int = 0,
     cycle: str = "",
     project: str = "",
+    role: str = "counter",
 ) -> dict:
-    """Record an AGENT's proposed answers (the page's SUGGESTED) — proposals, never decisions.
+    """Record ONE participant's proposed positions on findings of an OPEN cycle — proposals, never decisions.
 
-    Same shape and validation as decide_findings, but writes only the
-    suggestion columns: the owner's decision is never touched. Allowed while
-    the cycle is open; a later call overwrites a finding's suggestion.
+    Each label is a participant (a voice) of the cycle with its own rows;
+    another label never overwrites them. role 'counter' (default) = an
+    agent's or reviewer's proposals: the participant is found by `by`, or
+    created by its first proposal — refused under the coordinator's label
+    and under a withdrawn participant's label (a new label is a new
+    participant). role 'coordinator' = the coordinator revising its own
+    baseline (derived from the finding's class), only under the label that
+    opened the cycle. Per finding the call writes a new revision only when
+    something changed: no current row → revision 1; the same dec / opt /
+    note on a current row that is not stale → unchanged (an idempotent
+    retry); the same position on a row a verification made stale → a new
+    revision confirming it; a different dec / opt → a new revision, `reason`
+    required in the entry (also on the coordinator's first revision); only
+    the note differs → a new revision. The owner's decision is never
+    touched. One transaction under the cycle lock.
 
     Args:
-        by: Who proposes (e.g. "Codex"); ≤ 100 chars. The export's
-            SUGGESTED.by is the latest proposer; SUGGESTED.answers[K-n].by
-            names each proposal's own (name the model too, e.g.
-            "Codex (gpt-5.5)" — the page shows it on the card).
+        by: The participant's label, model included (e.g. "Codex (gpt-5.5)");
+            ≤ 200 chars, matched exactly ("Codex" and "codex" are two voices).
         suggestions: Non-empty JSON object keyed by "K-<n>" (or seq), each
-            {dec, opt, note} and no other key — dec fix | verify | backlog |
-            reject | note | discuss, opt an option key of that finding
-            ("" = none), note the proposed comment.
+            {dec, opt, note, reason} and no other key — dec (required) fix |
+            verify | backlog | reject | note | discuss; opt an option key of
+            that finding ("" / omitted = none); note the proposed comment;
+            reason why the position changed (required when dec / opt differ
+            from the participant's current row, and on the coordinator's
+            first row). Example: {"K-1": {"dec": "fix", "opt": "a"},
+            "K-2": {"dec": "backlog", "reason": "the verification lowered E"}}
+        cycle_id: The cycle's global id (from open_triage); 0 = not given.
+        cycle: The cycle's code instead (e.g. "rev-877-r2"); a code is unique
+            only within a project, so it needs `project`, and it is never
+            read as an id. Give cycle_id OR cycle — both or neither is an
+            error.
+        project: Optional slug (REQUIRED with `cycle`). When given, the cycle
+            must belong to it — checked in the write's own transaction; a
+            mismatch is an error with nothing written. Never auto-detected
+            from CWD: empty = cycle_id alone decides.
+        role: "counter" (default) | "coordinator" (see above).
+
+    Returns: {cycle_id, project, suggested: n new revisions, unchanged:
+        ["K-n"…] (identical resubmissions), participant: {id, label, role}}.
+        {"error": "..."} — nothing written — on an unknown key (in an entry
+        or a K-n with no live finding), a K-n addressed twice, an invalid
+        dec, an opt that is not an option of that finding, a changed
+        position without reason, an empty / over-long `by`, an unknown role,
+        role 'coordinator' under another label, a new counter under the
+        coordinator's label, a withdrawn label, tool-call markup, or a
+        missing / closed / other project's cycle, both or neither of
+        cycle_id / cycle, a code without project.
+    """
+    if (err := _reject_toolcall_markup(
+        by=by, suggestions=suggestions, cycle=cycle, project=project,
+    )):
+        return err
+    from dct.workflows.triage import suggest_findings as _suggest
+
+    try:
+        target, slug = _triage_cycle_target(cycle_id, cycle, project)
+        out = _suggest(_get_engine(), target, by, suggestions, role=role,
+                       project=project or None)
+        return {"cycle_id": target, "project": slug, **out}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(structured_output=False)
+def withdraw_participant(
+    by: str,
+    reason: str,
+    cycle_id: int = 0,
+    cycle: str = "",
+    project: str = "",
+) -> dict:
+    """Withdraw a COUNTER participant (a proposing voice) of an OPEN triage cycle.
+
+    A withdrawn participant is no longer a voice: its positions stop
+    counting towards agreement, its rows stay as history, and its label
+    stays taken — a later suggest_findings under it is refused (a new label
+    is a new participant). The coordinator is never withdrawn. One
+    transaction under the cycle lock.
+
+    Args:
+        by: The counter participant's label, exactly as it proposed (e.g.
+            "Codex (gpt-5.5)").
+        reason: Required — why the voice is withdrawn (stored with it).
         cycle_id: The cycle's global id (from open_triage); 0 = not given.
         cycle: The cycle's code instead (e.g. "rev-877-r2"); a code is unique
             only within a project, so it needs `project`, and it is never
@@ -3707,21 +3792,222 @@ def suggest_findings(
             mismatch is an error with nothing written. Never auto-detected
             from CWD: empty = cycle_id alone decides.
 
-    Returns: {cycle_id, project, suggested: n}. {"error": "..."} — nothing
-        written — on the same entry refusals as decide_findings, an empty /
+    Returns: {cycle_id, project, participant: {id, label, role},
+        withdrawn_at}. {"error": "..."} — nothing written — on an empty `by`
+        or reason, the coordinator's label, a label with no counter
+        participant, one already withdrawn (named with its date and reason),
+        tool-call markup, or a missing / closed / other project's cycle,
+        both or neither of cycle_id / cycle, a code without project.
+    """
+    if (err := _reject_toolcall_markup(by=by, reason=reason, cycle=cycle, project=project)):
+        return err
+    from dct.workflows.triage import withdraw_participant as _withdraw
+
+    try:
+        target, slug = _triage_cycle_target(cycle_id, cycle, project)
+        out = _withdraw(_get_engine(), target, by, reason, project=project or None)
+        return {"cycle_id": target, "project": slug, **out}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(structured_output=False)
+def verify_finding(
+    finding: str,
+    result: str,
+    text: str,
+    verified_by: str,
+    cycle_id: int = 0,
+    cycle: str = "",
+    project: str = "",
+    evidence: str = "",
+    changes: dict[str, int | str] | None = None,
+    reason: str = "",
+) -> dict:
+    """Record a VERIFICATION of one finding of an OPEN triage cycle (append-only).
+
+    One transaction (cycle lock, then finding lock): the verification row
+    is appended; S / O / E move to the values in `changes` and the class is
+    re-derived by the rubric rule (an owner's class override is kept — the
+    finding is then listed in override_kept when the derived class changed
+    under it); every current proposal on the finding, the coordinator's
+    included, becomes stale — it no longer counts until its participant
+    re-submits it; a decision already recorded is NOT changed (listed in
+    decided_before; the export marks the card so the owner can re-decide).
+    The first verification that changes a field keeps the reviewer's value
+    (the card's `orig`). Only S, O, E can change here, never the flags.
+
+    Args:
+        finding: The finding as "K-<n>" (or its seq).
+        result: reproduced | not_reproduced | confirmed_by_reading | refuted.
+        text: Required — what was checked and what was found.
+        verified_by: Required — who verified (e.g. "Claude Code"); ≤ 200 chars.
+        cycle_id: The cycle's global id (from open_triage); 0 = not given.
+        cycle: The cycle's code instead (e.g. "rev-877-r2"); a code is unique
+            only within a project, so it needs `project`, and it is never
+            read as an id. Give cycle_id OR cycle — both or neither is an
+            error.
+        project: Optional slug (REQUIRED with `cycle`). When given, the cycle
+            must belong to it — checked in the write's own transaction; a
+            mismatch is an error with nothing written. Never auto-detected
+            from CWD: empty = cycle_id alone decides.
+        evidence: Optional — the path of the red test or the code reference
+            (≤ 500 chars); "" = none.
+        changes: Optional JSON object of the values the verification
+            establishes — keys S | impact (0-3), O | reachability (0-3 or
+            "?"), E | evidence (0-3), never both spellings of one field; a
+            value equal to the current one is no change. Omit / null = none.
+            Example: {"E": 3}
+        reason: Why the fields change — required when `changes` changes any
+            field; "" = none.
+
+    Returns: {cycle_id, project, finding: "K-n", verification_id, changed:
+        {S|O|E: {from, to}}, class_rec (the derived class after the write),
+        override_kept: ["K-n"] | [], decided_before: ["K-n"] | [], stale: n
+        (proposal rows made stale now)}. {"error": "..."} — nothing written
+        — on an unknown result, an empty text / verified_by, an over-long
+        verified_by / evidence, a K-n with no live finding, an unknown key or
+        both spellings in `changes`, a level out of range, a change without
+        reason, tool-call markup, or a missing / closed / other project's
+        cycle, both or neither of cycle_id / cycle, a code without project.
+    """
+    if (err := _reject_toolcall_markup(
+        finding=finding, result=result, text=text, verified_by=verified_by,
+        evidence=evidence, changes=changes, reason=reason, cycle=cycle, project=project,
+    )):
+        return err
+    from dct.workflows.triage import verify_finding as _verify
+
+    try:
+        target, slug = _triage_cycle_target(cycle_id, cycle, project)
+        out = _verify(_get_engine(), target, finding, result, text, verified_by,
+                      evidence=evidence or None, changes=changes, reason=reason or None,
+                      project=project or None)
+        return {"cycle_id": target, "project": slug, **out}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(structured_output=False)
+def set_dependencies(
+    dependencies: list[dict],
+    recorded_by: str,
+    cycle_id: int = 0,
+    cycle: str = "",
+    project: str = "",
+) -> dict:
+    """REPLACE the dependency set of an OPEN triage cycle — "choosing variant (k) of K-a makes K-b moot".
+
+    FULL REPLACE: the list passed becomes the cycle's whole set ([] clears
+    it). Pass `dependencies` as a JSON array of objects, each
+      {first: "K-a", opt: "<k>", then: ["K-b", …], effect: "moot" | "info",
+       why: "<shown on the dependent before the choice>",
+       text: "<shown once triggered>"}
+    — all six keys required, expanded to one pair per `then`. A `moot` pair
+    ACTS while K-a's selected variant is <k> and K-a is undecided or decided
+    fix / verify; the page then notes the dependent automatically. `info`
+    never changes a decision. A pair identical to a live one is kept, every
+    other live pair is removed and the missing ones inserted. In the same
+    transaction every finding whose automatic note rests only on removed
+    pairs returns to undecided (auto_reverted). Cycle lock.
+
+    Args:
+        dependencies: JSON array of dependency objects (shape above); []
+            clears the set.
+        recorded_by: Required — who recorded the set (e.g. "Claude Code");
+            ≤ 200 chars.
+        cycle_id: The cycle's global id (from open_triage); 0 = not given.
+        cycle: The cycle's code instead (e.g. "rev-877-r2"); a code is unique
+            only within a project, so it needs `project`, and it is never
+            read as an id. Give cycle_id OR cycle — both or neither is an
+            error.
+        project: Optional slug (REQUIRED with `cycle`). When given, the cycle
+            must belong to it — checked in the write's own transaction; a
+            mismatch is an error with nothing written. Never auto-detected
+            from CWD: empty = cycle_id alone decides.
+
+    Returns: {cycle_id, project, dependencies: n live pairs, added: n,
+        removed: n, auto_reverted: ["K-n"…]}. {"error": "..."} — nothing
+        written — on a missing or unknown key, a K-n with no live finding,
+        first = then, an opt that is not an option of `first`, a pair listed
+        twice, an effect other than moot / info, an empty why / text /
+        recorded_by, a loop of moot pairs (named), tool-call markup, or a
+        missing / closed / other project's cycle, both or neither of
+        cycle_id / cycle, a code without project.
+    """
+    if (err := _reject_toolcall_markup(
+        dependencies=dependencies, recorded_by=recorded_by, cycle=cycle, project=project,
+    )):
+        return err
+    from dct.workflows.triage import set_dependencies as _set_dependencies
+
+    try:
+        target, slug = _triage_cycle_target(cycle_id, cycle, project)
+        out = _set_dependencies(_get_engine(), target, dependencies, recorded_by,
+                                project=project or None)
+        return {"cycle_id": target, "project": slug, **out}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(structured_output=False)
+def annotate_findings(
+    annotations: dict[str, dict],
+    by: str,
+    cycle_id: int = 0,
+    cycle: str = "",
+    project: str = "",
+) -> dict:
+    """The coordinator's ANNOTATIONS of findings of an OPEN triage cycle (the exchange round) — atomically.
+
+    Pass `annotations` as a JSON object keyed by "K-<n>" (or seq), each value
+    an object with any of:
+      difference: one sentence on what separates the positions (stored
+        with its author `by`)
+      exchange: the outcome of the exchange round, when no single revision
+        reason says it
+      same_fix: the "same fix as K-n" marker, ≤ 300 chars, in the cycle's
+        language
+      spot: true | false — the one agreed finding the page shows expanded
+        (at most one per cycle)
+    A text key "" clears it; an omitted key is unchanged. Example:
+    {"K-3": {"difference": "a vs b: the lock or the retry"},
+     "K-5": {"spot": true}}
+    Never changes a position or a decision. Cycle lock.
+
+    Args:
+        annotations: Non-empty JSON object keyed by "K-<n>" (shape above).
+        by: Required — who annotates (stored as the difference's author);
+            ≤ 200 chars.
+        cycle_id: The cycle's global id (from open_triage); 0 = not given.
+        cycle: The cycle's code instead (e.g. "rev-877-r2"); a code is unique
+            only within a project, so it needs `project`, and it is never
+            read as an id. Give cycle_id OR cycle — both or neither is an
+            error.
+        project: Optional slug (REQUIRED with `cycle`). When given, the cycle
+            must belong to it — checked in the write's own transaction; a
+            mismatch is an error with nothing written. Never auto-detected
+            from CWD: empty = cycle_id alone decides.
+
+    Returns: {cycle_id, project, annotated: n, spot: "K-n" | null (the
+        cycle's spot check after the call)}. {"error": "..."} — nothing
+        written — on an empty object or entry, an unknown key, a text that
+        is not a string, a same_fix over 300 chars, a K-n with no live
+        finding or addressed twice, a second spot check in the cycle (clear
+        the other one with spot: false in the same call), an empty /
         over-long `by`, tool-call markup, or a missing / closed / other
         project's cycle, both or neither of cycle_id / cycle, a code without
         project.
     """
     if (err := _reject_toolcall_markup(
-        by=by, suggestions=suggestions, cycle=cycle, project=project,
+        annotations=annotations, by=by, cycle=cycle, project=project,
     )):
         return err
-    from dct.workflows.triage import suggest_findings as _suggest
+    from dct.workflows.triage import annotate_findings as _annotate
 
     try:
         target, slug = _triage_cycle_target(cycle_id, cycle, project)
-        out = _suggest(_get_engine(), target, by, suggestions, project=project or None)
+        out = _annotate(_get_engine(), target, annotations, by, project=project or None)
         return {"cycle_id": target, "project": slug, **out}
     except Exception as e:
         return {"error": str(e)}
@@ -3735,15 +4021,19 @@ def close_triage(
     project: str = "",
     notes: list[str] | None = None,
 ) -> dict:
-    """Close a triage cycle with the owner's recorded answers (the page's CLOSED).
+    """Close a triage cycle with the owner's recorded answers (the page's closed record).
 
-    Refused while any live finding is undecided; a 'discuss' decision counts
-    as decided (a card the owner left open). After the close, findings,
-    decisions and suggestions of the cycle are refused.
+    One transaction under the cycle lock: refused unless at least one
+    finding holds an owner answer (a decision whose basis is neither 'auto'
+    — an automatic note — nor 'left_open'; a decision recorded before the
+    basis existed counts); then every live finding still undecided is
+    recorded as 'discuss', no note, basis 'left_open', decided_by "owner",
+    decision_source = `source` (listed in left_open); then the cycle
+    closes. After the close every write to the cycle is refused.
 
     Args:
         source: Where the owner's answers are recorded (chat, a dct note, a
-            file) — CLOSED.source; required, ≤ 200 chars.
+            file) — closed.source; required, ≤ 200 chars.
         cycle_id: The cycle's global id (from open_triage); 0 = not given.
         cycle: The cycle's code instead (e.g. "rev-877-r2"); a code is unique
             only within a project, so it needs `project`, and it is never
@@ -3757,14 +4047,19 @@ def close_triage(
             JSON array of strings (what was executed, what the answers do
             NOT approve). Omit or null = none.
 
-    Returns: {cycle_id, project, closed_at, closed} — closed = the CLOSED
-        constant {date, source, rubric, notes, answers: {"K-n": {dec, opt,
-        note[, origin]}}} — `origin` (the pasted text's starting-point line,
-        stored as decision_text_origin) is present only when the decision
-        came from a prefilled paste. {"error": "..."} — nothing written — on undecided findings
-        (listed as K-n), an empty or over-long source, tool-call markup, or a
-        missing / already closed / other project's cycle, both or neither of
-        cycle_id / cycle, a code without project.
+    Returns: {cycle_id, project, closed_at, closed, left_open: [seq…]} —
+        closed = {date, source, rubric, notes, answers: {"K-n": {dec, opt,
+        note[, origin][, basis][, accepted | auto]}}}: `origin` (the pasted
+        text's starting-point line, decision_text_origin) only when the
+        decision came from a prefilled paste; `basis` (own | accepted | auto
+        | left_open) only when known; `accepted` = the labels of the voices
+        whose position was accepted, `auto` = ["K-a (k)"…] the sources of an
+        automatic note. {"error": "..."} — nothing written — when no finding
+        holds an owner answer, an open cycle holds a proposal written by an
+        older dct client (named, with the remedy), an empty or over-long
+        source, tool-call markup, or a missing / already closed / other
+        project's cycle, both or neither of cycle_id / cycle, a code without
+        project.
     """
     if (err := _reject_toolcall_markup(
         source=source, notes=notes, cycle=cycle, project=project,
@@ -3776,8 +4071,8 @@ def close_triage(
         target, slug = _triage_cycle_target(cycle_id, cycle, project)
         out = _close(_get_engine(), target, source=source, notes=notes,
                      project=project or None)
-        return {"cycle_id": out["cycle_id"], "project": slug,
-                "closed_at": out["closed_at"], "closed": out["closed"]}
+        return {"cycle_id": out["cycle_id"], "project": slug, "closed_at": out["closed_at"],
+                "closed": out["closed"], "left_open": out["left_open"]}
     except Exception as e:
         return {"error": str(e)}
 
@@ -3797,29 +4092,46 @@ def decide_findings_from_text(
     paste"); never compose or edit it — an agent's proposals go to
     suggest_findings. The words come from dct's triage string table and
     every shipped language is read (en, pl — Polish texts of older pages
-    included). Grammar: an optional header line "Triage …:" and an optional
+    included). Grammar: an optional header line "Triage …:", an optional
     starting-point line ("Starting point: …" / "Punkt wyjścia: …" — the page
-    was seeded from proposals) precede the cards; every other non-blank line
-    is one card:
+    was seeded from proposals) and, on a version 2 page, its page line
+    ("Page: v2 <64-hex digest>" / "Strona: v2 …", at most once, before the
+    first card) precede the cards; every other non-blank line is one card:
       K-<n>: <decision>[ · variant (<k>)][ [annotation]…][ · notes: <note>]
     (variant / wariant, notes / uwagi). <decision> = a page label of any
     language (e.g. Fix now | Fix teraz, Reject / accept as is | Odrzuć /
     zaakceptuj stan; → -> — – / are interchangeable separators) or fix |
     verify | backlog | reject | note | discuss, case-insensitive. The
-    variant must be an option key of that card; bracketed annotations are
-    ignored; the note = everything after the earliest note separator (one
-    leading space dropped), verbatim, one line. K-01 = K-1. Skip rule: a
-    card line with the no-decision label ("— (no decision)" / "— (brak
-    decyzji)") and an EMPTY note is a card the owner did not address —
-    skipped, its stored state unchanged, listed in `skipped` (its K-n and
-    variant are still validated); the same label WITH a note refuses the
-    whole text. The starting-point line, when present, is stored verbatim with every
+    variant must be an option key of that card; the note = everything
+    after the earliest note separator (one leading space dropped),
+    verbatim, one line. K-01 = K-1. Skip rule: a card line with the
+    no-decision label ("— (no decision)" / "— (brak decyzji)") and an EMPTY
+    note is a card the owner did not address — skipped, its stored state
+    unchanged, listed in `skipped` (its K-n and variant are still
+    validated); the same label WITH a note refuses the whole text. The
+    starting-point line, when present, is stored verbatim with every
     decision this text writes (findings.decision_text_origin; a later
     decision without one resets it) — it proves the form was seeded from
-    proposals, not who wrote each note. The text is parsed BEFORE anything
-    is written, then written in ONE transaction exactly like
-    decide_findings (stamps, provenance, refusals). Only the cards the text
-    decides change; the others keep their stored state.
+    proposals, not who wrote each note.
+
+    Version 1 text (no page line — every text of an older page): bracketed
+    annotations are display only and the decision basis stays unknown.
+    Version 2 text: refused unless the page digest equals the cycle's
+    current digest (the cycle changed since the page was built → rebuild
+    the page; decisions are outside the digest, so a second partial paste
+    of the same page stays valid) and while the cycle holds a proposal an
+    older dct client wrote. Two annotations are read, at most one per line:
+    "[accepted]" / "[przyjęta]" — the line's decision and variant must
+    equal one of the finding's positions, recorded with basis 'accepted';
+    "[auto K-a (k), …]" / "[automatycznie …]" — an automatic note: the
+    line must be decided note and name exactly the acting moot sources of
+    the finding, recorded with basis 'auto' — but never over an answer the
+    ledger holds with another basis (not written, listed in auto_skipped).
+    Every other decided line gets basis 'own'; any other bracket is display
+    only. The text is parsed BEFORE anything is written, then written in ONE
+    transaction exactly like decide_findings (stamps, provenance,
+    refusals, the end of automatic notes). Only the cards the text decides
+    change; the others keep their stored state.
 
     Args:
         text: The owner's pasted decision text (required, verbatim).
@@ -3838,15 +4150,23 @@ def decide_findings_from_text(
             from CWD: empty = cycle_id alone decides.
 
     Returns: {cycle_id, project, decided: n, undecided: [seq…], parsed: n,
-        skipped: ["K-n"…]} — undecided = the live findings still without a
-        decision after the write; skipped = the no-decision lines left
-        untouched (a text of only such lines decides 0 and writes nothing).
-        {"error": "..."} — nothing written — on a parse error (named
-        by its 1-based line: an empty or header-only text, a line that is not
-        a card, a no-decision line with a note or an unknown decision label, a K-n that
-        is not a card of the cycle or addressed twice, a variant that is not
-        an option of that card), any decide_findings refusal (reject / note
-        on a finding promoted to an open item, an empty / over-long
+        skipped: ["K-n"…], auto_skipped: ["K-n"…], auto_reverted: ["K-n"…]}
+        — undecided = the live findings still without a decision after the
+        write; skipped = the no-decision lines left untouched (a text of only
+        such lines decides 0 and writes nothing); auto_skipped = automatic
+        notes not applied over an earlier answer; auto_reverted = automatic
+        notes this write ended. {"error": "..."} — nothing written — on a
+        parse error (named by its 1-based line: an empty or header-only
+        text, a line that is not a card, a no-decision line with a note or
+        an annotation, an unknown decision label, a K-n that is not a card of
+        the cycle or addressed twice, a variant that is not an option of
+        that card, a malformed or misplaced page line, two annotations on a
+        line, an automatic note on a line not decided note or naming a
+        source that is not a card or option of the cycle), a version 2 text
+        whose digest differs or whose [accepted] / automatic-note line does
+        not match the ledger (named by its line), an open cycle holding a
+        proposal an older client wrote, any decide_findings refusal (reject
+        / note on a finding promoted to an open item, an empty / over-long
         decided_by or decision_source), tool-call markup, or a missing /
         closed / other project's cycle, both or neither of cycle_id / cycle,
         a code without project.
@@ -3869,36 +4189,40 @@ def decide_findings_from_text(
 
 @mcp.tool(structured_output=False)
 def accept_suggestions(
-    expected_by: str,
     expected_digest: str,
     decided_by: str,
     decision_source: str,
     cycle_id: int = 0,
     cycle: str = "",
     project: str = "",
+    expected_by: str = "",
     overwrite: bool = False,
 ) -> dict:
-    """The OWNER accepts an agent's proposals (the page's SUGGESTED) as final decisions — atomically.
+    """The OWNER accepts the AGREED positions of a triage cycle as final decisions — atomically.
 
     Call ONLY when the owner said so ("przyjmij propozycje jako ostateczne").
-    Every live finding carrying a suggestion gets decision = the suggested
-    dec / opt and note = the accepted-proposal prefix in the CYCLE's language
-    ("[accepted proposal <by>] " / "[zaakceptowana propozycja <by>] ") + the
-    suggested note (<by> = that finding's proposer). Bound to the proposals the owner
-    saw: refused when any proposal is by someone other than `expected_by`,
-    and when the cycle's cards or proposals differ from the page he saw
-    (`expected_digest` ≠ the digest recomputed under the cycle lock — a
-    revision by the same author counts). Findings without a suggestion are
-    left untouched. One transaction under the cycle lock, written exactly
-    like decide_findings (stamps, provenance, refusals).
+    Nothing is ever accepted automatically. It addresses exactly the live
+    findings that are agreed — the cycle has at least one counter voice,
+    every voice (the coordinator and each counter participant not
+    withdrawn) holds a current, not stale position on the finding, and all
+    hold the same dec / opt — and writes that position with decision basis
+    'accepted'; note = the accepted-proposal prefix in the CYCLE's language
+    naming every voice that holds it ("[accepted proposal <labels>]" /
+    "[zaakceptowana propozycja <labels>]"), then each proposer's note as
+    "<label>: <note>". Every other finding is left alone and listed once:
+    `incomplete` (not every counter voice answered it) or `not_agreed`
+    (several positions) — the owner decides those by hand. Bound to the
+    page the owner saw: `expected_digest` must equal the digest recomputed
+    under the cycle lock (any card, participant, proposal, verification,
+    annotation or dependency changed since → refused). One transaction
+    under the cycle lock, written exactly like decide_findings (stamps,
+    provenance, refusals, the end of automatic notes).
 
     Args:
-        expected_by: Required — the proposer the owner saw on the page
-            (SUGGESTED.by, e.g. "Codex").
-        expected_digest: Required — SUGGESTED.digest of the export the
-            PUBLISHED page was built from (kept when that page was built);
-            never a digest read just now, which would accept proposals the
-            owner has not seen.
+        expected_digest: Required — `digest` of the export the PUBLISHED page
+            was built from (the digest `dct triage page` printed); never a
+            digest read just now, which would accept positions the owner has
+            not seen.
         decided_by: Required — the PERSON who accepted (e.g. "owner");
             ≤ 200 chars.
         decision_source: Required — where the owner's acceptance is recorded
@@ -3912,22 +4236,28 @@ def accept_suggestions(
             must belong to it — checked in the write's own transaction; a
             mismatch is an error with nothing written. Never auto-detected
             from CWD: empty = cycle_id alone decides.
-        overwrite: Default false = refused when a proposed finding already
-            has a decision; true = replace those decisions with the proposals.
+        expected_by: Optional extra check — the one counter participant the
+            owner saw (e.g. "Codex (gpt-5.5)"): refused unless the cycle has
+            exactly one counter voice, with this label. "" (default) = no
+            check.
+        overwrite: Default false = refused when an agreed finding already
+            has a decision; true = replace those decisions with the agreed
+            positions.
 
-    Returns: {cycle_id, project, decided: n, undecided: [seq…],
-        without_suggestion: ["K-n"…], already_decided: ["K-n"…]} — undecided
-        = the post-write state; already_decided = the decisions replaced
-        (only with overwrite=true). {"error": "..."} — nothing written — when
-        no finding has a suggestion, a proposal is not by expected_by, the
-        digest differs (cards or proposals changed since the page was
-        built), a proposed finding is already decided without overwrite, any
-        decide_findings refusal (reject / note on a finding promoted to an
-        open item), an empty / over-long expected_by, an empty
+    Returns: {cycle_id, project, decided: n, undecided: [seq…], incomplete:
+        ["K-n"…], not_agreed: ["K-n"…], already_decided: ["K-n"…],
+        auto_reverted: ["K-n"…]} — undecided = the post-write state;
+        already_decided = the decisions replaced (only with overwrite=true);
+        auto_reverted = automatic notes this write ended. {"error": "..."} —
+        nothing written — when no finding is agreed ("nothing to accept"),
+        the counter voices are not exactly `expected_by`, the digest differs
+        (rebuild the page and show it to the owner), an agreed finding is
+        already decided without overwrite, the open cycle holds a proposal
+        an older dct client wrote, any decide_findings refusal (reject /
+        note on a finding promoted to an open item), an empty
         expected_digest, an empty / over-long decided_by or decision_source,
-        tool-call markup, or a missing / closed / other
-        project's cycle, both or neither of cycle_id / cycle, a code without
-        project.
+        tool-call markup, or a missing / closed / other project's cycle,
+        both or neither of cycle_id / cycle, a code without project.
     """
     if (err := _reject_toolcall_markup(
         expected_by=expected_by, expected_digest=expected_digest, decided_by=decided_by,
@@ -3938,7 +4268,7 @@ def accept_suggestions(
 
     try:
         target, slug = _triage_cycle_target(cycle_id, cycle, project)
-        out = _accept(_get_engine(), target, expected_by=expected_by,
+        out = _accept(_get_engine(), target, expected_by=expected_by or None,
                       expected_digest=expected_digest, decided_by=decided_by,
                       decision_source=decision_source, overwrite=overwrite,
                       project=project or None)
@@ -4064,7 +4394,10 @@ def finding_history(fingerprint: str, project: str = "") -> dict:
         project: Slug. Empty = auto-detect from CWD.
 
     Returns: {"cols": [id, cycle_code, opened_at, seq, decision,
-        decision_opt, item_id], "rows": [[...]]}, chronological.
+        decision_opt, item_id, basis], "rows": [[...]]}, chronological —
+        basis = the decision's basis (own | accepted | auto | left_open),
+        null when undecided or unknown (recorded before the basis existed,
+        or overwritten by an older dct client).
         {"error": "..."} on an empty fingerprint or an unresolvable project.
     """
     from dct.workflows.triage import finding_history as _history
@@ -4085,6 +4418,9 @@ def reviewer_precision(project: str = "", since: str = "") -> dict:
     finding with two reviewers counts once for each (so the sum of n can
     exceed the decided findings); a decided finding without tokens counts
     under "(unattributed)", never dropped. Undecided findings are not counted.
+    A finding decided with basis 'left_open' (the close) or 'auto' (an
+    automatic note) is not the owner's answer: it counts only in
+    `unanswered`, outside the per-decision rows.
 
     Args:
         project: Slug. Empty = auto-detect from CWD.
@@ -4093,7 +4429,8 @@ def reviewer_precision(project: str = "", since: str = "") -> dict:
             "last_release" | "all" | "<N>h" | ISO date/datetime. Empty
             (default) = all time.
 
-    Returns: {"cols": ["reviewer", "decision", "n"], "rows": [[...]]},
+    Returns: {"cols": ["reviewer", "decision", "n"], "rows": [[...]],
+        "unanswered": {"cols": ["reviewer", "n"], "rows": [[...]]}}, rows
         sorted by reviewer, then decision.
         {"error": "..."} on an invalid `since` or an unresolvable project.
     """
@@ -4108,15 +4445,16 @@ def reviewer_precision(project: str = "", since: str = "") -> dict:
 
 
 @mcp.tool(structured_output=False)
-def export_triage(cycle_id: int = 0, cycle: str = "", project: str = "") -> dict:
-    """Export a triage cycle as a semantic dict of the triage page's constants (read-only).
+def export_triage(
+    cycle_id: int = 0, cycle: str = "", project: str = "", blind: bool = False,
+) -> dict:
+    """Export a triage cycle's page data (version 2) as a semantic dict (read-only).
 
-    Field names are EXACTLY the page template's. The canonical page build
-    is the CLI `dct triage page <code> --project <slug> --out <file>`: it
-    builds the whole page from this same export (never assemble or edit a
-    page by hand). This tool returns data, not a page: the texts are as
-    recorded, unescaped — never paste them as raw JSON into a <script>.
-    The CLI twin of this tool is `dct triage export`.
+    One read transaction. The canonical page build is the CLI `dct triage
+    page <code> --project <slug> --out <file>`: it builds the whole page
+    from this same export (never assemble or edit a page by hand). This tool
+    returns data, not a page: the texts are as recorded, unescaped. The CLI
+    twin of this tool is `dct triage export` (`--blind` for blind=true).
 
     Args:
         cycle_id: The cycle's global id (from open_triage); 0 = not given.
@@ -4127,30 +4465,61 @@ def export_triage(cycle_id: int = 0, cycle: str = "", project: str = "") -> dict
         project: Optional slug (REQUIRED with `cycle`). When given, the cycle
             must belong to it — else an error. Never auto-detected from CWD:
             empty = cycle_id alone decides.
+        blind: false (default) = the full export below; true = the blind
+            projection a counter-model may read before it proposes: {cycle:
+            {code, topic, project, language, rubric_version, scope,
+            base_commit}, cards: [{id, title, area, S, O, E, K, origin, type,
+            fp, ctx, opts: [{k, t}], verified: [{result, text, evidence}]}]}
+            — no recommendation, option rationale, flag, class, reviewer,
+            earlier occurrence, participant, proposal, lane, annotation,
+            dependency, decision or digest.
 
-    Returns: {cycle, cards, closed, suggested}: cycle = {id, project, code,
-        topic, scope, base_commit, rubric_version, language, artifact_url,
-        created_by, opened_at, closed_at} (language = the cycle's page
-        language, #991); cards = CARDS by seq — {id "K-n", title, area,
-        src, S, O, E, K, origin, type, fp, ctx [..], opts [{k, rec, root, t,
-        why}]} plus conflict / violation / dispute / openDesign when set,
-        cls + clsWhy for an override, reviewers [token…] when recorded and
-        prev {cycle, id, dec, opt} when the same fingerprint occurs in an
-        earlier cycle of the project (the latest such occurrence; #992 —
-        outside the digest, ignored by record_findings); closed = CLOSED {date, source, rubric,
-        notes, answers {"K-n": {dec, opt, note[, origin]}}} once closed, else null; suggested = SUGGESTED {by,
-        date, answers {"K-n": {dec, opt, note, by}}, digest} when any finding carries a suggestion, else
-        null — digest = the hash of the cycle's cards and proposals that
-        accept_suggestions(expected_digest=…) checks; keep the one of the
-        export the published page was built from.
+    Returns: {version: 2, cycle, cards, participants, proposals,
+        dependencies, decided, closed, suggested, digest}:
+        cycle = {id, project, code, topic, scope, base_commit,
+        rubric_version, language, artifact_url, created_by, opened_at,
+        closed_at, lanes (true once the cycle has a counter voice)[,
+        legacy_writes ["K-n"…] — a CLOSED cycle an older client wrote
+        proposals to]};
+        cards by seq = {id "K-n", title, area, src, S, O, E, K, origin, type,
+        fp, ctx [..], opts [{k, rec, root, t, why}]} plus, each only when
+        set: conflict / violation / dispute / openDesign, cls + clsWhy (an
+        override), reviewers [token…], prev {cycle, id, dec, opt, basis}
+        (the latest earlier occurrence of the fingerprint), lane (key |
+        dispute | key_agreed | agreed_other | agreed_fix | incomplete),
+        agreed: true, positions [{dec, opt, by: [labels], coordinator}],
+        orig {S|O|E: the reviewer's value}, verified [{result, text,
+        evidence, by, date, changed {S|O|E: {from, to}}, reason}],
+        decided_before: true (verified after the decision), diff {text, by},
+        exchange, same_fix, spot: true — record_findings ignores these
+        derived keys, so a card records back unchanged;
+        participants = [{id, label, role, withdrawn}], coordinator first;
+        proposals = {"K-n": [the coordinator's entry {by, role, baseline:
+        {dec, opt}} plus its row fields when it revised, then each counter
+        with a current row {by, role, dec, opt, note, rev, stale, was {dec,
+        opt}, reason}]} when the cycle has any proposal or counter voice,
+        else null; dependencies = [{first, opt, then, effect, why, text}];
+        decided = an OPEN cycle's recorded decisions {"K-n": {dec, opt,
+        basis}} (null when none or closed); closed = {date, source, rubric,
+        notes, answers {"K-n": {dec, opt, note[, origin][, basis][,
+        accepted | auto]}}} once closed, else null; suggested = the version 1
+        view {by, date, answers {"K-n": {dec, opt, note, by}}, digest} while
+        every finding has at most one counter proposal and the coordinator
+        none, else null — kept one release for older readers; digest = the
+        hash of the export without its decision data, the one
+        accept_suggestions(expected_digest=…) and a version 2 page text
+        check: keep the one of the export the published page was built from.
         {"error": "..."} on a missing or other project's cycle, both or
-        neither of cycle_id / cycle, a code without project.
+        neither of cycle_id / cycle, a code without project, an OPEN cycle
+        holding a proposal an older dct client wrote (the full export only;
+        the message names the findings and the remedy), a cycle an older
+        client opened that dct has not taken over yet (start dct again).
     """
     from dct.workflows.triage import export_triage as _export
 
     try:
         target, _slug = _triage_cycle_target(cycle_id, cycle, project)
-        return _export(_get_engine(), target, project=project or None)
+        return _export(_get_engine(), target, project=project or None, blind=blind)
     except Exception as e:
         return {"error": str(e)}
 

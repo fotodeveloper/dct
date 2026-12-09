@@ -163,7 +163,8 @@ def moot_cycle(dependencies: list[Mapping]) -> list[int] | None:
     return None
 
 
-def _loop_text(loop: list[int]) -> str:
+def loop_text(loop: list[int]) -> str:
+    """A loop of moot_cycle as the refusals name it: 'K-1 → K-2 → K-1'."""
     return " → ".join(f"K-{seq}" for seq in [*loop, loop[0]])
 
 
@@ -190,7 +191,7 @@ def acting_dependencies(dependencies: list[Mapping],
     moot = _moot_edges(dependencies)
     loop = moot_cycle(moot)
     if loop is not None:
-        raise ValueError(f"moot dependencies form a loop: {_loop_text(loop)}")
+        raise ValueError(f"moot dependencies form a loop: {loop_text(loop)}")
     incoming: dict[int, list[Mapping]] = {}
     indegree: dict[int, int] = {}
     for d in moot:
@@ -227,6 +228,17 @@ def acting_dependencies(dependencies: list[Mapping],
 
 # Keys of an exported card that describe a decision, left out of the digest (§4.4).
 _DECISION_CARD_KEYS = frozenset({"decided_before"})
+# The decision of a card's earlier occurrence (`prev`, #992): a decision
+# recorded in an earlier cycle is decision data too, so it never invalidates
+# a page of this cycle; prev's cycle and K-n stay covered.
+_PREV_DECISION_KEYS = frozenset({"dec", "opt", "basis"})
+
+
+def _digest_card(card: Mapping) -> dict:
+    out = {k: v for k, v in card.items() if k not in _DECISION_CARD_KEYS}
+    if isinstance(out.get("prev"), Mapping):
+        out["prev"] = {k: v for k, v in out["prev"].items() if k not in _PREV_DECISION_KEYS}
+    return out
 
 
 def triage_digest(cycle_id: int, cards: list[Mapping], participants: list[Mapping],
@@ -235,15 +247,16 @@ def triage_digest(cycle_id: int, cards: list[Mapping], participants: list[Mappin
 
     The four values exactly as export_triage exports them (cards, the
     participants, the proposals map or None, the dependencies) and the cycle
-    id; the decision data are not inputs, and a card's decided_before is
-    dropped, so a decision written meanwhile leaves the digest unchanged.
-    Canonical JSON: sorted keys, compact separators, UTF-8 without ASCII
-    escaping; values must be JSON-native. Inputs are not mutated.
+    id; the decision data are not inputs: a card's decided_before and the
+    decision of its earlier occurrence (prev's dec / opt / basis) are
+    dropped, so a decision written meanwhile, in this cycle or an earlier
+    one, leaves the digest unchanged. Canonical JSON: sorted keys, compact
+    separators, UTF-8 without ASCII escaping; values must be JSON-native.
+    Inputs are not mutated.
     """
     payload = {
         "cycle": int(cycle_id),
-        "cards": [{k: v for k, v in card.items() if k not in _DECISION_CARD_KEYS}
-                  for card in cards],
+        "cards": [_digest_card(card) for card in cards],
         "participants": participants,
         "proposals": proposals,
         "dependencies": dependencies,
