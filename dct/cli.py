@@ -3156,6 +3156,21 @@ def cmd_triage_close(args):
 
 # ── MCP server (stdio) ───────────────────────────────────────────────────────
 
+def cmd_review_coverage(args):
+    """`dct review coverage --log <file>… --base <rev> [--head <rev>] [--files …]
+    [--root <dir>] [--json]` — prove from reviewer logs that every changed
+    file of the range was read to its end (#1155). Exit 0 = proven, 1 = not
+    proven (re-run the review), 2 = unusable input. Reads git and the logs
+    only: no database, so no engine bootstrap."""
+    from dct.workflows import review_coverage
+
+    code, text = review_coverage.run(
+        logs=args.log, base=args.base, head=args.head, files=args.files,
+        root=args.root, as_json=args.json)
+    print(text, file=sys.stderr if code == review_coverage.EXIT_USAGE else sys.stdout)
+    sys.exit(code)
+
+
 def cmd_server(args):
     from dct.core.provenance import from_environment, set_provenance
 
@@ -4493,6 +4508,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr_close.add_argument("--note", action="append", metavar="TEXT",
                             help="A paragraph of the closed panel (repeatable)")
 
+    p_review = sub.add_parser("review", help="Review support (coverage proof of a review run)")
+    p_review_sub = p_review.add_subparsers(dest="review_command")
+    p_rv_coverage = p_review_sub.add_parser(
+        "coverage", help="Prove from reviewer logs that the whole diff was read "
+                         "(exit 0 proven, 1 not proven, 2 unusable input)")
+    p_rv_coverage.add_argument("--log", action="append", required=True, metavar="FILE",
+                               help="Reviewer log: `codex exec` stderr or a Claude Code "
+                                    "transcript (.jsonl); repeatable, the reads add up")
+    p_rv_coverage.add_argument("--base", required=True,
+                               help="Base revision of the reviewed range")
+    p_rv_coverage.add_argument("--head", help="Head revision (default: the working tree)")
+    p_rv_coverage.add_argument("--files", nargs="+", metavar="PATH",
+                               help="Only these files or directories of the range")
+    p_rv_coverage.add_argument("--root", help="Repository checkout (default: current directory)")
+    p_rv_coverage.add_argument("--json", action="store_true",
+                               help="Print the result as JSON instead of the table")
+
     # pickup (session-start op — snapshot + handoff consume, #413)
     p_pickup = sub.add_parser(
         "pickup",
@@ -4728,6 +4760,10 @@ TRIAGE_COMMAND_MAP = {
     "close": cmd_triage_close,
 }
 
+REVIEW_COMMAND_MAP = {
+    "coverage": cmd_review_coverage,
+}
+
 
 # ── Passive update nudge (#356) ──────────────────────────────────────────────
 
@@ -4869,6 +4905,12 @@ def main():
         handler = TRIAGE_COMMAND_MAP.get(args.triage_command)
         if not handler:
             parser.parse_args(["triage", "--help"])
+            return
+        handler(args)
+    elif args.command == "review":
+        handler = REVIEW_COMMAND_MAP.get(args.review_command)
+        if not handler:
+            parser.parse_args(["review", "--help"])
             return
         handler(args)
     elif args.command == "plan":

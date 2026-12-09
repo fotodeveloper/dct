@@ -165,6 +165,20 @@ dct/workflows/triage_strings.py — The triage string table (#991, no DB):
                            language's texts (STRINGS of the page, the lede,
                            the accepted-proposal prefix) and the parser's
                            vocabulary over every language.
+dct/workflows/review_coverage.py — Review coverage proof (#1155, no DB):
+                           `dct review coverage --log … --base <rev>
+                           [--head <rev>] [--files …] [--root <dir>]
+                           [--json]` derives the changed files of a git
+                           range (through gitinfo.git_read) and proves from
+                           reviewer logs — `codex exec` stderr or a Claude
+                           Code transcript — that every file's diff was read
+                           to its end in windows of at most 400 lines. A
+                           window counts only when its command succeeded
+                           and its output CONTAINS the lines git prints for
+                           that window now; a reviewer's own coverage table
+                           is ignored. Exit 0 proven, 1 not proven, 2
+                           unusable input. It proves what was read, never
+                           that it was understood.
 dct/workflows/triage_page.py — Triage page builder (#930, no DB):
                            validate_plain_layer(text, export) checks the
                            plain-language layer (#988, `plain.json` beside
