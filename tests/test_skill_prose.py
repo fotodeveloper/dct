@@ -143,7 +143,7 @@ def test_triage_cli_commands_as_written_parse(which):
 
     commands = _cli_commands(_triage_doc(which))
     verbs = {c.split()[2] for c in commands}
-    assert {"page", "decide", "accept", "close"} <= verbs, (which, verbs)
+    assert {"page", "record", "suggest", "decide", "accept", "close"} <= verbs, (which, verbs)
     parser = cli.build_parser()
     for command in commands:
         filled = re.sub(r"<[^>]*>", "x", command).replace("[", "").replace("]", "")

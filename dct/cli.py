@@ -2718,6 +2718,39 @@ def _triage_undecided(seqs) -> str:
     return ", ".join(f"K-{s}" for s in seqs) or "none"
 
 
+def _no_duplicate_json_keys(pairs: list) -> dict:
+    out: dict = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r} in a JSON object")
+        out[key] = value
+    return out
+
+
+def _read_json_file(path: str):
+    """The JSON value of `--from-file <file|->` (UTF-8; '-' = stdin), its shape
+    left to the core. A duplicate key at any level is refused: json.loads
+    would keep the last value silently, so the core would validate something
+    other than the file. ValueError naming the source on every refusal."""
+    import json
+
+    if not path.strip():
+        raise ValueError("--from-file is empty — name the JSON file ('-' = stdin)")
+    source = "stdin" if path == "-" else path
+    try:
+        text = _read_text_arg(None, path)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{source} is not UTF-8 ({exc.reason} at byte {exc.start})") from None
+    except OSError as exc:
+        raise ValueError(f"cannot read {source}: {exc.strerror or exc}") from None
+    try:
+        return json.loads(text, object_pairs_hook=_no_duplicate_json_keys)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{source}: not valid JSON — {exc}") from None
+    except ValueError as exc:
+        raise ValueError(f"{source}: {exc}") from None
+
+
 def cmd_triage_export(args):
     """`dct triage export (<cycle-code> | --cycle-id N)` — the triage page's
     constants (read-only).
@@ -2986,6 +3019,67 @@ def cmd_triage_page(args):
     print(f"{cards_out}: cards export, {len(export['cards'])} cards")
     if plain_out is not None:
         print(f"{plain_out}: plain layer, {plain_cards} cards")
+
+
+def cmd_triage_record(args):
+    """`dct triage record (<code> | --cycle-id N) --from-file <file|-> [--json]`
+    — record_findings, the MCP tool's core, from a file holding its `findings`
+    argument (the JSON array), so a batch is never re-emitted through a tool
+    call (#1140). The same validation and atomicity: one invalid finding
+    writes nothing; the file is read before the database is touched. Prints
+    one line per recorded finding (its K-n, finding id and, for a recurring
+    fingerprint, the finding it was first seen as); --json prints the
+    recorded [{seq, finding_id, first_seen_id}] list itself."""
+    import json
+
+    from dct.workflows.triage import record_findings
+
+    _require_one_triage_selector(args)
+    try:
+        findings_in = _read_json_file(args.from_file)
+    except ValueError as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    engine = _get_engine()
+    try:
+        cycle, project = _triage_cycle_ref(args, engine)
+        out = record_findings(engine, cycle, findings_in, project=project)
+    except Exception as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    if args.json:
+        sys.stdout.write(json.dumps(out["recorded"], indent=2) + "\n")
+        return
+    print(f"✓ Recorded {len(out['recorded'])} finding(s) in triage cycle #{out['cycle_id']}")
+    for r in out["recorded"]:
+        seen = ("new" if r["first_seen_id"] is None
+                else f"recurring — first seen as finding #{r['first_seen_id']}")
+        print(f"  K-{r['seq']}: finding #{r['finding_id']} ({seen})")
+
+
+def cmd_triage_suggest(args):
+    """`dct triage suggest (<code> | --cycle-id N) --from-file <file|-> --by
+    <proposer>` — suggest_findings, the MCP tool's core, from a file holding
+    its `suggestions` argument: the flat {"K-<n>": {dec, opt, note}} map,
+    never the page's {by, date, answers} envelope (#1140). Proposals only —
+    the owner's decisions are never touched; one invalid entry writes
+    nothing; the file is read before the database is touched."""
+    from dct.workflows.triage import suggest_findings
+
+    _require_one_triage_selector(args)
+    try:
+        suggestions = _read_json_file(args.from_file)
+    except ValueError as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    engine = _get_engine()
+    try:
+        cycle, project = _triage_cycle_ref(args, engine)
+        out = suggest_findings(engine, cycle, args.by, suggestions, project=project)
+    except Exception as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"✓ Recorded {out['suggested']} proposal(s) by {args.by} — proposals, not decisions")
 
 
 def cmd_triage_decide(args):
@@ -4300,8 +4394,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_tag_merge.add_argument("from_name", metavar="from")
     p_tag_merge.add_argument("into_name", metavar="into")
 
-    # triage findings ledger (#909, #930) — record / suggest / promote go
-    # through MCP; the page build and the owner's decisions also run here
+    # triage findings ledger (#909, #930) — opening a cycle, its page link and
+    # promotion go through MCP only; recording findings and proposals from a
+    # file (#1140), the page build and the owner's decisions also run here
     p_triage = sub.add_parser("triage", help="Triage findings ledger (review findings)")
     p_triage_sub = p_triage.add_subparsers(dest="triage_command")
 
@@ -4342,6 +4437,26 @@ def build_parser() -> argparse.ArgumentParser:
                                 "plain.json beside the page")
     p_tr_page.add_argument("--force", action="store_true",
                            help="Replace an existing --out file (and plain.json)")
+
+    p_tr_record = p_triage_sub.add_parser(
+        "record", help="Record review findings from a JSON file (record_findings, atomically)")
+    _triage_cycle_args(p_tr_record)
+    p_tr_record.add_argument("--from-file", required=True, metavar="FILE",
+                             help="JSON array of findings — the `findings` argument of "
+                                  "record_findings ('-' = stdin)")
+    p_tr_record.add_argument("--json", action="store_true",
+                             help="Print the recorded [{seq, finding_id, first_seen_id}] as JSON")
+
+    p_tr_suggest = p_triage_sub.add_parser(
+        "suggest", help="Record an agent's proposals from a JSON file (suggest_findings; "
+                        "never decisions)")
+    _triage_cycle_args(p_tr_suggest)
+    p_tr_suggest.add_argument("--from-file", required=True, metavar="FILE",
+                              help='JSON object {"K-<n>": {dec, opt, note}} — the `suggestions` '
+                                   "argument of suggest_findings, not the {by, date, answers} "
+                                   "envelope ('-' = stdin)")
+    p_tr_suggest.add_argument("--by", required=True,
+                              help="Who proposes, model included (e.g. 'Codex (gpt-5.5)')")
 
     p_tr_decide = p_triage_sub.add_parser(
         "decide", help="Record the owner's pasted decision text (the page's generated text)")
@@ -4606,6 +4721,8 @@ TAGS_COMMAND_MAP = {
 TRIAGE_COMMAND_MAP = {
     "export": cmd_triage_export,
     "page": cmd_triage_page,
+    "record": cmd_triage_record,
+    "suggest": cmd_triage_suggest,
     "decide": cmd_triage_decide,
     "accept": cmd_triage_accept,
     "close": cmd_triage_close,

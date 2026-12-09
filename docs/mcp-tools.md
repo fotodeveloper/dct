@@ -191,7 +191,7 @@ Item-side tag writes stay on the item tools: `create_item(tags=[...])`,
 
 The findings ledger of review triage (#909, #930) — ONE implementation in
 `dct/workflows/triage.py` shared with the CLI (`dct triage export / page /
-decide / accept / close`) and the `/triage` skill. A triage
+record / suggest / decide / accept / close`) and the `/triage` skill. A triage
 **cycle** (one review round of a project, unique live `code`) owns its
 **findings**; a finding carries the rubric v2 fields (short template keys
 `S` / `O` / `E` / `K` / `type` or full names `impact` / `reachability` /
@@ -287,6 +287,23 @@ The owner's answers can also be recorded from a shell: `dct triage decide …
 … --expected-by <proposer> --expected-digest <hex> --decided-by <who> --source
 <where> [--overwrite]`,
 `dct triage close … --source <where> [--note <text>]…`.
+
+Findings and proposals that already exist as a file are recorded from it
+instead of being re-emitted as a tool argument (#1140): `dct triage record
+(<cycle-code> | --cycle-id N) [--project <slug>] --from-file <file|-> [--json]`
+takes `record_findings`' `findings` array, `dct triage suggest (<cycle-code> |
+--cycle-id N) [--project <slug>] --from-file <file|-> --by <proposer>` takes
+`suggest_findings`' `suggestions` map (`{"K-n": {dec, opt, note}}`, never the
+page's `{by, date, answers}` envelope). Both hand the file to the same core
+function as the MCP tool — the same validation and atomicity, one invalid
+entry writes nothing — after a strict read: UTF-8 (`-` = stdin), valid JSON,
+no duplicate key at any level (which `json.loads` would resolve silently to
+the last value); an unreadable or malformed file is refused before the
+database is touched. `record` prints one line per finding (`K-n: finding #id`,
+plus the finding a recurring fingerprint was first seen as); `--json` prints
+the recorded `[{seq, finding_id, first_seen_id}]` list. The MCP adapter's
+guard against literal tool-call markup (a mangled call) is not part of the
+core and does not run on a file.
 
 ---
 

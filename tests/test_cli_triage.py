@@ -1,4 +1,5 @@
-"""`dct triage export / page / decide / accept / close` — the triage CLI (#909, #930).
+"""`dct triage export / page / record / suggest / decide / accept / close` — the
+triage CLI (#909, #930, #1140).
 
 Driven through `cli.main()` on a patched argv (parser wiring + dispatch end to
 end) against the fixture engine (`cli_engine`, project 'proj-a'). Expectations:
@@ -14,6 +15,11 @@ always a code within the project, an id goes through --cycle-id (K-13).
 MCP tools; every command shares one addressing matrix (code with the CWD's
 project or --project, --cycle-id, both / neither refused, a digit code is a
 code).
+
+#1140: `record` / `suggest` take the MCP tool's own argument from a file (or
+stdin) and hand it to the same core function — the cards equal a core record
+of the same input, and a refused file (bad JSON, a duplicate key, one invalid
+entry, a closed cycle) writes nothing.
 """
 
 from __future__ import annotations
@@ -291,6 +297,9 @@ def test_new_subcommands_are_wired():
     ("accept", "--expected-by", "C", "--decided-by", "o", "--source", "s"),  # --expected-digest
     ("close",),                                              # --source missing
     ("page",),                                               # --out missing
+    ("record",),                                             # --from-file missing
+    ("suggest", "--from-file", "-"),                         # --by missing
+    ("suggest", "--by", "Codex"),                            # --from-file missing
 ])
 def test_required_flags_are_enforced_by_the_parser(argv):
     with pytest.raises(SystemExit) as exc:
@@ -748,6 +757,256 @@ def test_close_with_undecided_cards_is_refused(monkeypatch, capsys, cli_engine, 
     assert export_triage(cli_engine, two_cards)["closed"] is None
 
 
+# ── record / suggest --from-file (#1140) ─────────────────────────────────────
+# The file holds exactly the argument the MCP tool takes (the findings array /
+# the suggestions map), handed to the same core function.
+
+
+@pytest.fixture
+def empty_cycle(cli_engine):
+    """Open cycle 'rev-r' of proj-a without findings."""
+    return open_triage(cli_engine, "proj-a", "rev-r", "record", "claude-code")["cycle_id"]
+
+
+def _json_file(tmp_path, payload, name="payload.json"):
+    """`payload` written as a UTF-8 file: a str verbatim, anything else as JSON."""
+    path = tmp_path / name
+    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _finding_ids(engine, cycle_id):
+    """{seq: finding id} of the cycle's live findings."""
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa.select(findings_table.c.seq, findings_table.c.id).where(
+                findings_table.c.cycle_id == cycle_id,
+                findings_table.c.deleted_at.is_(None))).all()
+    return dict(rows)
+
+
+def _links(recorded):
+    """[(seq, index of the batch entry it recurs from | None)] — the shape of a
+    recorded list independent of the database ids."""
+    index = {r["finding_id"]: i for i, r in enumerate(recorded)}
+    return [(r["seq"], index.get(r["first_seen_id"])) for r in recorded]
+
+
+# An explicit seq, an auto seq around it, a fingerprint that recurs within the
+# batch only after normalisation (case, whitespace, trailing dot), reviewer
+# tokens, a one-paragraph context and a finding without options.
+BATCH = [
+    _finding(),
+    _finding(title="Same invariant, louder", fp="  Last write WINS at save  by a race. ", seq=5,
+             reviewers=["codex", "panel:security"]),
+    _finding(title="Third", fp="third fp", ctx="One paragraph.", opts=[]),
+]
+
+
+def test_record_from_a_file_equals_the_core_record_of_the_same_findings(
+        monkeypatch, capsys, cli_engine, empty_cycle, tmp_path):
+    create_project(cli_engine, slug="proj-b", name="B", path="/tmp/proj-b")
+    twin = open_triage(cli_engine, "proj-b", "rev-r", "record", "claude-code")["cycle_id"]
+    path = _json_file(tmp_path, BATCH)
+    code, stdout, err = _run(monkeypatch, capsys, "record", "rev-r", "--project", "proj-a",
+                             "--from-file", str(path), "--json")
+    assert code == 0, err
+    via_core = record_findings(cli_engine, twin, BATCH)["recorded"]
+    assert export_triage(cli_engine, empty_cycle)["cards"] == export_triage(cli_engine, twin)["cards"]
+    via_cli = json.loads(stdout)
+    assert _links(via_cli) == _links(via_core)
+    assert [i for _seq, i in _links(via_cli)] == [None, 0, None]  # the variant fp recurs
+
+
+def test_record_json_output_is_the_recorded_list_of_the_stored_rows(
+        monkeypatch, capsys, cli_engine, empty_cycle, tmp_path):
+    earlier = open_triage(cli_engine, "proj-a", "rev-0", "earlier", "me")["cycle_id"]
+    first = record_findings(cli_engine, earlier, [_finding()])["recorded"][0]["finding_id"]
+    path = _json_file(tmp_path, [_finding(title="Again"), _finding(fp="new fp", title="New")])
+    code, stdout, err = _run(monkeypatch, capsys, "record", "--cycle-id", str(empty_cycle),
+                             "--from-file", str(path), "--json")
+    assert code == 0, err
+    ids = _finding_ids(cli_engine, empty_cycle)
+    assert json.loads(stdout) == [
+        {"seq": 1, "finding_id": ids[1], "first_seen_id": first},
+        {"seq": 2, "finding_id": ids[2], "first_seen_id": None}]
+
+
+def test_record_prints_one_line_per_finding_naming_a_recurrence(
+        monkeypatch, capsys, cli_engine, empty_cycle, tmp_path):
+    earlier = open_triage(cli_engine, "proj-a", "rev-0", "earlier", "me")["cycle_id"]
+    first = record_findings(cli_engine, earlier, [_finding()])["recorded"][0]["finding_id"]
+    path = _json_file(tmp_path, [_finding(title="Again"), _finding(fp="new fp", title="New")])
+    code, stdout, err = _run(monkeypatch, capsys, "record", "rev-r", "--project", "proj-a",
+                             "--from-file", str(path))
+    assert code == 0, err
+    ids = _finding_ids(cli_engine, empty_cycle)
+    assert stdout.splitlines() == [
+        f"✓ Recorded 2 finding(s) in triage cycle #{empty_cycle}",
+        f"  K-1: finding #{ids[1]} (recurring — first seen as finding #{first})",
+        f"  K-2: finding #{ids[2]} (new)"]
+
+
+def test_record_reads_utf8_json_from_stdin(monkeypatch, capsys, cli_engine, empty_cycle):
+    payload = json.dumps([_finding(title="Zażółć gęślą jaźń")], ensure_ascii=False)
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(payload.encode()),
+                                                      encoding="ascii"))  # a C-locale stdin
+    code, _o, err = _run(monkeypatch, capsys, "record", "--cycle-id", str(empty_cycle),
+                         "--from-file", "-")
+    assert code == 0, err
+    assert [c["title"] for c in export_triage(cli_engine, empty_cycle)["cards"]] == [
+        "Zażółć gęślą jaźń"]
+
+
+# A duplicate key json.loads would resolve silently (the last value wins).
+_DUPLICATE_TITLE = '[{"title": "shadowed", ' + json.dumps(_finding())[1:] + "]"
+
+
+@pytest.mark.parametrize(("payload", "message"), [
+    ('[{"title": "cut', "not valid JSON"),
+    ("", "not valid JSON"),
+    ('{"findings": []}', "findings must be a non-empty list"),
+    ('"one finding"', "findings must be a non-empty list"),
+    ("[]", "findings must be a non-empty list"),
+    (_DUPLICATE_TITLE, "duplicate key 'title'"),
+    (json.dumps([_finding(), _finding(fp="other", bogus=1)]), "unknown keys: bogus"),
+    (json.dumps([_finding(seq=1), _finding(seq=1, fp="other")]), "duplicate seq"),
+    (json.dumps([_finding(), _finding(fp="other", S=7)]), "findings[1]"),
+], ids=["truncated", "empty", "object", "string", "empty-array", "duplicate-key",
+        "unknown-key", "duplicate-seq", "bad-level"])
+def test_record_refuses_an_invalid_file_and_writes_nothing(
+        monkeypatch, capsys, cli_engine, empty_cycle, tmp_path, payload, message):
+    path = _json_file(tmp_path, payload)
+    code, _o, err = _run(monkeypatch, capsys, "record", "rev-r", "--project", "proj-a",
+                         "--from-file", str(path))
+    assert code == 1 and err.startswith("✗ Error:")
+    assert message in err
+    assert export_triage(cli_engine, empty_cycle)["cards"] == []
+
+
+@pytest.mark.parametrize(("source", "message"), [
+    ("absent", "cannot read"),
+    ("directory", "cannot read"),
+    ("latin-1", "not UTF-8"),
+    ("blank", "--from-file is empty"),
+])
+def test_record_from_an_unreadable_source_writes_nothing(
+        monkeypatch, capsys, cli_engine, empty_cycle, tmp_path, source, message):
+    latin1 = tmp_path / "latin1.json"
+    latin1.write_bytes(json.dumps([_finding(title="café", ctx=["Crème brûlée."])],
+                                  ensure_ascii=False).encode("latin-1"))
+    target = {"absent": str(tmp_path / "absent.json"), "directory": str(tmp_path),
+              "latin-1": str(latin1), "blank": " "}[source]
+    code, _o, err = _run(monkeypatch, capsys, "record", "rev-r", "--project", "proj-a",
+                         "--from-file", target)
+    assert code == 1 and err.startswith("✗ Error:")
+    assert message in err
+    assert export_triage(cli_engine, empty_cycle)["cards"] == []
+
+
+@pytest.mark.parametrize("command", [("record",), ("suggest", "--by", "Codex")],
+                         ids=["record", "suggest"])
+@pytest.mark.parametrize("payload", ['[{"title": "cut', '{"K-1": {}, "K-1": {}}', None],
+                         ids=["truncated", "duplicate-key", "absent"])
+def test_a_file_refused_by_the_read_never_opens_the_database(
+        monkeypatch, capsys, cli_engine, two_cards, tmp_path, command, payload):
+    def no_engine():
+        pytest.fail("the database was opened for a file the read refuses")
+
+    monkeypatch.setattr(cli, "_get_engine", no_engine)
+    path = tmp_path / "absent.json" if payload is None else _json_file(tmp_path, payload)
+    code, _o, err = _run(monkeypatch, capsys, command[0], "rev-2", "--project", "proj-a",
+                         "--from-file", str(path), *command[1:])
+    assert code == 1 and err.startswith("✗ Error:")
+
+
+def test_record_into_a_closed_cycle_is_refused(monkeypatch, capsys, cli_engine, two_cards,
+                                              tmp_path):
+    decide_findings(cli_engine, two_cards, {"K-1": {"dec": "fix"}, "K-2": {"dec": "note"}},
+                    decided_by="owner", decision_source="chat")
+    close_triage(cli_engine, two_cards, source="chat")
+    before = export_triage(cli_engine, two_cards)["cards"]
+    path = _json_file(tmp_path, [_finding(fp="late fp")])
+    code, _o, err = _run(monkeypatch, capsys, "record", "rev-2", "--project", "proj-a",
+                         "--from-file", str(path))
+    assert code == 1 and "is closed" in err
+    assert export_triage(cli_engine, two_cards)["cards"] == before
+
+
+PROPOSALS = {"K-1": {"dec": "fix", "opt": "b", "note": "Zażółć"}, "2": {"dec": "discuss"}}
+
+
+def test_suggest_from_a_file_equals_the_core_suggest_and_keeps_decisions(
+        monkeypatch, capsys, cli_engine, two_cards, tmp_path):
+    create_project(cli_engine, slug="proj-b", name="B", path="/tmp/proj-b")
+    twin = open_triage(cli_engine, "proj-b", "rev-2", "review two", "claude-code")["cycle_id"]
+    record_findings(cli_engine, twin, export_triage(cli_engine, two_cards)["cards"])
+    for cycle_id in (two_cards, twin):
+        decide_findings(cli_engine, cycle_id, {"K-2": {"dec": "backlog", "note": "owner's"}},
+                        decided_by="owner", decision_source="chat 1")
+    before = _decisions(cli_engine, two_cards)
+    path = _json_file(tmp_path, PROPOSALS)
+    code, stdout, err = _run(monkeypatch, capsys, "suggest", "rev-2", "--project", "proj-a",
+                             "--from-file", str(path), "--by", "Codex (gpt-5.5)")
+    assert code == 0, err
+    assert "Recorded 2 proposal(s) by Codex (gpt-5.5)" in stdout
+    suggest_findings(cli_engine, twin, "Codex (gpt-5.5)", PROPOSALS)
+    via_cli = export_triage(cli_engine, two_cards)["suggested"]
+    via_core = export_triage(cli_engine, twin)["suggested"]
+    assert (via_cli["by"], via_cli["answers"]) == (via_core["by"], via_core["answers"])
+    assert via_cli["answers"]["K-1"] == {"dec": "fix", "opt": "b", "note": "Zażółć",
+                                         "by": "Codex (gpt-5.5)"}
+    assert _decisions(cli_engine, two_cards) == before
+
+
+def test_suggest_reads_utf8_json_from_stdin(monkeypatch, capsys, cli_engine, two_cards):
+    payload = json.dumps({"K-2": {"dec": "note", "note": "ąę"}}, ensure_ascii=False)
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(payload.encode()),
+                                                      encoding="ascii"))
+    code, _o, err = _run(monkeypatch, capsys, "suggest", "--cycle-id", str(two_cards),
+                         "--from-file", "-", "--by", "Codex")
+    assert code == 0, err
+    assert export_triage(cli_engine, two_cards)["suggested"]["answers"] == {
+        "K-2": {"dec": "note", "opt": "", "note": "ąę", "by": "Codex"}}
+
+
+@pytest.mark.parametrize(("payload", "by", "message"), [
+    ('{"K-1": ', "Codex", "not valid JSON"),
+    ('[{"dec": "fix"}]', "Codex", "suggestions must be a non-empty object"),
+    ("{}", "Codex", "suggestions must be a non-empty object"),
+    ('{"K-1": {"dec": "fix"}, "K-1": {"dec": "reject"}}', "Codex", "duplicate key 'K-1'"),
+    ('{"K-1": {"dec": "fix", "opt": "a", "opt": "b"}}', "Codex", "duplicate key 'opt'"),
+    ('{"by": "Codex", "date": "2026-12-09", "answers": {"K-1": {"dec": "fix"}}}', "Codex",
+     "finding key 'by'"),
+    ('{"K-1": {"dec": "fix", "by": "Codex"}}', "Codex", "unknown keys: by"),
+    ('{"K-1": {"dec": "fix"}, "K-9": {"dec": "note"}}', "Codex", "no live finding K-9"),
+    ('{"K-1": {"dec": "fix"}}', " ", "by is required"),
+], ids=["truncated", "array", "empty-object", "duplicate-card", "duplicate-field",
+        "suggested-envelope", "exported-answer", "unknown-card", "blank-by"])
+def test_suggest_refuses_an_invalid_file_and_writes_nothing(
+        monkeypatch, capsys, cli_engine, two_cards, tmp_path, payload, by, message):
+    before = export_triage(cli_engine, two_cards)
+    path = _json_file(tmp_path, payload)
+    code, _o, err = _run(monkeypatch, capsys, "suggest", "rev-2", "--project", "proj-a",
+                         "--from-file", str(path), "--by", by)
+    assert code == 1 and err.startswith("✗ Error:")
+    assert message in err
+    assert export_triage(cli_engine, two_cards) == before
+
+
+def test_suggest_on_a_closed_cycle_is_refused(monkeypatch, capsys, cli_engine, two_cards,
+                                             tmp_path):
+    decide_findings(cli_engine, two_cards, {"K-1": {"dec": "fix"}, "K-2": {"dec": "note"}},
+                    decided_by="owner", decision_source="chat")
+    close_triage(cli_engine, two_cards, source="chat")
+    path = _json_file(tmp_path, {"K-1": {"dec": "reject"}})
+    code, _o, err = _run(monkeypatch, capsys, "suggest", "rev-2", "--project", "proj-a",
+                         "--from-file", str(path), "--by", "Codex")
+    assert code == 1 and "is closed" in err
+    assert export_triage(cli_engine, two_cards)["suggested"] is None
+
+
 # ── the addressing matrix, every command ─────────────────────────────────────
 
 
@@ -757,9 +1016,13 @@ def _command(name, tmp_path, template, digest="0" * 64):
     cycle's SUGGESTED.digest for `accept`."""
     text = tmp_path / "text.txt"
     text.write_text("K-1: note\n", encoding="utf-8")
+    findings_file = _json_file(tmp_path, [_finding(fp="matrix fp")], "findings.json")
+    proposals = _json_file(tmp_path, {"K-1": {"dec": "note"}}, "proposals.json")
     return {
         "export": ("--json",),
         "page": ("--template", str(template), "--out", str(tmp_path / "out.html"), "--force"),
+        "record": ("--from-file", str(findings_file)),
+        "suggest": ("--from-file", str(proposals), "--by", "Codex"),
         "decide": ("--from-text", str(text), *OWNER_ARGS),
         "accept": ("--expected-by", "Codex", "--expected-digest", digest, *OWNER_ARGS),
         "close": ("--source", "chat"),
@@ -782,7 +1045,7 @@ def matrix(cli_engine, tmp_path, monkeypatch):
     return {"first": first, "cycle_id": cycle_id}
 
 
-COMMANDS = ["export", "page", "decide", "accept", "close"]
+COMMANDS = ["export", "page", "record", "suggest", "decide", "accept", "close"]
 
 
 @pytest.mark.parametrize("name", COMMANDS)

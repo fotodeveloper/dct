@@ -92,7 +92,16 @@ review → triage → fix gate below.
    reviewer tokens (lowercase, `^[a-z0-9][a-z0-9:._-]*$`, no duplicates, e.g.
    `["codex", "panel:security"]`). The coordinator knows who reported what:
    always pass `reviewers`; never derive them by guessing from `src`.
-4. The ack's `recorded[]` lists `{seq, finding_id, first_seen_id}`: every
+   **Findings already in a file** (the consolidated array in exactly this
+   shape, e.g. a consolidation agent's output) are recorded from the file,
+   never re-emitted card by card through the call:
+   `dct triage record <code> --project <slug> --from-file <file> --json` —
+   the same core function, validation and atomicity (an invalid finding,
+   invalid JSON or a duplicate key writes nothing: report the error
+   verbatim and fix the file). Only when the host refuses the CLI call does
+   the MCP call above take the file's array.
+4. The ack's `recorded[]` (with `--json`, the list the CLI prints) lists
+   `{seq, finding_id, first_seen_id}`: every
    finding with a non-null `first_seen_id` is a RECURRING fingerprint —
    name it in the summary (K-n and the finding it recurs from). K-n numbers
    start at K-1 in every cycle; the page marks a recurring card with the
@@ -199,6 +208,14 @@ input is the `cards.json` beside the page (written by every build, see
    name the actual proposer of this batch in `by`; never replay all mixed-author
    answers under the latest proposer. Untouched cards retain their own
    attribution. Proposals never touch a decision.
+   **Proposals already in a file** are recorded from the file, never
+   re-emitted through the call: `dct triage suggest <code> --project <slug>
+   --from-file <file> --by <proposer>` — the same core function and
+   validation. The file holds exactly the `suggestions` map, the flat
+   `{"K-n": {dec, opt, note}}`; from a file in the SUGGESTED shape (step 1)
+   record its `answers` object alone, written to a file of its own (e.g.
+   with `jq .answers`) — the command refuses the envelope. Only when the
+   host refuses the CLI call does the MCP call above take the map.
 3. Rebuild onto the same path (`dct triage page <code> --project <slug>
    --out <path> --force`, plus `--plain` with its `codex` lines updated when
    the page carries the plain-language layer above) and republish to the
