@@ -10,7 +10,7 @@ import re
 import sys
 import time
 from collections import Counter
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -39,6 +39,10 @@ PROVENANCE_TABLES = (
     "findings",
     "finding_options",
     "finding_reviewers",
+    "triage_participants",
+    "finding_proposals",
+    "finding_verifications",
+    "finding_dependencies",
 )
 
 
@@ -462,6 +466,11 @@ triage_cycles = sa.Table(
     sa.Column("closed_at", sa.DateTime),  # NULL = open
     sa.Column("closed_source", sa.String(200)),  # CLOSED.source: where the owner's answers are recorded
     sa.Column("closed_notes", sa.Text),  # CLOSED.notes joined by blank lines
+    # Triage lanes §9: when the cycle's findings.suggested_* proposals were
+    # taken over into finding_proposals (open_triage sets it at creation).
+    # NULL = a cycle written only by a client older than the proposal tables;
+    # _import_v1_suggestions takes it over at the next bootstrap.
+    sa.Column("proposals_imported_at", sa.DateTime),
     sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
     sa.Column("updated_at", sa.DateTime, nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
     sa.Column("deleted_at", sa.DateTime),
@@ -490,7 +499,9 @@ findings = sa.Table(
     # nullable and relies on the workflow's write-time validation.
     sa.Column("origin", sa.String(8), nullable=False),  # diff | pre | latent
     sa.Column("finding_type", sa.String(16), nullable=False),  # security | spec | spec-gap | ...
-    # The template's SUGGESTED slot — an agent's proposal, never a decision.
+    # Version 1 storage of an agent's proposal, never a decision. Triage
+    # lanes §9: finding_proposals holds proposals; these columns stay for
+    # detecting a write by an older client (suggested_imported_at).
     sa.Column("suggested_decision", sa.String(16)),
     sa.Column("suggested_opt", sa.String(4)),
     sa.Column("suggested_note", sa.Text),
@@ -541,6 +552,25 @@ findings = sa.Table(
     # prefilled, not who wrote each note; never folded into decision_note or
     # decision_source. NULL while undecided; never backfilled.
     sa.Column("decision_text_origin", sa.Text),
+    # Triage lanes §2.3: the coordinator's annotations of the exchange round
+    # (annotate_findings), and the decision basis — own | accepted | auto |
+    # left_open, its canonical JSON reference and decision_basis_at, written
+    # by _decide_locked in the same UPDATE as decided_at. A basis whose
+    # decision_basis_at differs from decided_at is unknown: an older client
+    # overwrote the decision without knowing these columns. spot_check: at
+    # most one live per cycle, checked in code.
+    sa.Column("difference", sa.Text),
+    sa.Column("difference_by", sa.String(200)),
+    sa.Column("exchange_note", sa.Text),
+    sa.Column("same_fix_note", sa.String(300)),
+    sa.Column("spot_check", sa.Boolean, nullable=False, server_default=sa.false()),
+    sa.Column("decision_basis", sa.String(16)),
+    sa.Column("decision_basis_ref", sa.Text),
+    sa.Column("decision_basis_at", sa.DateTime),
+    # Triage lanes §9 (D9): the suggested_at value last taken over into
+    # finding_proposals. A different suggested_at in a cycle whose
+    # proposals_imported_at is set is a proposal an older client wrote.
+    sa.Column("suggested_imported_at", sa.DateTime),
     sa.Column("item_id", sa.Integer, sa.ForeignKey("items.id")),  # promoted to this item
     # Earliest live finding of the same project with an equal
     # fingerprint_norm, set at record time; NULL = this is the first.
@@ -581,6 +611,103 @@ finding_reviewers = sa.Table(
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("finding_id", sa.Integer, sa.ForeignKey("findings.id"), nullable=False),
     sa.Column("reviewer", sa.String(50), nullable=False),
+    sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
+    sa.Column("deleted_at", sa.DateTime),
+    *_provenance_columns(),
+)
+
+
+# ── Triage lanes (contract 2026-12-09 §2) ─────────────────────────────────────
+# Rows are never edited in place, so no updated_at: a proposal is superseded
+# by its next revision, a participant withdrawn, a verification appended, a
+# dependency set replaced by soft deletes. Value domains (role, decision,
+# result, effect) are validated in dct/workflows/triage.py.
+
+# §2.1 (D8): a voice of a cycle. `label` is for display; identity is the row.
+# role coordinator | counter, fixed for the row's life; a withdrawn
+# participant (withdrawn_reason required, in code) is no longer a voice and
+# its label stays taken.
+PARTICIPANT_COORDINATOR = "coordinator"
+PARTICIPANT_COUNTER = "counter"
+triage_participants = sa.Table(
+    "triage_participants",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("cycle_id", sa.Integer, sa.ForeignKey("triage_cycles.id"), nullable=False),
+    sa.Column("label", sa.String(200), nullable=False),
+    sa.Column("role", sa.String(16), nullable=False),
+    sa.Column("withdrawn_at", sa.DateTime),
+    sa.Column("withdrawn_reason", sa.Text),
+    sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
+    sa.Column("deleted_at", sa.DateTime),
+    *_provenance_columns(),
+)
+
+# §2.2 (#1146): one revision of one participant's position on one finding.
+# The current row of a (finding, participant) is the live one with
+# superseded_at NULL. was_decision / was_opt keep the position this row
+# replaced, as it was at write time; stale_since is set by a verification
+# recorded after the row.
+finding_proposals = sa.Table(
+    "finding_proposals",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("finding_id", sa.Integer, sa.ForeignKey("findings.id"), nullable=False),
+    sa.Column("participant_id", sa.Integer, sa.ForeignKey("triage_participants.id"),
+              nullable=False),
+    sa.Column("decision", sa.String(16), nullable=False),
+    sa.Column("opt", sa.String(4)),
+    sa.Column("note", sa.Text),
+    sa.Column("revision", sa.Integer, nullable=False),
+    sa.Column("reason", sa.Text),
+    sa.Column("was_decision", sa.String(16)),
+    sa.Column("was_opt", sa.String(4)),
+    sa.Column("superseded_at", sa.DateTime),
+    sa.Column("stale_since", sa.DateTime),
+    sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
+    sa.Column("deleted_at", sa.DateTime),
+    *_provenance_columns(),
+)
+
+# §2.4 (#1147): append-only verifications of a finding. Each *_from / *_to
+# pair is both set or both NULL (checked in code); change_reason is required
+# when any field changes.
+finding_verifications = sa.Table(
+    "finding_verifications",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("finding_id", sa.Integer, sa.ForeignKey("findings.id"), nullable=False),
+    sa.Column("result", sa.String(24), nullable=False),
+    sa.Column("text", sa.Text, nullable=False),
+    sa.Column("evidence", sa.String(500)),  # path of the red test or the code reference
+    sa.Column("verified_by", sa.String(200), nullable=False),
+    sa.Column("impact_from", sa.SmallInteger),
+    sa.Column("impact_to", sa.SmallInteger),
+    sa.Column("reachability_from", sa.String(1)),
+    sa.Column("reachability_to", sa.String(1)),
+    sa.Column("evidence_from", sa.SmallInteger),
+    sa.Column("evidence_to", sa.SmallInteger),
+    sa.Column("change_reason", sa.Text),
+    sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
+    sa.Column("deleted_at", sa.DateTime),
+    *_provenance_columns(),
+)
+
+# §2.5 (#1148): one row per (first, trigger_opt, then) pair (D3). Both
+# findings live in the same cycle, first != then, and the moot graph acyclic
+# — checked in code; a row with a soft-deleted endpoint is not live.
+finding_dependencies = sa.Table(
+    "finding_dependencies",
+    metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("cycle_id", sa.Integer, sa.ForeignKey("triage_cycles.id"), nullable=False),
+    sa.Column("first_finding_id", sa.Integer, sa.ForeignKey("findings.id"), nullable=False),
+    sa.Column("trigger_opt", sa.String(4), nullable=False),
+    sa.Column("then_finding_id", sa.Integer, sa.ForeignKey("findings.id"), nullable=False),
+    sa.Column("effect", sa.String(8), nullable=False),  # moot | info
+    sa.Column("why", sa.Text, nullable=False),
+    sa.Column("text", sa.Text, nullable=False),
+    sa.Column("recorded_by", sa.String(200), nullable=False),
     sa.Column("created_at", sa.DateTime, nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
     sa.Column("deleted_at", sa.DateTime),
     *_provenance_columns(),
@@ -733,6 +860,50 @@ sa.Index(
     sqlite_where=finding_reviewers.c.deleted_at.is_(None),
     postgresql_where=finding_reviewers.c.deleted_at.is_(None),
 )
+# Triage lanes §2.1: a label is one voice per role among live rows (one name
+# may be coordinator and counter of a cycle, §9), and a cycle has at most one
+# live coordinator — the guard behind the import's and open_triage's insert.
+sa.Index(
+    "ix_triage_participants_cycle_role_label_live",
+    triage_participants.c.cycle_id,
+    triage_participants.c.role,
+    triage_participants.c.label,
+    unique=True,
+    sqlite_where=triage_participants.c.deleted_at.is_(None),
+    postgresql_where=triage_participants.c.deleted_at.is_(None),
+)
+_LIVE_COORDINATOR = sa.and_(triage_participants.c.role == PARTICIPANT_COORDINATOR,
+                            triage_participants.c.deleted_at.is_(None))
+sa.Index(
+    "ix_triage_participants_coordinator_live",
+    triage_participants.c.cycle_id,
+    unique=True,
+    sqlite_where=_LIVE_COORDINATOR,
+    postgresql_where=_LIVE_COORDINATOR,
+)
+# §2.2: one current revision per (finding, participant).
+_CURRENT_PROPOSAL = sa.and_(finding_proposals.c.deleted_at.is_(None),
+                            finding_proposals.c.superseded_at.is_(None))
+sa.Index(
+    "ix_finding_proposals_current_live",
+    finding_proposals.c.finding_id,
+    finding_proposals.c.participant_id,
+    unique=True,
+    sqlite_where=_CURRENT_PROPOSAL,
+    postgresql_where=_CURRENT_PROPOSAL,
+)
+sa.Index("ix_finding_verifications_finding", finding_verifications.c.finding_id)
+# §2.5: one live row per (first, trigger_opt, then).
+sa.Index(
+    "ix_finding_dependencies_pair_live",
+    finding_dependencies.c.first_finding_id,
+    finding_dependencies.c.trigger_opt,
+    finding_dependencies.c.then_finding_id,
+    unique=True,
+    sqlite_where=finding_dependencies.c.deleted_at.is_(None),
+    postgresql_where=finding_dependencies.c.deleted_at.is_(None),
+)
+sa.Index("ix_finding_dependencies_cycle", finding_dependencies.c.cycle_id)
 
 
 def _set_sqlite_wal(dbapi_connection, _connection_record):
@@ -1138,13 +1309,16 @@ def _create_missing_tables(engine: sa.Engine) -> None:
 
 # K-93 A2: tables of the release-ledger feature — and, by the same reasoning,
 # of the triage ledger (#909: its live-uniqueness indexes are the last guard
-# of cycle code / finding seq / option key / #930 reviewer token) — whose REQUIRED indexes every
+# of cycle code / finding seq / option key / #930 reviewer token / triage
+# lanes participant, current proposal and dependency pair) — whose REQUIRED indexes every
 # bootstrap completes even when the table already exists — SQLite commits
 # CREATE TABLE and CREATE INDEX separately, so a crash in between leaves the
 # table without its unique guard. Tables of older features keep the "no
 # silent retrofit" rule of _create_missing_tables.
 INDEX_HEALED_TABLES = (
     "releases", "triage_cycles", "findings", "finding_options", "finding_reviewers",
+    "triage_participants", "finding_proposals", "finding_verifications",
+    "finding_dependencies",
 )
 
 
@@ -1264,15 +1438,18 @@ RELEASE_LEDGER_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
 
 
 # #909 K-5: decision-origin columns, K-23: the decision writer's
-# provenance, and #930 K-40: the decision text's prefill line, added to
-# `findings` after the ledger first reached development databases. Nullable, no backfill (an undecided finding has none; a decision
-# recorded before them stays unattributed — never a guessed author, never
-# copied from the finding's creation provenance). Healed like
+# provenance, #930 K-40: the decision text's prefill line, and the triage
+# lanes columns (contract 2026-12-09 §2.3), added to `findings` after the
+# ledger first reached development databases. Nullable, no backfill (an undecided finding has none; a decision
+# recorded before them stays unattributed — never a guessed author or
+# basis, never copied from the finding's creation provenance). Healed like
 # RELEASE_LEDGER_COLUMNS.
 TRIAGE_LEDGER_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
     # #991: existing cycles get 'pl' (built from the Polish template).
+    # proposals_imported_at stays NULL here: _import_v1_suggestions sets it.
     "triage_cycles": (
         ("language", "VARCHAR(8) NOT NULL DEFAULT 'pl'"),
+        ("proposals_imported_at", "TIMESTAMP"),
     ),
     "findings": (
         ("decided_by", "VARCHAR(200)"),
@@ -1283,6 +1460,15 @@ TRIAGE_LEDGER_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("decision_actor_source", "VARCHAR(16)"),
         # #930 K-40: the decision text's prefill line (see the column).
         ("decision_text_origin", "TEXT"),
+        ("difference", "TEXT"),
+        ("difference_by", "VARCHAR(200)"),
+        ("exchange_note", "TEXT"),
+        ("same_fix_note", "VARCHAR(300)"),
+        ("spot_check", "BOOLEAN NOT NULL DEFAULT {false}"),
+        ("decision_basis", "VARCHAR(16)"),
+        ("decision_basis_ref", "TEXT"),
+        ("decision_basis_at", "TIMESTAMP"),
+        ("suggested_imported_at", "TIMESTAMP"),
     ),
 }
 
@@ -1353,6 +1539,103 @@ def _heal_triage_not_null(engine: sa.Engine) -> None:
                 f"manually and the next bootstrap applies the constraint.",
                 file=sys.stderr,
             )
+
+
+def _import_v1_suggestions(engine: sa.Engine) -> None:
+    """Triage lanes §9 step 3 — take every live cycle whose
+    proposals_imported_at is NULL over into the participant model.
+
+    Per cycle, in one transaction under its row lock (lock_cycle_row),
+    re-checking the marker after the lock: the coordinator participant
+    (label = created_by) unless one exists; for every live finding with a
+    version 1 suggestion, the counter participant of suggested_by (created
+    on first use — the opener's label too, as a separate counter row) and
+    revision 1 of its proposal dated suggested_at, unless that voice already
+    has a current row on the finding; suggested_imported_at = suggested_at;
+    then the marker. A soft-deleted finding is not part of the cycle, so its
+    suggestion makes no voice. Imported rows carry NULL creation provenance:
+    the client that migrates them did not author them.
+
+    Steady state is one SELECT and no write; a cycle another bootstrap has
+    just taken over is skipped after the lock. A unique-index refusal (a
+    writer that did not take the cycle lock) rolls the cycle back and
+    re-reads it, at most SCHEMA_CREATE_ATTEMPTS times."""
+    pending = (sa.select(triage_cycles.c.id)
+               .where(triage_cycles.c.proposals_imported_at.is_(None),
+                      triage_cycles.c.deleted_at.is_(None))
+               .order_by(triage_cycles.c.id))
+    with engine.connect() as conn:
+        cycle_ids = list(conn.execute(pending).scalars())
+    for cycle_id in cycle_ids:
+        for attempt in range(1, SCHEMA_CREATE_ATTEMPTS + 1):
+            try:
+                with engine.begin() as conn:
+                    _import_cycle_suggestions(conn, cycle_id)
+                break
+            except sa.exc.IntegrityError:
+                if attempt == SCHEMA_CREATE_ATTEMPTS:
+                    raise
+
+
+def _import_cycle_suggestions(conn: sa.Connection, cycle_id: int) -> None:
+    if not lock_cycle_row(conn, cycle_id):
+        return
+    cycle = conn.execute(
+        sa.select(triage_cycles.c.created_by, triage_cycles.c.opened_at,
+                  triage_cycles.c.proposals_imported_at)
+        .where(triage_cycles.c.id == cycle_id)
+    ).one()
+    if cycle.proposals_imported_at is not None:
+        return
+    unattributed = dict.fromkeys(PROVENANCE_COLUMNS)
+
+    def add_participant(label: str, role: str, created_at) -> int:
+        return conn.execute(triage_participants.insert().values(
+            cycle_id=cycle_id, label=label, role=role, created_at=created_at, **unattributed,
+        )).inserted_primary_key[0]
+
+    voices = {
+        (r.role, r.label): r.id for r in conn.execute(
+            sa.select(triage_participants.c.id, triage_participants.c.role,
+                      triage_participants.c.label)
+            .where(triage_participants.c.cycle_id == cycle_id,
+                   triage_participants.c.deleted_at.is_(None)))
+    }
+    if not any(role == PARTICIPANT_COORDINATOR for role, _label in voices):
+        add_participant(cycle.created_by, PARTICIPANT_COORDINATOR, cycle.opened_at)
+
+    suggested = (findings.c.cycle_id == cycle_id, findings.c.deleted_at.is_(None),
+                 findings.c.suggested_at.isnot(None))
+    rows = conn.execute(
+        sa.select(findings.c.id, findings.c.suggested_decision, findings.c.suggested_opt,
+                  findings.c.suggested_note, findings.c.suggested_by, findings.c.suggested_at)
+        .where(*suggested)
+        .order_by(findings.c.suggested_at, findings.c.id)
+    ).all()
+    current = {tuple(r) for r in conn.execute(
+        sa.select(finding_proposals.c.finding_id, finding_proposals.c.participant_id)
+        .where(finding_proposals.c.finding_id.in_([r.id for r in rows]),
+               finding_proposals.c.deleted_at.is_(None),
+               finding_proposals.c.superseded_at.is_(None))
+    )} if rows else set()
+    for row in rows:
+        if row.suggested_decision is None or row.suggested_by is None:
+            continue  # no position to take over
+        key = (PARTICIPANT_COUNTER, row.suggested_by)
+        if key not in voices:
+            voices[key] = add_participant(row.suggested_by, PARTICIPANT_COUNTER, row.suggested_at)
+        if (row.id, voices[key]) in current:
+            continue
+        conn.execute(finding_proposals.insert().values(
+            finding_id=row.id, participant_id=voices[key], decision=row.suggested_decision,
+            opt=row.suggested_opt, note=row.suggested_note, revision=1,
+            created_at=row.suggested_at, **unattributed,
+        ))
+    if rows:
+        conn.execute(findings.update().where(*suggested)
+                     .values(suggested_imported_at=findings.c.suggested_at))
+    conn.execute(triage_cycles.update().where(triage_cycles.c.id == cycle_id)
+                 .values(proposals_imported_at=datetime.now(UTC)))
 
 
 # Commit-trailer preference → its projects column (core.projects reads and
@@ -1466,6 +1749,12 @@ def _apply_schema_updates(engine: sa.Engine) -> None:
     # #909 K-4: origin / finding_type NOT NULL on an existing findings table
     # (PostgreSQL; never a guessed value — see _heal_triage_not_null).
     _heal_triage_not_null(engine)
+
+    # Triage lanes §9 step 3: version 1 proposals → participants and
+    # proposal rows, per cycle not yet taken over (runs after the columns
+    # above exist).
+    if {"triage_cycles", "findings", "triage_participants", "finding_proposals"} <= tables_now:
+        _import_v1_suggestions(engine)
 
     # #222: opt-in changelog enforcement. Add projects.manages_changelog and,
     # on first add, backfill — a project KEEPS enforcement only if it already

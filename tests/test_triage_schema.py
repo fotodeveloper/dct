@@ -33,22 +33,32 @@ from dct.db import (
     SchemaNotReady,
     check_schema_ready,
     create_tables,
+    finding_dependencies,
     finding_options,
+    finding_proposals,
     finding_reviewers,
+    finding_verifications,
     findings,
     lock_cycle_row,
     lock_row,
     metadata,
     projects,
     triage_cycles,
+    triage_participants,
 )
 
-LEDGER = ("triage_cycles", "findings", "finding_options", "finding_reviewers")
+# Creation (FK) order; _drop_ledger drops in reverse.
+LEDGER = ("triage_cycles", "findings", "finding_options", "finding_reviewers",
+          "triage_participants", "finding_proposals", "finding_verifications",
+          "finding_dependencies")
+# The triage-lanes tables (contract 2026-12-09 §2): no updated_at — a row is
+# superseded, withdrawn or soft-deleted, never edited in place.
+LANES_TABLES = ("triage_participants", "finding_proposals", "finding_verifications",
+                "finding_dependencies")
 
 _DDL = re.compile(r"^\s*(ALTER|CREATE|DROP)\b", re.IGNORECASE)
 _DML = re.compile(r"^\s*(INSERT|UPDATE|DELETE)\b", re.IGNORECASE)
-_LEDGER_NAMES = re.compile(
-    r"\b(triage_cycles|findings|finding_options|finding_reviewers)\b", re.IGNORECASE)
+_LEDGER_NAMES = re.compile(rf"\b({'|'.join(LEDGER)})\b", re.IGNORECASE)
 
 # The widths spec #909 §2 names — a frozen copy on purpose: the test proves
 # the schema matches the approved contract, ensure_fits proves it is enforced.
@@ -67,13 +77,26 @@ SPEC_WIDTHS = {
         # creation-provenance block it mirrors.
         "decision_actor_type": 16, "decision_actor_client": 64,
         "decision_session_id": 128, "decision_actor_source": 16,
+        # Triage-lanes contract §2.3.
+        "difference_by": 200, "same_fix_note": 300, "decision_basis": 16,
     },
     "finding_options": {"key": 4},
     # #930 §2a: a canonical reviewer token.
     "finding_reviewers": {"reviewer": 50},
+    # Triage-lanes contract §2.1, §2.2, §2.4, §2.5.
+    "triage_participants": {"label": 200, "role": 16},
+    "finding_proposals": {"decision": 16, "opt": 4, "was_decision": 16, "was_opt": 4},
+    "finding_verifications": {
+        "result": 24, "evidence": 500, "verified_by": 200,
+        "reachability_from": 1, "reachability_to": 1,
+    },
+    "finding_dependencies": {"trigger_opt": 4, "effect": 8, "recorded_by": 200},
 }
 TABLES = {"triage_cycles": triage_cycles, "findings": findings,
-          "finding_options": finding_options, "finding_reviewers": finding_reviewers}
+          "finding_options": finding_options, "finding_reviewers": finding_reviewers,
+          "triage_participants": triage_participants, "finding_proposals": finding_proposals,
+          "finding_verifications": finding_verifications,
+          "finding_dependencies": finding_dependencies}
 # K-23: the decision writer's provenance, column → the creation-provenance
 # column whose type it mirrors.
 DECISION_WRITER = {
@@ -82,6 +105,11 @@ DECISION_WRITER = {
     "decision_session_id": "session_id",
     "decision_actor_source": "source",
 }
+# Triage-lanes contract §2.3: the columns the change adds to `findings`.
+LANES_FINDING_COLUMNS = (
+    "difference", "difference_by", "exchange_note", "same_fix_note", "spot_check",
+    "decision_basis", "decision_basis_ref", "decision_basis_at", "suggested_imported_at",
+)
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -92,8 +120,11 @@ def _project(eng, slug="proj-t") -> int:
 
 
 def _cycle(conn, project_id, code="rev-1") -> int:
+    """A cycle as the current open_triage writes it: its proposals are kept
+    in finding_proposals from the start, so no bootstrap imports it."""
     return conn.execute(triage_cycles.insert().values(
         project_id=project_id, code=code, topic="review of X", created_by="claude-code",
+        proposals_imported_at=datetime.now(UTC),
     )).inserted_primary_key[0]
 
 
@@ -162,8 +193,9 @@ def test_a_fresh_bootstrap_creates_the_ledger_with_provenance_and_soft_delete(en
         for col in (*PROVENANCE_COLUMNS, "created_at", "deleted_at"):
             assert col in cols, f"{name}.{col}"
         # #930 §2a: a reviewer row is written once and only soft-deleted —
-        # the spec gives it no updated_at.
-        assert ("updated_at" in cols) is (name != "finding_reviewers"), name
+        # the spec gives it no updated_at; neither does the lanes contract.
+        assert ("updated_at" in cols) is (
+            name not in ("finding_reviewers", *LANES_TABLES)), name
         assert cols["deleted_at"]["nullable"] is True
 
 
@@ -191,6 +223,14 @@ def test_live_uniqueness_indexes_exist_after_bootstrap(engine):
         "finding_options": {("ix_finding_options_finding_key_live", ("finding_id", "key"))},
         "finding_reviewers": {
             ("ix_finding_reviewers_finding_reviewer_live", ("finding_id", "reviewer"))},
+        "triage_participants": {
+            ("ix_triage_participants_cycle_role_label_live", ("cycle_id", "role", "label")),
+            ("ix_triage_participants_coordinator_live", ("cycle_id",))},
+        "finding_proposals": {
+            ("ix_finding_proposals_current_live", ("finding_id", "participant_id"))},
+        "finding_dependencies": {
+            ("ix_finding_dependencies_pair_live",
+             ("first_finding_id", "trigger_opt", "then_finding_id"))},
     }
     for name, wanted in expected.items():
         unique = {(ix["name"], tuple(ix["column_names"]))
@@ -378,7 +418,8 @@ def _recreate_ledger_before_k4_k5(engine) -> None:
             table.to_metadata(old)
     columns = []
     later = {name for name, _ddl in TRIAGE_LEDGER_COLUMNS["findings"]}
-    assert later == {"decided_by", "decision_source", *DECISION_WRITER, "decision_text_origin"}
+    assert later == {"decided_by", "decision_source", *DECISION_WRITER, "decision_text_origin",
+                     *LANES_FINDING_COLUMNS}
     for column in findings.columns:
         if column.name in later:
             continue
@@ -797,4 +838,152 @@ def test_a_cycle_table_without_its_language_gains_it_once_then_stays_quiet(engin
     with engine.connect() as conn:
         rows = dict(conn.execute(sa.select(triage_cycles.c.id, triage_cycles.c.language)).all())
     assert rows == {old: "pl", live: "pl"}  # soft-deleted rows included
+    _assert_quiet_bootstraps(engine, capsys)
+
+
+# ── triage lanes (contract 2026-12-09 §2) ────────────────────────────────────
+
+
+def _participant(conn, cycle_id, label="Codex", role="counter") -> int:
+    return conn.execute(triage_participants.insert().values(
+        cycle_id=cycle_id, label=label, role=role,
+    )).inserted_primary_key[0]
+
+
+def _proposal(conn, finding_id, participant_id, revision=1, **extra) -> int:
+    return conn.execute(finding_proposals.insert().values(
+        finding_id=finding_id, participant_id=participant_id, decision="fix",
+        revision=revision, **extra,
+    )).inserted_primary_key[0]
+
+
+def _dependency(conn, cycle_id, first, then, opt="a") -> int:
+    return conn.execute(finding_dependencies.insert().values(
+        cycle_id=cycle_id, first_finding_id=first, trigger_opt=opt, then_finding_id=then,
+        effect="moot", why="decided by the first", text="moot now", recorded_by="claude-code",
+    )).inserted_primary_key[0]
+
+
+def test_the_lanes_tables_are_healed_provenance_ledgers_referencing_the_cycle():
+    for name in LANES_TABLES:
+        assert name in PROVENANCE_TABLES and name in INDEX_HEALED_TABLES, name
+
+    def targets(column):
+        return {fk.column.table.name for fk in column.foreign_keys}
+
+    assert targets(triage_participants.c.cycle_id) == {"triage_cycles"}
+    assert targets(finding_proposals.c.finding_id) == {"findings"}
+    assert targets(finding_proposals.c.participant_id) == {"triage_participants"}
+    assert targets(finding_verifications.c.finding_id) == {"findings"}
+    assert targets(finding_dependencies.c.cycle_id) == {"triage_cycles"}
+    assert targets(finding_dependencies.c.first_finding_id) == {"findings"}
+    assert targets(finding_dependencies.c.then_finding_id) == {"findings"}
+
+
+def test_a_new_finding_and_cycle_carry_none_of_the_lanes_state(engine):
+    pid = _project(engine)
+    with engine.begin() as conn:
+        cid = conn.execute(triage_cycles.insert().values(
+            project_id=pid, code="rev-1", topic="t", created_by="claude-code",
+        )).inserted_primary_key[0]
+        fid = _finding(conn, cid)
+        cycle = conn.execute(sa.select(triage_cycles).where(triage_cycles.c.id == cid)).one()
+        finding = conn.execute(sa.select(findings).where(findings.c.id == fid)).one()
+    assert cycle.proposals_imported_at is None
+    assert finding.spot_check is False
+    assert all(getattr(finding, c) is None for c in LANES_FINDING_COLUMNS if c != "spot_check")
+
+
+def test_a_label_is_one_voice_per_role_and_a_cycle_has_one_live_coordinator(engine):
+    pid = _project(engine)
+    with engine.begin() as conn:
+        cid, other = _cycle(conn, pid, "rev-1"), _cycle(conn, pid, "rev-2")
+        coordinator = _participant(conn, cid, "claude-code", "coordinator")
+        # §2.1 / §9: one name may be coordinator and counter of one cycle.
+        _participant(conn, cid, "claude-code", "counter")
+        codex = _participant(conn, cid, "Codex")
+        _participant(conn, other, "Codex")
+        _participant(conn, other, "claude-code", "coordinator")
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        _participant(conn, cid, "Codex")
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        _participant(conn, cid, "someone-else", "coordinator")
+    with engine.begin() as conn:  # a withdrawn voice keeps its label taken
+        conn.execute(triage_participants.update().where(triage_participants.c.id == codex)
+                     .values(withdrawn_at=datetime.now(UTC), withdrawn_reason="left"))
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        _participant(conn, cid, "Codex")
+    with engine.begin() as conn:  # soft-deleted rows free both slots
+        _soft_delete(conn, triage_participants, codex)
+        _soft_delete(conn, triage_participants, coordinator)
+        _participant(conn, cid, "Codex")
+        _participant(conn, cid, "someone-else", "coordinator")
+
+
+def test_a_participant_has_one_current_proposal_per_finding(engine):
+    pid = _project(engine)
+    with engine.begin() as conn:
+        cid = _cycle(conn, pid)
+        f1, f2 = _finding(conn, cid, seq=1), _finding(conn, cid, seq=2)
+        codex, other = _participant(conn, cid, "Codex"), _participant(conn, cid, "Gemini")
+        first = _proposal(conn, f1, codex)
+        _proposal(conn, f1, other)
+        _proposal(conn, f2, codex)
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        _proposal(conn, f1, codex, revision=2)
+    with engine.begin() as conn:  # a superseded revision is history, not current
+        conn.execute(finding_proposals.update().where(finding_proposals.c.id == first)
+                     .values(superseded_at=datetime.now(UTC)))
+        second = _proposal(conn, f1, codex, revision=2, reason="after the exchange",
+                           was_decision="fix")
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        _proposal(conn, f1, codex, revision=3)
+    with engine.begin() as conn:
+        _soft_delete(conn, finding_proposals, second)
+        _proposal(conn, f1, codex, revision=3)
+
+
+def test_a_dependency_pair_is_unique_among_live_rows(engine):
+    pid = _project(engine)
+    with engine.begin() as conn:
+        cid = _cycle(conn, pid)
+        f1, f2, f3 = (_finding(conn, cid, seq=n) for n in (1, 2, 3))
+        first = _dependency(conn, cid, f1, f2)
+        _dependency(conn, cid, f1, f2, opt="b")  # another trigger of the same pair
+        _dependency(conn, cid, f1, f3)  # D3: several dependents of one variant
+        _dependency(conn, cid, f3, f2)  # D3: several sources of one dependent
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+        _dependency(conn, cid, f1, f2)
+    with engine.begin() as conn:
+        _soft_delete(conn, finding_dependencies, first)
+        _dependency(conn, cid, f1, f2)
+
+
+def test_verifications_append_several_rows_per_finding(engine):
+    pid = _project(engine)
+    with engine.begin() as conn:
+        fid = _finding(conn, _cycle(conn, pid))
+        for result in ("not_reproduced", "reproduced"):
+            conn.execute(finding_verifications.insert().values(
+                finding_id=fid, result=result, text="ran the test", verified_by="claude-code",
+                impact_from=2, impact_to=3, change_reason="data loss proven"))
+        count = conn.execute(sa.select(sa.func.count()).select_from(finding_verifications)
+                             .where(finding_verifications.c.finding_id == fid)).scalar_one()
+    assert count == 2
+
+
+@pytest.mark.parametrize("table,index", [
+    ("triage_participants", "ix_triage_participants_cycle_role_label_live"),
+    ("triage_participants", "ix_triage_participants_coordinator_live"),
+    ("finding_proposals", "ix_finding_proposals_current_live"),
+    ("finding_verifications", "ix_finding_verifications_finding"),
+    ("finding_dependencies", "ix_finding_dependencies_pair_live"),
+    ("finding_dependencies", "ix_finding_dependencies_cycle"),
+])
+def test_a_lanes_table_missing_an_index_is_healed(engine, capsys, table, index):
+    with engine.begin() as conn:
+        conn.execute(sa.text(f"DROP INDEX {index}"))
+    create_tables(engine)
+    assert index in {ix["name"] for ix in sa.inspect(engine).get_indexes(table)}
+    capsys.readouterr()
     _assert_quiet_bootstraps(engine, capsys)
