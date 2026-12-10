@@ -160,6 +160,49 @@ def _bootstrap_concurrently(engines) -> list[BaseException | None]:
         return [f.result(timeout=60) for f in [pool.submit(run, e) for e in engines]]
 
 
+def test_a_bootstrap_that_loses_the_race_at_every_missing_object_still_succeeds(two_engines):
+    """Several tables are missing and another bootstrap creates each table,
+    and then each of its indexes, in the window between this one's existence
+    check and its own CREATE. Every lost race is its own conflict: more
+    missing tables (or indexes of one table) than SCHEMA_CREATE_ATTEMPTS must
+    not turn into an "already exists" failure."""
+    slow, fast = two_engines
+    missing = [t for t in reversed(db.metadata.sorted_tables)
+               if t.name in {"finding_dependencies", "finding_verifications",
+                             "finding_proposals", "triage_participants"}]
+    assert len(missing) > db.SCHEMA_CREATE_ATTEMPTS, "precondition: more tables than attempts"
+    with slow.begin() as conn:
+        for table in missing:
+            conn.execute(sa.schema.DropTable(table))
+    tables = {t.name: t for t in missing}
+    indexes = {ix.name: ix for t in missing for ix in t.indexes}
+    overtaken: list[str] = []
+
+    def overtake(conn, cursor, statement, parameters, context, executemany):
+        created = re.match(r"\s*CREATE (?:UNIQUE )?(TABLE|INDEX) (\w+)", statement)
+        if not created or created.group(2) in overtaken:
+            return
+        kind, name = created.groups()
+        ddl = (sa.schema.CreateTable(tables[name]) if kind == "TABLE" and name in tables
+               else sa.schema.CreateIndex(indexes[name]) if kind == "INDEX" and name in indexes
+               else None)
+        if ddl is not None:
+            overtaken.append(name)
+            with fast.begin() as other:
+                other.execute(ddl)
+
+    event.listen(slow, "before_cursor_execute", overtake)
+
+    create_tables(slow)
+
+    assert sorted(overtaken) == sorted([*tables, *indexes]), "precondition: every object raced"
+    inspector = sa.inspect(slow)
+    for table in missing:
+        assert inspector.has_table(table.name)
+        present = {ix["name"] for ix in inspector.get_indexes(table.name)}
+        assert {ix.name for ix in table.indexes} <= present
+
+
 def test_two_concurrent_bootstraps_both_add_the_column_once(two_engines):
     first, _ = two_engines
     create_project(first, slug="proj-a", name="Project A", path="/tmp/proj-a")

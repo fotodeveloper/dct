@@ -1264,8 +1264,8 @@ def create_tables(engine: sa.Engine) -> None:
     _apply_schema_updates(engine)
 
 
-# Bounded attempts for the concurrent-creation race (K-59): each retry
-# follows a conflict another bootstrap caused by creating the same object.
+# Bounded attempts per table for the concurrent-creation race (K-59): each
+# retry follows a conflict another bootstrap caused by creating the same object.
 SCHEMA_CREATE_ATTEMPTS = 3
 
 # PostgreSQL: duplicate_table (42P07 — tables AND indexes, "relation already
@@ -1320,21 +1320,24 @@ def _create_missing_tables(engine: sa.Engine) -> None:
     _heal_required_indexes
     completes on every bootstrap. A concurrent-creation conflict (duplicate table / index /
     relation, see _is_concurrent_creation_conflict) rolls the attempt back
-    and re-checks the whole set; any other error propagates; at most
-    SCHEMA_CREATE_ATTEMPTS attempts. No missing table → no DDL at all.
+    and re-checks THAT table; any other error propagates. Attempts are
+    counted per table and cover a conflict at each of its objects (the table
+    and every index), so neither the number of missing tables nor of their
+    indexes uses them up. No missing table → no DDL at all.
     """
     existing = set(sa.inspect(engine).get_table_names())
     pending = [table for table in metadata.sorted_tables if table.name not in existing]
-    for attempt in range(1, SCHEMA_CREATE_ATTEMPTS + 1):
-        if not pending:
-            break
-        try:
-            for table in pending:  # FK order
+    for table in pending:  # FK order
+        # Every conflict means one more object of this table exists now, so
+        # its object count bounds the conflicts another bootstrap can cause.
+        attempts = max(SCHEMA_CREATE_ATTEMPTS, len(table.indexes) + 2)
+        for attempt in range(1, attempts + 1):
+            try:
                 _create_table_objects(engine, table)
-            break
-        except sa.exc.DBAPIError as exc:
-            if attempt == SCHEMA_CREATE_ATTEMPTS or not _is_concurrent_creation_conflict(engine, exc):
-                raise
+                break
+            except sa.exc.DBAPIError as exc:
+                if attempt == attempts or not _is_concurrent_creation_conflict(engine, exc):
+                    raise
     _heal_required_indexes(engine, existing)
 
 
