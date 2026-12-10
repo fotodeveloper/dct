@@ -249,7 +249,7 @@ mistyped id; it is not an authorisation boundary.
 
 | Tool | Purpose |
 |---|---|
-| `open_triage` | Open a cycle (`code`, `topic`, `created_by`; optional `scope`, `base_commit`, `artifact_url`, `rubric_version` = 2, range 1..32767, `language` — the page language of the cycle, a code of dct's triage string table: empty = `[triage] language` of `dct.toml`, else `en`; fixed for the cycle's page, rebuilds and accepted-proposal prefix, an unknown code refused naming the shipped ones). `created_by` also becomes the cycle's coordinator participant. A duplicate live code in the project is refused. |
+| `open_triage` | Open a cycle (`code`, `topic` — a short name of a few words: the page title and the first line of the decision text; the detail goes in `scope` —, `created_by`; optional `scope`, `base_commit`, `artifact_url`, `rubric_version` = 2, range 1..32767, `language` — the page language of the cycle, a code of dct's triage string table: empty = `[triage] language` of `dct.toml`, else `en`; fixed for the cycle's page, rebuilds and accepted-proposal prefix, an unknown code refused naming the shipped ones). `created_by` also becomes the cycle's coordinator participant. A duplicate live code in the project is refused. |
 | `record_findings` | Record a JSON array of findings in an open cycle, atomically — the reviewer §2 shape or an exported card as it is (`id` 'K-n' → seq, flags at the top level, the derived card keys ignored; a NEW finding, decisions never imported). `seq` (1..2147483647) defaults to the next free one. `src` / `source` is the reviewer as free text (stored as `findings.reviewer`); optional `reviewers` = a non-empty list of canonical reviewer tokens (`[a-z0-9][a-z0-9:._-]*`, lowercased, no duplicates) that `reviewer_precision` counts. Refused as a whole on an unknown key, a field under both spellings, a bad enum, a missing `title` / `fp` / `src` / S / O / E / K / `origin` / `type`, two recommended options, a duplicate option key or seq, an exhausted auto seq, a fingerprint whose normal form outgrows 500 chars. |
 | `suggest_findings` | One participant's positions as a JSON object keyed by `K-n`: `{dec, opt, note, reason}`; never touches the decision. `by` = the participant's label (≤ 200 chars, matched exactly); `role` = `counter` (default — found by label or created by its first proposal; refused under the coordinator's label and under a withdrawn label) or `coordinator` (revises the baseline, under the cycle's coordinator label only). Per finding: no current row → revision 1; the same position and note on a row that is not stale → unchanged (an idempotent retry, listed in `unchanged`); the same position on a stale row → a new revision; a different `dec` / `opt` → a new revision with `reason` required (also on the coordinator's first row); only the note differs → a new revision. Another label never overwrites a participant's rows. |
 | `withdraw_participant` | Withdraw a counter participant (`by`, `reason` required): no longer a voice, its rows stay as history, its label stays taken. The coordinator, an unknown label and one already withdrawn are refused. |
@@ -257,7 +257,7 @@ mistyped id; it is not an authorisation boundary.
 | `set_dependencies` | FULL REPLACE of the cycle's dependency set (`[]` clears it): `[{first, opt, then: ["K-n"…], effect: moot \| info, why, text}]`, one pair per `then`. A `moot` pair acts while `first`'s selected variant is `opt` and `first` is undecided or decided fix / verify. Refused: a finding not live in the cycle, first = then, an option that is not `first`'s, a pair listed twice, a loop of moot pairs (named). Identical live pairs are kept; a finding whose automatic note rests only on removed pairs returns to undecided (`auto_reverted`). |
 | `annotate_findings` | The coordinator's annotations `{"K-n": {difference, exchange, same_fix, spot}}`: a text key `""` clears it, an omitted key is unchanged; `difference` stores its author `by`; `same_fix` ≤ 300 chars; at most one spot check per cycle (clear the other one in the same call). |
 | `decide_findings` | The owner's decisions as a JSON object keyed by `K-n`: `dec` fix / verify / backlog / reject / note / discuss, `opt` an option key of that finding, `note` verbatim; basis `own`. `decided_by` (the person who decided) and `decision_source` (where the owner's words are recorded, e.g. `owner paste 2026-10-13`) are required — an audit record, not authentication; an agent writes here only from the owner's own text, its proposals go to `suggest_findings`. Overwrites while the cycle is open (all three stamps refreshed, together with the writing client's provenance `decision_actor_type` / `decision_actor_client` / `decision_session_id` / `decision_actor_source`, reset as a set on every overwrite); `reject` / `note` are refused while the promoted item is open; a decision that makes the source of an automatic note stop acting returns the noted finding to undecided (`auto_reverted`); returns the still-undecided seqs. |
-| `decide_findings_from_text` | The owner's pasted page text verbatim: an optional `Triage …:` header, starting-point line (`Starting point:` / `Punkt wyjścia:`) and — on a version 2 page — page line (`Page: v2 <digest>` / `Strona: v2 …`), then one `K-<n>: <label>[ · variant (<k>)][ [annotation]…][ · notes: <note>]` line per card — the words of any language of dct's triage string table (`variant` / `wariant`, `notes` / `uwagi`, labels such as `Fix now` / `Fix teraz`) or `fix` / `verify` / `backlog` / `reject` / `note` / `discuss`. Parsed before anything is written (an error names the line), then written in one transaction like `decide_findings`; only the decided cards change. A no-decision line (`— (no decision)` / `— (brak decyzji)`) with an empty note is skipped (state unchanged, listed in `skipped`); with a note it refuses the whole text. The starting-point line is stored verbatim as `decision_text_origin` of every finding the text decides (a later decision without one resets it). Version 1 text (no page line): annotations are display only, basis unknown. Version 2 text: refused unless the page digest equals the cycle's current digest (decisions are outside it, so a second partial paste of one page stays valid); `[accepted]` / `[przyjęta]` must equal one of the finding's positions (basis `accepted`); `[auto K-a (k), …]` / `[automatycznie …]` must be decided note and name exactly the acting moot sources (basis `auto`), and is never applied over an answer the ledger holds with another basis (`auto_skipped`); every other decided line gets basis `own`. Returns `decide_findings`' ack plus `parsed`, `skipped`, `auto_skipped`. |
+| `decide_findings_from_text` | The owner's pasted page text verbatim: an optional `Triage …:` header, starting-point line (`Starting point:` / `Punkt wyjścia:`) and — on a version 2 page — page line (`Page: v2 <digest>` / `Strona: v2 …`), then one `K-<n>: <label>[ · variant (<k>)][ [annotation]…][ · notes: <note>]` line per card — the words of any language of dct's triage string table (`variant` / `wariant`, `notes` / `uwagi`, labels such as `Fix now` / `Fix teraz`) or `fix` / `verify` / `backlog` / `reject` / `note` / `discuss`. Parsed before anything is written (an error names the line), then written in one transaction like `decide_findings`; only the decided cards change. A no-decision line (`— (no decision)` / `— (brak decyzji)`) with an empty note is skipped (state unchanged, listed in `skipped`); with a note it refuses the whole text. A text from a layout preview (its header starts with `[layout preview]` / `[podgląd układu]`, `dct triage page --preview`) is refused as a whole, naming the preview. The starting-point line is stored verbatim as `decision_text_origin` of every finding the text decides (a later decision without one resets it). Version 1 text (no page line): annotations are display only, basis unknown. Version 2 text: refused unless the page digest equals the cycle's current digest (decisions are outside it, so a second partial paste of one page stays valid); `[accepted]` / `[przyjęta]` must equal one of the finding's positions (basis `accepted`); `[auto K-a (k), …]` / `[automatycznie …]` must be decided note and name exactly the acting moot sources (basis `auto`), and is never applied over an answer the ledger holds with another basis (`auto_skipped`); every other decided line gets basis `own`. Returns `decide_findings`' ack plus `parsed`, `skipped`, `auto_skipped`. |
 | `accept_suggestions` | The owner accepts the AGREED positions as final: every agreed finding gets that position with basis `accepted` and the note = the accepted-proposal prefix in the cycle's language naming every voice holding it (`[accepted proposal <labels>]`, `[zaakceptowana propozycja <labels>]`), then each proposer's note as `<label>: <note>`. `expected_digest` (the export digest of the PUBLISHED page — the one `dct triage page` printed, never a fresh one) is required; `expected_by` is an optional check that the cycle has exactly that one counter voice. Every other finding is listed once: `incomplete` (not every counter voice answered) or `not_agreed` (several positions) — the owner decides those by hand. Refused when the digest differs, nothing is agreed, the counter voices are not `expected_by`, or an agreed finding is already decided unless `overwrite=true`. |
 | `update_triage` | Set the open cycle's page link `artifact_url` after the first publish (`"__clear__"` clears it; `""` = nothing to update, an error). |
 | `close_triage` | Close the cycle with `source` (where the answers are recorded) and optional `notes`; refused while no finding holds an owner answer (a decision whose basis is neither `auto` nor `left_open`; one of unknown basis counts). Every finding still undecided is recorded as `discuss`, no note, basis `left_open`, `decided_by` "owner" (`left_open` in the ack). Returns the closed record: `closed.answers[K-n]` is `{dec, opt, note}` plus `origin` only when the decision came from a prefilled paste, `basis` only when known, and `accepted` (the labels of the accepted voices) or `auto` (`["K-a (k)"…]`, the sources of an automatic note). |
@@ -277,7 +277,7 @@ match no template since the page data moved into one JSON block (#931).
 
 The page itself is built by `dct triage page (<cycle-code> | --cycle-id N)
 [--project <slug>] [--template <path>] --out <file> [--topic …] [--context …]
-[--lede …] [--plain <file>] [--force]` (read-only on the database; no MCP
+[--lede …] [--plain <file>] [--force] [--preview]` (read-only on the database; no MCP
 tool — a whole HTML page is not an MCP payload). It prints `<out>: <n> cards,
 closed=<yes|no>, digest=<hex>`: the digest of the very export the page holds,
 the one `accept` and the page's version 2 decision text are checked against.
@@ -286,10 +286,10 @@ An empty `--out` is refused before anything is read. The template comes from
 ships (`dct/assets/triage-page.html`, #991). The page data travels in ONE
 element of the template, `<script type="application/json"
 id="triage-data">…</script>`, holding `{meta, storageKey, strings, rubric,
-version, cards, participants, proposals, dependencies, closed, digest}` (plus
-the version 1 `suggested` view the shipped page reads until it is ported to the
-lane layout), serialised by `page_constants_json` so no value can close the
-element; the page reads it with `JSON.parse`. A template without that block,
+version, cards, participants, proposals, dependencies, decided, closed, digest,
+lanes, legacy_writes, preview}` (never the export's version 1 `suggested`
+view: the page reads `proposals`), serialised by `page_constants_json` so no
+value can close the element; the page reads it with `JSON.parse`. A template without that block,
 or one that still declares `const CARDS` / `CLOSED` / `SUGGESTED` / `STRINGS`
 for the build to fill, is refused naming the block. Every visible text and
 every word of the decision text come from the string table
@@ -307,7 +307,9 @@ built from, byte for byte what `dct triage export` prints, for consultation
 without the HTML — and `cards-blind.json` — the blind projection, byte for
 byte what `dct triage export --blind` prints, the counter-model's input; it
 prints `<dir>/cards.json: cards export, <n> cards` and `<dir>/cards-blind.json:
-blind export, <n> cards`. The blind projection is a second read of the cycle.
+blind export, <n> cards`. The page, `cards.json` and `cards-blind.json` come
+from ONE read of the cycle (`export_triage_pair`), so the counter-model's input
+never describes another state of the cycle than the page.
 `--plain <file>` (#988) adds the plain-language layer: the JSON file `{by,
 date, cards: {"K-n": {title, problem, was, fix, opts: {<key>: text}, codex,
 amends}}}` is validated against the same export (`validate_plain_layer`: only
@@ -321,6 +323,21 @@ or the digest. Every target (page, `cards.json`, `cards-blind.json`,
 rule; `--out` may not be named `cards.json`, `cards-blind.json` or
 `plain.json` (one page per directory), and no target may be the template or
 the `--plain` source.
+
+`--preview` (#1150) builds the layout preview of any cycle, open or closed, as
+if it were open: `closed` is null in the data block while the cards,
+participants, proposals, verifications, dependencies and digest stay as
+exported, and `preview` is true. The preview keeps its browser draft under a
+storage key of its own (`…-c<cycle id>-preview-v1`), so it never shares state
+with the cycle's real page; its status line says, in the cycle's language,
+that it records nothing; and its decision text starts the header line with
+`[layout preview]` / `[podgląd układu]`, which `decide_findings_from_text` and
+`dct triage decide` refuse as a whole, naming the preview. It writes the page
+(and `plain.json` with `--plain`) — never `cards.json` or `cards-blind.json`,
+which belong to a published page — a directory `--out` gets `<safe
+code>-preview.html` (never the real page's name), the `--force` rule is the
+same, and it prints `<out>: layout preview, <n> cards, cycle closed=<yes|no>,
+records nothing` (no digest: nothing is ever checked against a preview).
 
 The owner's answers can also be recorded from a shell: `dct triage decide …
 --from-text <file|-> --decided-by <who> --source <where>`, `dct triage accept

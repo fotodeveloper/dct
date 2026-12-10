@@ -2794,11 +2794,12 @@ _TRIAGE_BLIND_FILENAME = "cards-blind.json"
 _UNSAFE_FILENAME_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
-def _triage_page_filename(code: str) -> str:
-    """`<safe code>.html` — the file name `dct triage page` uses when --out
-    names a directory."""
-    stem = _UNSAFE_FILENAME_CHARS.sub("-", code).lstrip(".")
-    return f"{stem or 'triage'}.html"
+def _triage_page_filename(code: str, preview: bool = False) -> str:
+    """`<safe code>.html` (`<safe code>-preview.html` for a layout preview,
+    never the real page's name) — the file name `dct triage page` uses when
+    --out names a directory."""
+    stem = _UNSAFE_FILENAME_CHARS.sub("-", code).lstrip(".") or "triage"
+    return f"{stem}-preview.html" if preview else f"{stem}.html"
 
 
 def _triage_template_path(args) -> Path:
@@ -2815,15 +2816,15 @@ def _triage_template_path(args) -> Path:
 
 
 def _triage_page_target(out_arg: str, code: str, template: Path, force: bool,
-                        plain: Path | None = None) -> Path:
-    """The file `dct triage page` writes. A directory → `<dir>/<safe code>.html`.
-    Refused: a missing parent directory (never created), the template itself
+                        plain: Path | None = None, preview: bool = False) -> Path:
+    """The file `dct triage page` writes. A directory → `<dir>/<safe
+    code>.html` (`…-preview.html` with `preview`). Refused: a missing parent directory (never created), the template itself
     (also through a symlink), the --plain source, a companion file's name,
     an existing path (a symlink too, even a dangling one) without --force,
     a directory at the target."""
     out = Path(out_arg).expanduser()
     if out.is_dir():
-        out = out / _triage_page_filename(code)
+        out = out / _triage_page_filename(code, preview)
     if not out.parent.is_dir():
         raise ValueError(f"{out.parent}: no such directory — create it first (--out is "
                          "never given missing parents)")
@@ -2929,12 +2930,13 @@ def _read_plain_file(path: Path) -> str:
 
 
 def cmd_triage_page(args):
-    """`dct triage page (<code> | --cycle-id N) --out <file>` — build a
-    cycle's triage page from its export (#930 §3; read-only on the database).
+    """`dct triage page (<code> | --cycle-id N) --out <file> [--preview]` —
+    build a cycle's triage page from its export (#930 §3; read-only on the
+    database).
 
     The template comes from --template, else [triage] template in dct.toml
     (else the template dct ships, #991). The page is built in memory by build_triage_page
-    (dct/workflows/triage_page.py) from export_triage only; nothing is written
+    (dct/workflows/triage_page.py) from the export only; nothing is written
     unless the build succeeds, and an existing --out is replaced only with
     --force (atomically). --out naming a directory writes
     `<dir>/<safe code>.html`; an empty --out is refused before anything is
@@ -2953,13 +2955,22 @@ def cmd_triage_page(args):
     (#988) plain.json — the plain-language layer, validated against the same
     export (validate_plain_layer) and copied byte for byte (`<dir>/plain.json:
     plain layer, <n> cards`; a source that already is that file is
-    validated, not rewritten).
+    validated, not rewritten). The page and both exports come from ONE read
+    of the cycle (export_triage_pair).
+
+    --preview (#1150) builds the layout preview of any cycle, open or
+    closed, as if it were open (build_triage_page(preview=True): its own
+    storage key, a "records nothing" status line, a decision text dct
+    refuses). It writes the page and, with --plain, plain.json — never
+    cards.json or cards-blind.json, which belong to a published page — and
+    a directory --out gets `<safe code>-preview.html`. Prints `<out>: layout
+    preview, <n> cards, cycle closed=<yes|no>, records nothing` (no digest:
+    nothing is ever checked against a preview).
 
     Every target (page, cards.json, cards-blind.json, plain.json) is checked
     before the first write under the page's --force rule; --out may not take
     a companion file's name, and no target may be the template or the
-    --plain source. The blind export is a second read of the cycle (the
-    workflow returns one projection per call).
+    --plain source.
     """
     _require_one_triage_selector(args)
     if not args.out.strip():
@@ -2975,7 +2986,7 @@ def cmd_triage_page(args):
         print(f"✗ Error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    from dct.workflows.triage import export_triage
+    from dct.workflows.triage import export_triage, export_triage_pair
     from dct.workflows.triage_page import (
         PLAIN_FILENAME,
         build_triage_page,
@@ -2983,34 +2994,43 @@ def cmd_triage_page(args):
     )
 
     engine = _get_readonly_engine()
-    plain_out = plain_cards = None
+    plain_out = plain_cards = cards_out = blind_out = blind = None
     inputs = (template_path,) if plain_path is None else (template_path, plain_path)
     try:
         cycle, project = _triage_cycle_ref(args, engine)
-        export = export_triage(engine, cycle, project=project)
-        blind = export_triage(engine, cycle, project=project, blind=True)
+        if args.preview:
+            export = export_triage(engine, cycle, project=project)
+        else:
+            pair = export_triage_pair(engine, cycle, project=project)
+            export, blind = pair["export"], pair["blind"]
         out = _triage_page_target(args.out, export["cycle"]["code"], template_path, args.force,
-                                  plain_path)
+                                  plain_path, args.preview)
         page = build_triage_page(export, template_text, topic=args.topic,
-                                 context=args.context, lede=args.lede)
-        cards_out = _triage_companion_target(out, _TRIAGE_CARDS_FILENAME, args.force, inputs)
-        blind_out = _triage_companion_target(out, _TRIAGE_BLIND_FILENAME, args.force, inputs)
+                                 context=args.context, lede=args.lede, preview=args.preview)
+        if not args.preview:
+            cards_out = _triage_companion_target(out, _TRIAGE_CARDS_FILENAME, args.force, inputs)
+            blind_out = _triage_companion_target(out, _TRIAGE_BLIND_FILENAME, args.force, inputs)
         if plain_path is not None:
             plain_cards = validate_plain_layer(plain_text, export)
             plain_out = _triage_companion_target(out, PLAIN_FILENAME, args.force,
                                                  (template_path,), source=plain_path)
         _write_new_file(out, page, args.force)
-        _write_new_file(cards_out, _triage_export_json(export), args.force)
-        _write_new_file(blind_out, _triage_export_json(blind), args.force)
+        if cards_out is not None:
+            _write_new_file(cards_out, _triage_export_json(export), args.force)
+            _write_new_file(blind_out, _triage_export_json(blind), args.force)
         if plain_out is not None and plain_out.resolve() != plain_path.resolve():
             _write_new_file(plain_out, plain_text, args.force)
     except Exception as e:
         print(f"✗ Error: {e}", file=sys.stderr)
         sys.exit(1)
-    print(f"{out}: {len(export['cards'])} cards, "
-          f"closed={'yes' if export['closed'] else 'no'}, digest={export['digest']}")
-    print(f"{cards_out}: cards export, {len(export['cards'])} cards")
-    print(f"{blind_out}: blind export, {len(blind['cards'])} cards")
+    closed = "yes" if export["closed"] else "no"
+    if args.preview:
+        print(f"{out}: layout preview, {len(export['cards'])} cards, cycle closed={closed}, "
+              "records nothing")
+    else:
+        print(f"{out}: {len(export['cards'])} cards, closed={closed}, digest={export['digest']}")
+        print(f"{cards_out}: cards export, {len(export['cards'])} cards")
+        print(f"{blind_out}: blind export, {len(blind['cards'])} cards")
     if plain_out is not None:
         print(f"{plain_out}: plain layer, {plain_cards} cards")
 
@@ -4601,6 +4621,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr_page.add_argument("--force", action="store_true",
                            help="Replace an existing --out file (and cards.json, "
                                 "cards-blind.json, plain.json beside it)")
+    p_tr_page.add_argument("--preview", action="store_true",
+                           help="Layout preview of any cycle, open or closed, as if it were "
+                                "open: its own browser storage, records nothing, its decision "
+                                "text is refused; no cards.json / cards-blind.json; a directory "
+                                "--out gets <safe code>-preview.html")
 
     p_tr_record = p_triage_sub.add_parser(
         "record", help="Record review findings from a JSON file (record_findings, atomically)")

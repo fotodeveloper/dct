@@ -157,7 +157,8 @@ dct/workflows/triage.py  — [one impl] Triage findings ledger (#909, triage
                            recurrence by normalised fingerprint, reviewer
                            precision; cycle_snapshot() is the one read of a
                            cycle behind the version 2 export (export_triage,
-                           also its blind projection) and every check made
+                           also its blind projection; export_triage_pair
+                           returns both from one read) and every check made
                            under the cycle lock — its export's `digest`
                            (triage_derive.triage_digest) is what
                            accept_suggestions and a version 2 decision text
@@ -207,12 +208,12 @@ dct/workflows/triage_page.py — Triage page builder (#930, #931, no DB):
                            id="triage-data">` block with page_constants_json
                            of {meta, storageKey, strings, rubric, version,
                            cards, participants, proposals, dependencies,
-                           closed, digest} (and the version 1 `suggested`
-                           view the shipped page still reads) — no value can
-                           close the element, and the page reads it with
-                           JSON.parse — and fills the metadata placeholders
-                           of the ORIGINAL template, outside every script,
-                           once and HTML-escaped; inserted ledger text is
+                           decided, closed, digest, lanes, legacy_writes,
+                           preview} — no value can close the element, and
+                           the page reads it with JSON.parse — and fills the
+                           metadata placeholders of the ORIGINAL template,
+                           outside every script, once and HTML-escaped;
+                           inserted ledger text is
                            never re-scanned. A template without the block,
                            with several, or still declaring `const CARDS` /
                            `CLOSED` / `SUGGESTED` / `STRINGS` for the build to
@@ -222,10 +223,14 @@ dct/workflows/triage_page.py — Triage page builder (#930, #931, no DB):
                            (the immutable id last, so the key is injective;
                            drafts kept under the earlier key order are not
                            migrated — ledger decisions and proposals are
-                           unaffected). Used by `dct triage page`, which also
-                           writes cards.json (the export) and
-                           cards-blind.json (the blind export) beside the
-                           page; the template dct ships is
+                           unaffected). preview=True (#1150, `dct triage
+                           page --preview`) builds any cycle as if it were
+                           open, under `…-c<cycle id>-preview-v1`, with a
+                           decision text the parser refuses. Used by `dct
+                           triage page`, which also writes cards.json (the
+                           export) and cards-blind.json (the blind export,
+                           from the same read) beside a real page; the
+                           template dct ships is
                            dct/assets/triage-page.html (#991;
                            SHIPPED_TEMPLATE)
 dct/workflows/release/   — Release workflow (K-72): proof layer, read-only for

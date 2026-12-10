@@ -13,7 +13,8 @@ the positional cycle is always a code within the project, an id goes through
 #930: `page` builds the page from the export into a copy of the template
 (test_triage_page.SKELETON), keeps every value inert inside the page's data
 block (K-1), never loses an existing file, prints the digest of the export it
-built from and writes cards.json and cards-blind.json beside it; `decide` /
+built from and writes cards.json and cards-blind.json beside it, both from
+one read of the cycle (export_triage_pair); `decide` /
 `accept` / `close` are CLI writers over the same workflow functions as the MCP
 tools; every command shares one addressing matrix (code with the CWD's project
 or --project, --cycle-id, both / neither refused, a digit code is a code).
@@ -45,6 +46,7 @@ from dct.workflows.triage import (
     close_triage,
     decide_findings,
     export_triage,
+    export_triage_pair,
     open_triage,
     record_findings,
     suggest_findings,
@@ -231,7 +233,7 @@ def test_hostile_texts_parse_back_to_the_recorded_originals(
         monkeypatch, capsys, cli_engine, hostile_cycle, template, tmp_path):
     page = _hostile_page(monkeypatch, capsys, template, tmp_path)
     expected = export_triage(cli_engine, hostile_cycle)
-    for name in ("CLOSED", "SUGGESTED", "CARDS"):
+    for name in ("CLOSED", "DECIDED", "CARDS"):
         assert _page_constant(page, name) == expected[name.lower()], name
     (card,) = _page_constant(page, "CARDS")
     assert card["title"] == HOSTILE["title"] and card["ctx"] == HOSTILE["ctx"]
@@ -367,9 +369,54 @@ def test_page_writes_the_export_into_the_template(monkeypatch, capsys, cli_engin
     page = out.read_text(encoding="utf-8")
     assert _page_constant(page, "CARDS") == expected["cards"]
     assert _page_constant(page, "DIGEST") == expected["digest"]
-    assert _page_constant(page, "CLOSED") is None and _page_constant(page, "SUGGESTED") is None
+    assert _page_constant(page, "CLOSED") is None and _page_constant(page, "DECIDED") is None
+    assert _page_constant(page, "PREVIEW") is False
     assert "<title>Triage review two</title>" in page
     assert f"triage-proj-a-rev-2-c{two_cards}-v1" in page  # K-34
+
+
+def _counting_snapshots(monkeypatch) -> list[int]:
+    """Count the reads of a cycle: every export goes through
+    triage.cycle_snapshot once."""
+    from dct.workflows import triage
+
+    reads: list[int] = []
+    real = triage.cycle_snapshot
+
+    def counted(conn, cycle_id, **kwargs):
+        reads.append(cycle_id)
+        return real(conn, cycle_id, **kwargs)
+
+    monkeypatch.setattr(triage, "cycle_snapshot", counted)
+    return reads
+
+
+def test_the_export_pair_is_both_projections_of_one_read(monkeypatch, cli_engine, two_cards):
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+    verify_finding(cli_engine, two_cards, "K-2", "reproduced", "red test", "claude-code")
+    full, blind = (export_triage(cli_engine, two_cards),
+                   export_triage(cli_engine, two_cards, blind=True))
+    reads = _counting_snapshots(monkeypatch)
+    pair = export_triage_pair(cli_engine, "rev-2", project="proj-a")
+    assert reads == [two_cards]
+    assert pair == {"export": full, "blind": blind}
+
+
+def test_the_page_and_its_blind_export_come_from_one_read(monkeypatch, capsys, cli_engine,
+                                                          two_cards, template, tmp_path):
+    """A write landing between two reads could make cards-blind.json
+    describe another cycle state than the page: the build reads once."""
+    suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+    reads = _counting_snapshots(monkeypatch)
+    out = tmp_path / "rev-2.html"
+    code, _o, err = _run(monkeypatch, capsys, "page", "rev-2", "--project", "proj-a",
+                         "--template", str(template), "--out", str(out))
+    assert code == 0, err
+    assert reads == [two_cards]
+    assert (tmp_path / "cards-blind.json").read_text(encoding="utf-8") == json.dumps(
+        export_triage(cli_engine, two_cards, blind=True), indent=2, ensure_ascii=False) + "\n"
+    assert json.loads((tmp_path / "cards.json").read_text(encoding="utf-8")) == json.loads(
+        json.dumps(export_triage(cli_engine, two_cards)))
 
 
 def test_page_metadata_flags_override_the_defaults(monkeypatch, capsys, two_cards, template,

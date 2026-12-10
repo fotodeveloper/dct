@@ -38,13 +38,15 @@ _LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(?:-[a-z0-9]{1,4})?")
 REQUIRED_KEYS: tuple[str, ...] = (
     *(f"decision.{d}" for d in rubric.DECISIONS),
     "decision.none", "text.header", "text.prefill_prefix", "text.prefill", "text.variant",
-    "text.notes", "text.page", "text.accepted", "text.auto", "text.proposal_note",
+    "text.notes", "text.page", "text.accepted", "text.auto", "text.preview",
+    "text.proposal_note",
     "response.accept_tag", "lede.text", "lede.card_one", "lede.card_few", "lede.card_many",
 )
 
 # Words the decision-text parser finds inside a line's punctuation (` · `,
 # `:`, `( )`, `[ ]`), so they may not contain it.
-_TEXT_WORDS = ("text.notes", "text.variant", "text.page", "text.accepted", "text.auto")
+_TEXT_WORDS = ("text.notes", "text.variant", "text.page", "text.accepted", "text.auto",
+               "text.preview")
 
 # The meaning the parser gives the no-decision label (never a decision token).
 NO_DECISION = "\x00none"

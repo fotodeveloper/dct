@@ -13,8 +13,9 @@ Contract under test (spec docs/superpowers/specs/2026-10-21-default-triage-templ
   table keeps them apart;
 - the shipped template holds no hard-coded user-visible text (text nodes,
   aria-label / placeholder / title, CSS content — R-2), reads the string
-  table (the data block's `strings`) only through tx(), and every text
-  helper escapes a hostile table value (R-1);
+  table (the data block's `strings`) only through tx(), names only keys
+  the table holds (#1145), and every text helper escapes a hostile table
+  value (R-1);
 - the package carries the template and the table (R-6).
 """
 
@@ -34,9 +35,18 @@ from pathlib import Path
 
 import pytest
 
+from dct.workflows import triage_derive
 from dct.workflows import triage_strings as ts
-from dct.workflows.triage import parse_decision_batch
-from dct.workflows.triage_page import SHIPPED_TEMPLATE, build_triage_page
+from dct.workflows.triage import (
+    DEPENDENCY_EFFECTS,
+    VERIFICATION_RESULTS,
+    parse_decision_batch,
+)
+from dct.workflows.triage_page import (
+    PLAIN_FILENAME,
+    SHIPPED_TEMPLATE,
+    build_triage_page,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 CARDS = [{"id": "K-1", "opts": [{"k": "a"}, {"k": "b"}]}, {"id": "K-2", "opts": []}]
@@ -251,6 +261,18 @@ def test_every_language_ships_the_version_2_words(lang):
         {t["text.page"] for t in ts.table().values()}, key=len, reverse=True))
 
 
+@pytest.mark.parametrize("lang", ts.languages())
+def test_every_language_ships_the_preview_words(lang):
+    """#1150: a layout preview's text starts its header with `[<text.preview>]`
+    — a word the parser finds between brackets, and no real header starts
+    with a bracket."""
+    texts = ts.table()[lang]
+    assert texts["page.status_preview"].strip()
+    assert texts["text.preview"].strip()
+    assert not any(ch in texts["text.preview"] for ch in "·:()[]")
+    assert not texts["text.header"].lstrip().startswith("[")
+
+
 def _v2_text(lang: str) -> str:
     t = ts.table()[lang]
     return "\n".join([
@@ -360,6 +382,26 @@ def test_no_table_text_is_copied_into_the_template():
             if len(text) >= 12 and "{" not in text:
                 assert text not in page, f"{lang}:{key} is hard-coded in the template"
     assert not re.search(r"[ąćęłńóśźż]", page, re.IGNORECASE)
+
+
+def test_every_key_the_template_names_is_in_the_table():
+    """#1145: every text of the page comes from the table — each literal key
+    of the script and of the data-t* / data-rich attributes, and each key
+    the script composes from a family (a lane and its hint, a verification
+    result, a dependency effect), exists in every language."""
+    page = _shipped()
+    table = ts.table()
+    spaces = "|".join(sorted({key.split(".")[0] for key in table["en"]}))
+    named = {key for key in re.findall(rf"'((?:{spaces})\.[a-z_]+)'", _script(page))
+             if key != PLAIN_FILENAME and not key.endswith("_")}  # a family's prefix
+    named |= set(re.findall(r'data-(?:t|t-aria|t-placeholder|rich)="([^"]+)"', page))
+    named |= {f"lane.{lane}{suffix}" for lane in triage_derive.LANE_ORDER
+              for suffix in ("", "_hint", "_short")}
+    named |= {f"verify.{result}" for result in VERIFICATION_RESULTS}
+    named |= {f"dep.opt_{effect}" for effect in DEPENDENCY_EFFECTS}
+    assert len(named) > 100
+    for lang, texts in table.items():
+        assert not sorted(named - set(texts)), (lang, sorted(named - set(texts)))
 
 
 def test_strings_are_read_only_through_tx_and_never_concatenated_raw_into_html():

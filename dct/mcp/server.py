@@ -3421,7 +3421,9 @@ def open_triage(
     Args:
         code: Cycle handle, unique among the project's live cycles (e.g.
             "rev-877-r2"; ≤ 100 chars). A duplicate is refused.
-        topic: What the review was about (≤ 200 chars).
+        topic: Short name of what was reviewed, a few words (≤ 200 chars): it
+            becomes the page title and the first line of the decision text;
+            the detail belongs in `scope`.
         created_by: Who opened it — the true client alone suffices; ≤ 200
             chars. Model/session/link only when host-supplied; project suffix
             only from a prior successful DCT response or explicit user slug,

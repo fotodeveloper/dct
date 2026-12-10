@@ -11,10 +11,19 @@ Contracts (spec #930 §2, triage-lanes data contract §8 / D7, K-33 / K-34):
   inside an HTML comment never counts). Its text is replaced whole by
   page_constants_json of an object with the keys meta, storageKey,
   strings, rubric, version, cards, participants, proposals, dependencies,
-  closed, digest — and `suggested`, the version 1 proposals
-  view the shipped page reads until it is ported to the lane layout. A key
-  the export does not carry is null. No value can close the element, and
-  JSON.parse of the element's text gives every value back exactly.
+  decided, closed, digest (the export's keys of those names), lanes (the
+  export's cycle.lanes, false when absent), legacy_writes (the export's
+  cycle.legacy_writes) and preview (bool). A key the export does not carry
+  is null. The export's version 1 `suggested` view is not page data: the
+  page reads proposals. No value can close the element, and JSON.parse of
+  the element's text gives every value back exactly.
+- Layout preview (#1150, `dct triage page --preview`): the page of any
+  cycle, open or closed, as if it were open — closed is null (so the date
+  default is the opening date) while every other key is the export's —
+  with preview true and its own storage key (below). The page then shows
+  page.status_preview and starts its decision text's header with
+  `[<text.preview>]`, which parse_decision_batch refuses: a preview never
+  records anything.
 - Refused with ValueError naming the block: a template without it, with
   more than one, with one of another type, or one that still declares a
   constant for the build to fill — `const CARDS | CLOSED | SUGGESTED |
@@ -44,9 +53,12 @@ Contracts (spec #930 §2, triage-lanes data contract §8 / D7, K-33 / K-34):
   (`…-c<cycle id>-v1` when the code folds to nothing) — the immutable cycle
   id at the unambiguous end makes the key injective (slugs may contain '-'
   and 'c<digits>', so with the id in the middle `p`/1/"c2-x" and `p-c1`/2/
-  "x" collided), the slugs only make it readable. A draft kept in the
-  browser under an older key is not migrated and may be lost — the ledger's
-  decisions and proposals are not affected.
+  "x" collided), the slugs only make it readable. A layout preview's key
+  ends `-c<cycle id>-preview-v1` instead: a real key's last segment before
+  `-v1` is always `c<digits>`, so no preview ever reads or overwrites a
+  real page's draft. A draft kept in the browser under an older key is not
+  migrated and may be lost — the ledger's decisions and proposals are not
+  affected.
 - rubric = the cycle's rubric_version; strings = the string table of the
   cycle's language (#991, triage_strings.strings).
 - Defaults (deterministic — no clock): topic = the cycle's topic, project =
@@ -72,6 +84,7 @@ from dct.workflows.triage import page_constants_json
 SHIPPED_TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "triage-page.html"
 
 DATA_BLOCK_ID = "triage-data"
+PREVIEW_KEY_SUFFIX = "-preview"
 DATA_BLOCK_TYPE = "application/json"
 _DATA_BLOCK_TAG = f'<script type="{DATA_BLOCK_TYPE}" id="{DATA_BLOCK_ID}">'
 # Metadata placeholders (plain text) and the storage-key slug placeholders;
@@ -296,21 +309,25 @@ def build_triage_page(
     context: str | None = None,
     lede: str | None = None,
     date: str | None = None,
+    preview: bool = False,
 ) -> str:
     """The triage page of one cycle: `template_html` with its data block and
     its placeholders filled from `export` (export_triage's dict) → the page
-    HTML. None metadata takes the defaults of the module docstring; every
-    given value must be a string (shown as plain text). ValueError on a
-    template the module docstring's contract refuses or an export without
-    its cycle / cards."""
+    HTML; with `preview` its layout preview (module docstring). None
+    metadata takes the defaults of the module docstring; every given value
+    must be a string (shown as plain text). ValueError on a template the
+    module docstring's contract refuses, an export without its cycle /
+    cards, or a `preview` that is not a bool."""
+    if not isinstance(preview, bool):
+        raise ValueError(f"build_triage_page: preview must be true or false, got {preview!r}")  # noqa: TRY004 — every refusal is a ValueError
     if not isinstance(template_html, str):
         raise ValueError("build_triage_page: the template must be a string")  # noqa: TRY004 — every refusal is a ValueError
     if not isinstance(export, Mapping) or not isinstance(export.get("cycle"), Mapping) \
             or not isinstance(export.get("cards"), list):
         raise ValueError("build_triage_page: export must be export_triage's dict "  # noqa: TRY004 — every refusal is a ValueError
-                         "(cycle, cards, closed, suggested)")
+                         "(cycle, cards, …)")
     cycle = export["cycle"]
-    closed = export.get("closed")
+    closed = None if preview else export.get("closed")
     language = cycle_language(export)
     values = {
         "TOPIC": _text(cycle["topic"] if topic is None else topic, "topic"),
@@ -326,7 +343,8 @@ def build_triage_page(
     (block_start, block_end), scripts = _data_block(template_html)
     data = {
         "meta": {"topic": " ".join(values["TOPIC"].split()), "project": slugs["project"]},
-        "storageKey": f"triage-{slugs['project']}-{slugs['topic']}-v1",
+        "storageKey": f"triage-{slugs['project']}-{slugs['topic']}"
+                      f"{PREVIEW_KEY_SUFFIX if preview else ''}-v1",
         "strings": triage_strings.strings(language),
         "rubric": cycle["rubric_version"],
         "version": export.get("version"),
@@ -334,9 +352,12 @@ def build_triage_page(
         "participants": export.get("participants"),
         "proposals": export.get("proposals"),
         "dependencies": export.get("dependencies"),
+        "decided": export.get("decided"),
         "closed": closed,
         "digest": export.get("digest"),
-        "suggested": export.get("suggested"),
+        "lanes": bool(cycle.get("lanes")),
+        "legacy_writes": cycle.get("legacy_writes"),
+        "preview": preview,
     }
 
     def placeholder(m: re.Match, offset: int) -> str:

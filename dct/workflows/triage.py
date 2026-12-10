@@ -1814,10 +1814,52 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
       duplicates and variant are still validated. The same line WITH a
       non-empty note, or with a version 2 annotation, refuses the whole
       text (the owner wrote a comment without choosing a decision).
+    - #1150: a line before the first card line that starts with
+      `[<preview word>]` (text.preview of any language, case-insensitive —
+      the header of a layout preview's text) refuses the whole text, saying
+      it comes from a preview.
     Any other non-blank line, a malformed card or page line, an unknown
     K-<n> or option, or a text without a card line (empty, header only) →
     ValueError naming the 1-based line. A text of skipped lines only is
-    valid: decisions = {}. A card not mentioned is in neither list."""
+    valid: decisions = {}. A card not mentioned is in neither list.
+    #932: when the text's first non-blank line holds a `K-<n>:` after a
+    colon, a refusal also names the likely cause (the text lost
+    its line breaks — paste it as a chat message); the text is never
+    repaired. A text of ONE non-blank line whose card line's note holds
+    the `K-<n>:` of ANOTHER card of `cards` (any spelling a card line
+    accepts) is refused that way too: it is a joined text whose first
+    note swallowed the other cards. A note naming a card outside the
+    cycle or the line's own card, and a text of several lines, parse as
+    before."""
+    try:
+        return _parse_decision_lines(text, cards)
+    except ValueError as exc:
+        if not _lost_line_breaks(text):
+            raise
+        raise ValueError(f"{exc} {_LOST_LINE_BREAKS_HINT}") from exc
+
+
+_PREVIEW_REFUSAL = (
+    "this text comes from a layout preview of the triage page (`dct triage page "
+    "--preview`), which records nothing — build the page without --preview, publish it "
+    "and paste the text it generates; nothing was recorded")
+_LOST_LINE_BREAKS_HINT = (
+    "— the first line holds further 'K-<n>:' entries, so the text probably lost its "
+    "line breaks (a dialog's free-text field joins lines): paste the page's text as an "
+    "ordinary chat message")
+_TEXT_MARKER = re.compile(r"[Kk]-([0-9]+)\s*:")
+
+
+def _lost_line_breaks(text) -> bool:
+    if not isinstance(text, str):
+        return False
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    # A header line ends in ':' and a card line starts with 'K-<n>:', so a
+    # marker after a colon continues an earlier line; one after a bullet does not.
+    return any(":" in first[:m.start()] for m in _TEXT_MARKER.finditer(first))
+
+
+def _parse_decision_lines(text: str, cards: list[dict]) -> dict:
     if not isinstance(text, str):
         raise ValueError(f"decision text must be a string, got {type(text).__name__}")  # noqa: TRY004 — every refusal is a ValueError
     options: dict[int, list[str]] = {}
@@ -1829,6 +1871,7 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
     vocabulary = triage_strings.vocabulary()
     variant_re = _variant_pattern()
     page_re = re.compile(rf"({_words('text.page')})\s*:(.*)", re.IGNORECASE)
+    preview_re = re.compile(rf"\[\s*(?:{_words('text.preview')})\s*\]", re.IGNORECASE)
     patterns = _mark_patterns()
     decisions: dict[str, dict] = {}
     skipped: list[str] = []
@@ -1837,6 +1880,7 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
     prefill_line: str | None = None
     page_digest: str | None = None
     header_seen = prefill_seen = False
+    one_line = sum(1 for raw in text.splitlines() if raw.strip()) == 1
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.rstrip()
         stripped = line.lstrip()
@@ -1846,6 +1890,8 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
         card = _TEXT_CARD.fullmatch(stripped)
         first = not decisions and not skipped
         if card is None:
+            if first and preview_re.match(stripped):
+                raise ValueError(f"{where}: {_PREVIEW_REFUSAL}")
             if first and page_digest is None:
                 if not header_seen and not prefill_seen and _TEXT_HEADER.fullmatch(stripped):
                     header_seen = True
@@ -1908,6 +1954,15 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
         if marks is not None and "auto" in marks and dec != "note":
             raise ValueError(
                 f"{where}: an automatic note is decided note, got {label!r} — nothing was recorded")
+        if one_line and note is not None:
+            swallowed = next((int(m.group(1)) for m in _TEXT_MARKER.finditer(note)
+                              if int(m.group(1)) in options and int(m.group(1)) != seq), None)
+            # No hint here: the note follows this line's own 'K-<n>:', so
+            # _lost_line_breaks holds and parse_decision_batch appends it.
+            if swallowed is not None:
+                raise ValueError(
+                    f"{where}: the note of {key} holds 'K-{swallowed}:', another card of "
+                    "this cycle, in a one-line text — nothing was recorded")
         decisions[key] = {"dec": dec, "opt": opt, "note": note}
         if marks is not None:
             annotations[key] = {"line": number, **marks}
@@ -2035,7 +2090,8 @@ def decide_findings_from_text(
 
     `cycle` = id, or code with `project` (resolve_cycle). The text is parsed
     (parse_decision_batch, against the cycle's live cards read first)
-    BEFORE the write transaction — a parse error writes and locks nothing;
+    BEFORE the write transaction — a parse error, a layout preview's text
+    included (#1150), writes and locks nothing;
     the entries are then validated again and written in ONE transaction
     under the cycle lock through the step decide_findings uses
     (_decide_locked: same stamp, provenance, K-2 refusal and atomicity —
@@ -3184,13 +3240,34 @@ def export_triage(
     bootstrap has not taken over yet."""
     if not isinstance(blind, bool):
         raise ValueError(f"export_triage: blind must be true or false, got {blind!r}")  # noqa: TRY004 — every refusal is a ValueError
+    snapshot = _read_snapshot(engine, cycle, project, "export_triage")
+    if blind:
+        return _blind_export(snapshot)
+    refuse_legacy_writes(snapshot, "export_triage")
+    return snapshot["export"]
+
+
+def export_triage_pair(engine: sa.Engine, cycle: int | str, *,
+                       project: str | None = None) -> dict:
+    """Both projections of ONE read of a cycle → {"export": export_triage's
+    version 2 dict, "blind": its blind projection} — what `dct triage page`
+    writes as the page and cards.json and as cards-blind.json, so the
+    counter-model's input never describes another state of the cycle than
+    the page. `cycle` and `project` as in export_triage; refused as
+    export_triage (without blind) refuses."""
+    snapshot = _read_snapshot(engine, cycle, project, "export_triage")
+    refuse_legacy_writes(snapshot, "export_triage")
+    return {"export": snapshot["export"], "blind": _blind_export(snapshot)}
+
+
+def _read_snapshot(engine: sa.Engine, cycle: int | str, project: str | None,
+                   where: str) -> dict:
+    """cycle_snapshot of the cycle `cycle` (id, or code with `project`) in
+    ONE read transaction (project_transaction: REPEATABLE READ on
+    PostgreSQL, an explicit BEGIN on SQLite)."""
     with engine.connect() as conn:
         cycle_id, project_id = _resolve_cycle(conn, project, cycle)
         slug = conn.execute(
             sa.select(projects.c.slug).where(projects.c.id == project_id)).scalar_one()
     with project_transaction(engine, slug) as (conn, _project_id):
-        snapshot = cycle_snapshot(conn, cycle_id, where="export_triage")
-    if blind:
-        return _blind_export(snapshot)
-    refuse_legacy_writes(snapshot, "export_triage")
-    return snapshot["export"]
+        return cycle_snapshot(conn, cycle_id, where=where)
