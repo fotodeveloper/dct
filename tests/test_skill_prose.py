@@ -304,11 +304,10 @@ def test_triage_skill_publishes_the_plain_layer_through_artifact_files():
 
 
 @pytest.mark.parametrize("which", TRIAGE_DOCS)
-def test_triage_consultant_reads_cards_json_not_the_page(which):
+def test_triage_build_writes_cards_json_beside_the_page(which):
     """Owner decision 2026-10-21 (K-4 a): every build writes cards.json beside
     the page — the bytes `dct triage export` prints (JSON; `--json` no longer
-    changes anything, #931) — and a consultant works from that file, never
-    from the HTML."""
+    changes anything, #931); no agent works from the HTML."""
     flat = _flat(_triage_doc(which))
     assert "the bytes `dct triage export` prints" in flat, which
     assert "`dct triage export --json`" not in flat, which
@@ -317,14 +316,83 @@ def test_triage_consultant_reads_cards_json_not_the_page(which):
     assert "`cards.json` beside the page" in flat, which
 
 
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_every_proposer_reads_the_blind_export(which):
+    """triage-lanes-final K-60 (a): every proposer is a voice counted in
+    agreement, so a consultant reads the blind export like the counter-model;
+    proposals built from cards.json (recommendation, class, option rationale,
+    other voices) are never recorded."""
+    flat = _flat(_triage_doc(which))
+    assert "`cards.json` is what a consultant reads" not in flat, which
+    assert "`cards.json` beside the page (a consultant)" not in flat, which
+    assert "Every proposer is a voice counted in agreement, so its input is the blind export" \
+        in flat, which
+    assert "Proposals an agent built from `cards.json` or the page are never recorded" \
+        in flat, which
+    assert re.search(r"withdraw its label[^.]*non-blind input", flat), which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_prepare_publishes_the_page_once_after_dependencies(which):
+    """triage-lanes-final K-61 (a): inside prepare, prefill only records the
+    proposals and hands control back; the page is published once, after the
+    dependencies and markers, never in the middle of the preparation."""
+    flat = _flat(_triage_doc(which))
+    assert "records them through **prefill** under its own label" not in flat, which
+    assert "recorded with **prefill** steps 1 and 2 only" in flat, which
+    assert "The page is built and published once, after step 4" in flat, which
+    assert "Called from **prepare**" in flat and "prefill ends here" in flat, which
+    assert "through **prefill** steps 1 and 2, the entry carrying `reason`" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_sustained_verify_without_a_new_premise_goes_to_the_page(which):
+    """triage-lanes-final K-62 (b): a finding is verified again only when a
+    voice names a new premise or a condition not yet checked; a verify kept
+    on the same evidence is a position on the page, so verification ends."""
+    flat = _flat(_triage_doc(which))
+    assert "starts a new verification only when its note names a new premise or a " \
+        "condition the recorded verification did not check" in flat, which
+    assert "a verify sustained on the same evidence is that voice's position and goes to " \
+        "the page as one" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_owner_answer_is_required_only_with_a_live_card(which):
+    """triage-lanes-final K-63 (b): the core closes a cycle with no live card
+    without an owner answer; the workflow requires one only when the cycle
+    has at least one live card."""
+    flat = _flat(_triage_doc(which))
+    assert "never close a cycle no owner answer reached" not in flat, which
+    assert "When the cycle has at least one live card" in flat, which
+    assert "A cycle with no live card needs no answer to close" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_asks_again_only_for_undecided_not_skipped(which):
+    """triage-lanes-final K-64 (a): a skipped line may keep a decision
+    recorded earlier; only the ack's `undecided` is asked again, the skipped
+    lines are reported on their own, and a rebuilt page shows the recorded
+    decisions."""
+    flat = _flat(_triage_doc(which))
+    assert "(they still need the owner's answer)" not in flat, which
+    assert "(the skipped ones included)" not in flat, which
+    assert "an open page does not show partial decisions" not in flat, which
+    assert "`skipped` is not the list of cards still to answer" in flat, which
+    assert "ask again only for the K-n in `undecided`" in flat, which
+    assert "a rebuilt page marks each card decided in the ledger with its recorded position" \
+        in flat, which
+
+
 # --- /triage lanes (#1152): the flow before the owner sees the page ----------
 
 
 @pytest.mark.parametrize("which", TRIAGE_DOCS)
 def test_triage_prose_names_no_page_constant(which):
-    """#931: the page data is one JSON block; a workflow that still points at
-    the page's JS constants (or checks `const CLOSED = null;`) checks
-    something no page has any more."""
+    """#931: the page data is one JSON block the build emits; the template's
+    JS constants are its own aliases of that block, so the workflow never
+    depends on their declarations (nor checks `const CLOSED = null;`) and
+    reads the exported data instead."""
     text = _triage_doc(which)
     for name in re.findall(r"\b(?:CARDS|SUGGESTED|CLOSED|STRINGS|STORAGE_KEY)\b", text):
         pytest.fail(f"{which}: names the page constant {name}")

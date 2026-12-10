@@ -156,7 +156,11 @@ A verification makes every current proposal on that finding stale, the
 coordinator's included: a stale proposal is no position. **When a voice
 proposes verify**, verify the finding, record the result, then ask every
 voice again on that finding with the result in hand — its earlier proposals
-no longer count.
+no longer count. A verify proposed again on a finding that already carries a
+result starts a new verification only when its note names a new premise or a
+condition the recorded verification did not check; a verify sustained on the
+same evidence is that voice's position and goes to the page as one — no new
+verification and no new round of questions.
 
 ### 2. The counter-model
 
@@ -169,10 +173,12 @@ the page — with the checkout; never `cards.json` and never the page: they
 carry the recommendation, the class, the option rationale and the other
 voices. It answers every card as `{"K-n": {dec, opt, note}}` — `dec` one of
 fix / verify / backlog / reject / note / discuss, `opt` one of that card's
-option keys, `note` its argument from the code — and records them through
-**prefill** under its own label (e.g. "Codex (gpt-5.5)": the model only when
-known). Every counter participant is a voice: a finding is agreed only when
-every voice holds the same current position on it.
+option keys, `note` its argument from the code — and its answers are
+recorded with **prefill** steps 1 and 2 only, under its own label (e.g.
+"Codex (gpt-5.5)": the model only when known); then continue here with step
+3. The page is built and published once, after step 4 — never in the middle
+of the preparation. Every counter participant is a voice: a finding is
+agreed only when every voice holds the same current position on it.
 
 Without a counter-model the page shows no lanes and nothing counts as agreed;
 say so in the summary. A participant that will not answer (a failed run, the
@@ -190,8 +196,8 @@ counter-model in a fresh read of that finding with the other position and its
 note; the coordinator reading the counter's note against the code. A side
 gives way only by naming the evidence that convinced it:
 
-- the counter-model re-submits under its own label through **prefill**, the
-  entry carrying `reason`;
+- the counter-model re-submits under its own label through **prefill** steps
+  1 and 2, the entry carrying `reason`;
 - the coordinator revises its own position (its default is the baseline the
   class gives) with `mcp__dct__suggest_findings(by=<the cycle's created_by>,
   role="coordinator", suggestions=<{"K-n": {dec, opt, note, reason}}>,
@@ -254,9 +260,11 @@ Continue with **page**.
    bytes `dct triage export` prints — and prints `<dir>/cards.json: cards
    export, <n> cards`; and `cards-blind.json`, the bytes `dct triage export
    --blind` prints, the counter-model's input, printing `<dir>/cards-blind.json:
-   blind export, <n> cards`. `cards.json` is what a consultant reads (the
-   cards, their options, positions and decisions as recorded), never the
-   HTML. A rebuild of THE SAME cycle onto its own path adds `--force`; never
+   blind export, <n> cards`. `cards.json` holds the cards, their options,
+   positions and decisions as recorded — the coordinator's check before
+   publishing (step 2c), never an agent's input: every proposer reads
+   `cards-blind.json` (**prefill**), never `cards.json` and never the HTML.
+   A rebuild of THE SAME cycle onto its own path adds `--force`; never
    `--force` onto any other path — the published or closed page of another
    cycle is never overwritten.
 2a. **The plain-language layer** (section below), when the template reads
@@ -327,8 +335,15 @@ the page (open, prefill, closed) carries it:
 ## Mode: prefill
 
 An agent (the counter-model, a consultant) proposed answers for an OPEN
-cycle. Its input was the blind export (the counter-model) or the `cards.json`
-beside the page (a consultant), never the page's HTML.
+cycle. Every proposer is a voice counted in agreement, so its input is the
+blind export — the `cards-blind.json` beside the page, the bytes `dct triage
+export --blind` prints — never the `cards.json` beside the page and never the
+page's HTML: both carry the recommendation, the class, the option rationale
+and the other voices. Proposals an agent built from `cards.json` or the page
+are never recorded: give it the blind export and ask again. When such an
+agent already recorded them itself, withdraw its label (**prepare** step 2)
+with a reason naming the non-blind input; its new run on the blind export is
+a new label.
 
 1. Read its proposals: a file it left or its answer in the chat, the map
    `{"K-n": {dec, opt, note, reason}}` keyed by the cards it answers. An
@@ -349,7 +364,12 @@ beside the page (a consultant), never the page's HTML.
    current position. A changed position needs `reason`; an identical
    resubmission comes back in `unchanged`. Refused: a counter under the
    coordinator's label, a withdrawn label. Proposals never touch a decision.
-3. A proposal of verify, or a position that differs from another voice's, is
+3. Called from **prepare** (the counter-model's answers, a re-submission of
+   the exchange round), prefill ends here: return to the prepare step that
+   called it; the page is published once, when the preparation ends.
+   Otherwise a proposal of verify (on a finding that already carries a
+   result, only one naming a new premise or a condition not yet checked —
+   **prepare** step 1), or a position that differs from another voice's, is
    not finished here: run **prepare** steps 1 and 3 on those findings (a
    finding whose exchange round already ran gets no second one), then
    build and republish the page (**page**) — same path, `--force`, plus
@@ -388,8 +408,9 @@ message".
    applied over an answer he gave by hand (listed in `auto_skipped`).
    A card the page left without a decision ("— (no decision)", "— (brak
    decyzji)") and with no note is NOT addressed: it keeps its stored state
-   and comes back in the ack's `skipped` — name every skipped K-n in the
-   report (they still need the owner's answer). A starting-point line
+   and comes back in the ack's `skipped` — report the skipped lines on their
+   own: a skipped card may hold a decision recorded earlier, so `skipped` is
+   not the list of cards still to answer (step 3). A starting-point line
    ("Starting point:", "Punkt wyjścia:") in the text is stored with the
    decisions as their text origin: it shows the form was seeded from
    proposals, not who wrote each note. Report `auto_reverted` (an automatic
@@ -430,15 +451,20 @@ message".
    (`--note` repeatable).
 3. **Partial answers.** Only the addressed cards change; the ack's
    `undecided` is the real state after the write. While it is not empty, do
-   not close on your own: report the outstanding K-n (the skipped ones
-   included) and that the next paste continues (an open page does not show
-   partial decisions — they live in the ledger). Close with findings still
-   undecided only when the owner says to close now: the close records each
-   of them as left open, never as his answer.
-4. **Close.** Close only after a real owner step in this mode — his pasted
-   text recorded or his acceptance recorded. Never close on an agent's
-   proposals alone, and never close a cycle no owner answer reached (the
-   close refuses it). A `discuss` decision counts as decided for the
+   not close on your own: ask again only for the K-n in `undecided` — never
+   for a skipped card that already holds a decision — name the skipped lines
+   separately, and say that the next paste continues. The decisions live in
+   the ledger: a page built before they were recorded does not show them; a
+   rebuilt page marks each card decided in the ledger with its recorded
+   position. Close with findings still undecided only when the owner says to
+   close now: the close records each of them as left open, never as his
+   answer.
+4. **Close.** When the cycle has at least one live card (the export's
+   `cards` is not empty), close only after a real owner step in this mode —
+   his pasted text recorded or his acceptance recorded; never close on an
+   agent's proposals alone, and never close such a cycle when no owner answer
+   reached it (the close refuses it). A cycle with no live card needs no
+   answer to close. A `discuss` decision counts as decided for the
    ledger, but the card stays open in substance: the report names it as
    still to be discussed. A closed triage records decisions; it does not
    mean any fix is done.
