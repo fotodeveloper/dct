@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path, PurePath
 
 import pytest
+import skip_policy
 import sqlalchemy as sa
 
 import dct
@@ -145,13 +146,21 @@ def pg_lane_refusal_reason(url: str, item_count: int | None) -> str | None:
 def pytest_configure(config):
     """The PG lane runs serially: its per-test isolation drops the ONE target
     database's public schema, so parallel workers (pytest-xdist `-n`) would
-    drop each other's tables mid-test. Refused before any worker starts."""
+    drop each other's tables mid-test. Refused before any worker starts.
+    Every lane then arms the skip policy (tests/skip_policy.py)."""
     if PG_TEST_URL and (os.environ.get("PYTEST_XDIST_WORKER")
                         or config.getoption("numprocesses", default=None)):
         raise pytest.UsageError(
             "the PostgreSQL lane (DCT_TEST_DATABASE_URL) cannot run with pytest-xdist "
             "(-n): every worker would DROP SCHEMA public of the same database. "
             "Run it serially (-n 0 or no -n).")
+    skip_policy.install(config, lane="pg" if PG_TEST_URL else "sqlite")
+
+
+def pytest_report_header():
+    import sqlite3
+
+    return f"sqlite {sqlite3.sqlite_version}, sqlalchemy {sa.__version__}"
 
 
 @pytest.fixture(scope="session")

@@ -256,6 +256,8 @@ def test_skill_appearing_mid_install_is_never_overwritten(
         assert os.readlink(raced) == str(theirs)
 
 
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                    reason="POSIX permissions, non-root only")
 def test_copy_fallback_io_error_is_not_reported_as_installed(ref, monkeypatch):
     def unavailable(self, *args, **kwargs):
         raise OSError(1, "symlinks unavailable")

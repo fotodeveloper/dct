@@ -776,8 +776,7 @@ def test_unknown_tag_error_stays_short_with_a_large_dictionary(srv):
         assert "error" not in srv.add_tag(f"topic-{i:02d}", force=True)
     out = srv.list_items(project="test", tag="nonsense")
     assert set(out) == {"error"}
-    if "list_tags" not in out["error"]:
-        pytest.skip("core K-38 (closest-tags error) has not landed yet")
+    assert "list_tags" in out["error"]
     assert len(out["error"]) <= 400, out["error"]
 
 
