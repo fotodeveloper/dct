@@ -1,6 +1,7 @@
 # dct — Testing
 
-How the test suite isolates itself and how to run it against PostgreSQL. ←
+How the test suite isolates itself, how to run it against PostgreSQL and the
+oldest supported SQLite, and how skipped tests are watched. ←
 back to the [README](../README.md).
 
 ## The default suite
@@ -114,8 +115,8 @@ at it.
 `tests/test_pg_lane.py`: it fails when the `engine` fixture hands out anything
 but PostgreSQL, so a `DCT_TEST_DATABASE_URL` that silently stops reaching
 conftest cannot turn the lane into a second, green SQLite run. It is set in the
-`tests-postgres` job of `.github/workflows/ci.yml` (PostgreSQL 16 service,
-database `dct_ci`, Python floor 3.11 only).
+`tests-postgres` job of `.github/workflows/ci.yml` (a matrix over PostgreSQL
+16 and 18, database `dct_ci`, Python floor 3.11 only).
 
 ### Skipped on the lane
 
@@ -123,3 +124,43 @@ A handful of assertions are SQLite-specific for reasons that are not dct bugs
 (collation order, a NUL byte PostgreSQL text cannot hold). They are listed with
 the reason for each in `PG_LANE_SKIPS` in `tests/conftest.py`; the lane reports
 every skip with that reason (`-rs`), nothing is excluded silently.
+
+## The SQLite floor lane
+
+dct refuses a SQLite library older than 3.35 (`MIN_SQLITE_VERSION` in
+`dct/db.py`: `INSERT ... RETURNING` and `ALTER TABLE ... DROP COLUMN`). The
+default suite runs on whatever SQLite the Python in use links, usually a recent
+one, and prints it in the pytest header. The `tests-sqlite-floor` CI job covers
+the old end: a Debian 12 container whose own Python 3.11 links the system
+SQLite 3.40. `DCT_EXPECT_SQLITE=3.40` arms the sentinel in
+`tests/test_sqlite_floor.py`, which fails when the lane runs on any other
+version. Versions from 3.35 up to the lane's are accepted but not tested.
+
+To rehearse it locally:
+
+```bash
+docker run --rm -v "$PWD":/src:ro debian:bookworm bash -c '
+  apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    ca-certificates git jq nodejs python3 python3-venv >/dev/null &&
+  cp -r /src /work && cd /work && python3 -m venv /opt/venv &&
+  /opt/venv/bin/pip install -q -e ".[all]" wheel &&
+  PATH=/opt/venv/bin:$PATH CI=true DCT_EXPECT_SQLITE=3.40 \
+    pytest -q -rs -n auto --dist worksteal'
+```
+
+## Skips are watched under CI
+
+A skip means "not in this environment"; unwatched, it also lets a test stop
+running in every environment (a runner image loses node, a condition goes
+stale) while the run stays green. `tests/skip_policy.py` lists the skips each
+lane expects: file, a fragment of the reason, the lanes, and an optional
+condition. Under CI (`CI` set, as GitHub Actions does) a skip that no entry
+expects fails the run and is printed as `UNEXPECTED SKIP`; locally a skip stays
+a skip. Every lane runs with `-rs`.
+
+An entry expected on one lane is covered by the other lane. An entry expected
+on every lane must name in `gap` where the test still runs: today that is the
+four macOS-only tests (the `xcrun` git shim, a case-insensitive file system),
+which no CI lane runs. A new skip therefore needs an entry in the same change,
+and `tests/test_skip_policy.py` fails an entry whose file or reason no longer
+exists.

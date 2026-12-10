@@ -39,13 +39,42 @@ jobs:
       # process with its own session tmp dir, suite database and fake homes
       # (tests/conftest.py). --durations keeps the slowest tests visible in
       # every run.
+      # -rs prints every skip with its reason; under CI a skip outside
+      # tests/skip_policy.py fails the run.
       - name: Pytest
-        run: pytest -q -n auto --dist worksteal --durations=25
+        run: pytest -q -rs -n auto --dist worksteal --durations=25
 
       # README only — the dctools.dev checkout is a local, remote-less repo.
       # Cover the published pages at release time with --site <checkout>.
       - name: Advertised numbers
         run: python scripts/check_numbers.py
+
+  # The matrix above runs on whatever SQLite the runner's Python bundles — a
+  # recent one. This lane is the old end: Debian 12 with its own Python 3.11,
+  # which links the system SQLite 3.40. DCT_EXPECT_SQLITE arms the sentinel in
+  # tests/test_sqlite_floor.py, so an image that moves to a newer SQLite fails
+  # instead of turning this job into a fourth ordinary lane. dct itself
+  # refuses anything below 3.35 (dct/db.py MIN_SQLITE_VERSION).
+  tests-sqlite-floor:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - name: System packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git jq nodejs python3 python3-venv
+      - uses: actions/checkout@v4
+      # `wheel`: Debian's venv ships a setuptools without the bdist_wheel
+      # command, which the package-build tests run without installing anything.
+      - name: Install
+        run: |
+          python3 -m venv /opt/venv
+          /opt/venv/bin/pip install -e '.[all]' wheel
+          echo /opt/venv/bin >> "$GITHUB_PATH"
+      - name: Pytest (SQLite floor)
+        env:
+          DCT_EXPECT_SQLITE: "3.40"
+        run: pytest -q -rs -n auto --dist worksteal --durations=25
 
   # PostgreSQL is the primary backend (#426), but the suite above runs on
   # SQLite only — dialect-divergent behaviour (partial unique indexes, strict
@@ -53,12 +82,17 @@ jobs:
   # This lane runs the SAME suite against a real server: tests/conftest.py
   # picks up DCT_TEST_DATABASE_URL and isolates each test with
   # DROP SCHEMA public CASCADE. Python floor only — the SQLite matrix already
-  # covers 3.12/3.13, and this job must not double the CI bill.
+  # covers 3.12/3.13, and this job must not double the CI bill. Two server
+  # versions: the oldest still tested and the newest released.
   tests-postgres:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: ["16", "18"]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres-version }}
         env:
           POSTGRES_USER: dct
           POSTGRES_PASSWORD: dct

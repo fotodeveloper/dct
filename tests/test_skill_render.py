@@ -195,7 +195,11 @@ def test_sdist_to_wheel_build_is_offline_and_contains_inputs_metadata_and_output
     unpacked = tmp_path / "unpacked"
     unpacked.mkdir()
     with tarfile.open(archive) as handle:
-        handle.extractall(unpacked, filter="data")
+        # The `filter` argument arrived in Python 3.11.4; the floor is 3.11.0.
+        if hasattr(tarfile, "data_filter"):
+            handle.extractall(unpacked, filter="data")
+        else:
+            handle.extractall(unpacked)
     built = next(unpacked.iterdir())
     assert not (built / ".git").exists()
     result = _run_build(built, "bdist_wheel")
