@@ -136,10 +136,11 @@ SQLite 3.40. `DCT_EXPECT_SQLITE=3.40` arms the sentinel in
 `tests/test_sqlite_floor.py`, which fails when the lane runs on any other
 version. Versions from 3.35 up to the lane's are accepted but not tested.
 
-To rehearse it locally:
+To rehearse it locally (`--init`, as in the CI job: without an init process a
+killed child stays a zombie and the process-group tests fail):
 
 ```bash
-docker run --rm -v "$PWD":/src:ro debian:bookworm bash -c '
+docker run --rm --init -v "$PWD":/src:ro debian:bookworm bash -c '
   apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     ca-certificates git jq nodejs python3 python3-venv >/dev/null &&
   cp -r /src /work && cd /work && python3 -m venv /opt/venv &&

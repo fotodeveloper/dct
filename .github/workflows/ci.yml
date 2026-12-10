@@ -57,7 +57,11 @@ jobs:
   # refuses anything below 3.35 (dct/db.py MIN_SQLITE_VERSION).
   tests-sqlite-floor:
     runs-on: ubuntu-latest
-    container: debian:bookworm
+    # --init: without an init process nothing reaps a killed process, it stays
+    # a zombie, and the process-group tests see a group that never dies.
+    container:
+      image: debian:bookworm
+      options: --init
     steps:
       - name: System packages
         run: |
