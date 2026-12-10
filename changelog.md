@@ -1,6 +1,43 @@
 # Changelog
 
 
+## [1.8.0] - 2026-12-10
+
+### Added
+
+- `dct triage record --from-file` and `dct triage suggest --from-file --by` record findings and proposals from a JSON file through the same core as record_findings / suggest_findings, so a batch is not re-emitted through a tool call; a file that fails to read or validate writes nothing (triage)
+- `dct review coverage --log <file>… --base <rev> [--head <rev>] [--files …]` proves from reviewer logs (`codex exec` stderr, Claude Code transcripts) that every changed file of a range was read to its end in windows of at most 400 lines; a read counts only when its command succeeded and its output contains the expected lines, so range syntax, environment prefixes and parallel commands no longer cause false refusals; exit 0 proven, 1 not proven, 2 unusable input (review)
+- Triage ledger schema for lanes: participants of a cycle, proposals with revisions, verifications and dependencies between findings as new tables, plus the decision-basis and annotation columns on findings; proposals recorded by earlier versions are taken over once per cycle at the next start (triage)
+- One pure module derives a triage cycle's voices, positions, agreement, lanes, acting dependencies and digest (`dct/workflows/triage_derive.py`), and the rubric gives the coordinator's baseline position for a class (triage)
+- Triage proposals belong to participants of the cycle and keep their revisions: `suggest_findings` takes a `role`, a changed position needs a reason, several proposers no longer overwrite each other, and `withdraw_participant` removes a voice while keeping its rows; `annotate_findings` records the difference, the exchange outcome, the same-fix marker and the spot check (triage)
+- `verify_finding` records a verification result on a finding after it was recorded: changed S / O / E with the reason, the class derived again, earlier proposals marked stale and an earlier decision flagged for the owner (triage)
+- `set_dependencies` records dependencies between the findings of a cycle (a variant of one finding makes another moot or adds information to it); loops are refused, and a decision text can carry the automatic note of a dependent finding, which ends when its source changes (triage)
+- Blind triage export for an independent counter-model: `export_triage(blind=True)`, `dct triage export --blind` and `cards-blind.json` beside the page carry the cards without recommendations, classes, option rationale, proposals or lanes (triage)
+- `dct triage page <code> --preview --out <file>` builds a layout preview of any cycle, open or closed, as an open page with its own saved state and a "records nothing" status line; dct refuses the decision text such a page generates (triage)
+- dct refuses a SQLite library older than 3.35 with one readable line (the minimum and the version found) instead of failing later on the first RETURNING or DROP COLUMN statement; the README names the minimum — #1176 (db)
+- Under CI a test skipped outside the lane's expected-skip list (tests/skip_policy.py) fails the run, so a missing tool or a stale condition can no longer switch a test off everywhere unnoticed; the conditional skip that hid a regression of the unknown-tag error is gone — #1175 (tests)
+
+### Changed
+
+- docs: skill contracts cleaned after a prompt audit — /commit's changelog-exempt list now matches the hook (`dct-changelog-count.lib.sh`), /release drops the pointer to `docs/assistant-fallbacks.md` and its incident labels, /handoff no longer claims to mark next-sprint items, /track-list runs reads directly and limits the cross-project summary to an explicit request, the triage publish step names the `url` needed in a later conversation, plus wording fixes in /dct-init and /dct-import (skills)
+- docs: /triage prefill step 4 makes the pre-publish checks mandatory (single `const CLOSED = null;`, `node --check` of the inline script, a valid proposal on every card, unchanged `STORAGE_KEY`) instead of an optional check; source dct/skill_sources/workflows/triage.md, rendered skills and fallbacks regenerated (skills)
+- The triage page receives its data in one JSON block (`<script type="application/json" id="triage-data">`) instead of JS constants filled by the build; the hand-written JS scanner is gone, and a template without the block or one that still declares the build-filled constants is refused with a message naming the block (triage)
+- Triage export is version 2 (participants, proposals with the coordinator's baseline, positions, lanes, verifications, dependencies, one digest over the export); every decision stores its basis (own, accepted, automatic, left open); `accept_suggestions` accepts only findings on which every voice agrees and requires `expected_digest`; a decision text written by the new page is bound to the page's digest; proposals written by an older client after the upgrade are detected and refused until submitted again; `dct triage export` prints JSON only (triage)
+- `close_triage` no longer refuses a cycle with undecided findings: with at least one owner answer it records each undecided finding as `discuss` marked left open and lists them; `reviewer_precision` counts left-open and automatic decisions apart from the owner's answers (triage)
+- The triage page orders cards by lane when the cycle has a counter-model's proposals (requirement choices, disputes, agreed positions, findings without a complete answer): agreed findings are a tick-off list with a bulk action at the end of the lane, each voice's stance is a tag on its variant with one accept action per distinct position at the bottom of the card, and boxes show verification results, the exchange outcome, the difference and dependencies; the page writes the version 2 decision text, and a closed page shows the same boxes with accepted, automatic and left-open answers told apart. With "hide decided" on, a card just decided stays for a few seconds, or as long as the owner is typing in it (triage)
+- The /triage skill follows the flow with a preparation step before the page reaches the owner: one position per finding, verification of uncertain findings first, a counter-model of another model family working from the blind export, one exchange round with recorded reasons, dependencies and a spot check, a chat summary per lane; deciding and closing use the digest-bound decision text, acceptance of fully agreed findings only and the close that records undecided findings as left open (skills)
+- The /triage skill and the `open_triage` tool ask for a short cycle topic (a few words: it becomes the page title and the first line of the decision text); the detail belongs in `scope` (skills)
+- A triage page of a cycle without a counter-model's proposals no longer offers the bulk buttons ("Mark recommendations", "Note informational cards"): without a complete answer every finding is decided by hand; the recommendation mark on such a page follows the coordinator's baseline position (triage)
+- CI runs the PostgreSQL lane on 16 and 18, adds a SQLite floor lane (Debian 12, system SQLite 3.40, guarded by a version sentinel) and prints skip reasons on every lane; a package-build test no longer assumes Python 3.11.4 and a reference-install test no longer assumes a non-root user — #1176 (ci)
+
+### Fixed
+
+- The shipped triage page template starts with `<!DOCTYPE html>`, so a built page is recognised as HTML by artifact publishers instead of being refused as text/plain (triage)
+- A triage decision text that lost its line breaks (pasted through a dialog's text field) is refused with a message naming the cause, also when it has no header line; the /triage skill says the text arrives as an ordinary chat message (triage)
+- The `export_triage` MCP tool reads on the read-only engine: an export no longer creates or migrates the database, and a schema that needs an upgrade is refused naming `dct db upgrade` (mcp)
+- JSON files read by the triage commands (the plain-language layer, findings, proposals, verifications, dependencies) are refused when they hold `NaN`, `Infinity` or `-Infinity`, as they already were for a duplicate key (triage)
+- On git 2.56 the release push no longer lets git update remote-tracking refs by itself: with a symbolic tracking ref or a mirror refspec git could move the local branch, and a separate push URL moved origin's ref although that repository received nothing; dct stays the only writer of the tracking ref on every git version (release)
+
 ## [1.7.0] - 2026-10-22
 
 ### Added
