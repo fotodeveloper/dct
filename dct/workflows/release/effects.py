@@ -3258,6 +3258,36 @@ def _pushed(run: _Run, refs: dict[str, str], target: dict, commit: str) -> bool:
 _PUSH_SCOPE = ("--atomic", "--no-follow-tags", "--recurse-submodules=no")
 
 
+SHADOW_REMOTE = "dct-release-url-push"
+
+
+def _shadow_remote_name(existing: set[str]) -> str:
+    """A remote name no configured remote has."""
+    name, n = SHADOW_REMOTE, 1
+    while name in existing:
+        n += 1
+        name = f"{SHADOW_REMOTE}-{n}"
+    return name
+
+
+def _url_push_env(repo: str, url: str) -> dict[str, str]:
+    """Environment that keeps `git push <url>` from updating remote-tracking
+    refs itself.
+
+    Since git 2.56 a push to a URL that exactly ONE configured remote pushes
+    to is treated as a push to that remote: git moves its remote-tracking
+    refs through the remote's fetch refspecs — through a symbolic ref, onto
+    a local branch under a mirror refspec, and for a push URL that names
+    another repository than the fetch URL. A second remote with the same
+    URL, configured for this one command only, makes the match ambiguous;
+    git then leaves the refs alone and _refresh_tracking_ref stays their
+    only writer, on every git version."""
+    _, out = gitinfo.git_write(repo, "remote")
+    name = _shadow_remote_name(set(out.split()))
+    return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"remote.{name}.url",
+            "GIT_CONFIG_VALUE_0": url}
+
+
 def _step_push(run: _Run) -> None:
     """'tagged' → 'pushed' (K-97 F2, K-104): `git push --atomic
     --no-follow-tags --recurse-submodules=no <url>
@@ -3301,7 +3331,7 @@ def _step_push(run: _Run) -> None:
         try:
             gitinfo.git_write(run.repo, "push", *_PUSH_SCOPE, target["url"], *refspecs,
                               network=True, timeout=HOOK_GIT_TIMEOUT_SECONDS,
-                              diagnostic=True)
+                              diagnostic=True, env=_url_push_env(run.repo, target["url"]))
         except gitinfo.GitWriteError as exc:
             raise run.refuse(
                 f"the push of {run.version} to {target['remote']} ({target['url']}; "

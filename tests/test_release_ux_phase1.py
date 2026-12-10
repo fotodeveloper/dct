@@ -300,6 +300,41 @@ def _status_line(repo: Path) -> str:
     return git(repo, "status", "-sb").splitlines()[0]
 
 
+def push_as_someone_else(repo, remote, refspec):
+    """Move a ref at the destination the way another clone's push does: this
+    checkout's tracking refs do not notice. A plain `git push <url>` from
+    here would, since git 2.56, update origin's tracking refs itself."""
+    git(repo, "-c", f"remote.someone-else.url={remote}", "push", "-q", str(remote), refspec)
+
+
+def test_the_remote_that_hides_the_url_push_never_takes_a_configured_name():
+    """git 2.56 updates tracking refs itself when exactly one remote pushes
+    to the URL; the extra remote dct configures for the push must be a new
+    one, never a second URL on a remote the user has."""
+    from dct.workflows.release import effects
+
+    assert effects._shadow_remote_name({"origin"}) == effects.SHADOW_REMOTE
+    taken = {effects.SHADOW_REMOTE, f"{effects.SHADOW_REMOTE}-2"}
+    assert effects._shadow_remote_name(taken) not in taken
+
+
+def test_a_user_remote_named_like_the_hiding_remote_keeps_its_urls(engine, proj, tmp_path):
+    from dct.workflows.release import effects
+
+    repo, _ = proj
+    elsewhere = tmp_path / "elsewhere.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(elsewhere))
+    git(repo, "remote", "add", effects.SHADOW_REMOTE, str(elsewhere))
+    a = proven(engine, repo, "feature a")
+    out = apply(engine, repo, version="1.1.0", entry_ids=[a])
+    assert out["outcome"] == "completed"
+    commit = get_release(engine, SLUG, "1.1.0")["release_commit_sha"]
+    assert _ref(repo, "refs/remotes/origin/main") == commit
+    assert out["details"]["tracking_ref"]["updated"] is True
+    assert git(elsewhere, "for-each-ref") == "", "the release reached the unrelated remote"
+    assert git(repo, "remote", "get-url", "--all", effects.SHADOW_REMOTE) == str(elsewhere)
+
+
 def test_k35_after_the_push_git_status_is_not_ahead(engine, proj):
     repo, _ = proj
     a = proven(engine, repo, "feature a")
@@ -366,7 +401,7 @@ def test_k35_the_observed_tip_is_written_not_the_release_commit(engine, proj, tm
         commit = git(repo, "rev-parse", "v1.1.0^{commit}")
         later["sha"] = git(repo, "commit-tree", f"{commit}^{{tree}}", "-p", commit,
                            "-m", "later work")
-        git(repo, "push", "-q", str(remote), f"{later['sha']}:refs/heads/main")
+        push_as_someone_else(repo, remote, f"{later['sha']}:refs/heads/main")
 
     a = proven(engine, repo, "feature a")
     out = apply(engine, repo, version="1.1.0", entry_ids=[a], on_point=move_remote_branch)
@@ -406,7 +441,7 @@ def test_k35_a_symbolic_tracking_ref_is_never_written_through(engine, proj, tmp_
         commit = git(repo, "rev-parse", "v1.1.0^{commit}")
         later["sha"] = git(repo, "commit-tree", f"{commit}^{{tree}}", "-p", commit,
                            "-m", "later work")
-        git(repo, "push", "-q", str(remote), f"{later['sha']}:refs/heads/main")
+        push_as_someone_else(repo, remote, f"{later['sha']}:refs/heads/main")
 
     a = proven(engine, repo, "feature a")
     out = apply(engine, repo, version="1.1.0", entry_ids=[a], on_point=move_remote_branch)
@@ -979,7 +1014,7 @@ def test_k35_the_refresh_never_moves_the_tracking_ref_backwards(engine, proj, tm
         commit = git(repo, "rev-parse", "v1.1.0^{commit}")
         newer["sha"] = git(repo, "commit-tree", f"{commit}^{{tree}}", "-p", commit,
                            "-m", "newer work")
-        git(repo, "push", "-q", str(remote), f"{newer['sha']}:refs/heads/main")
+        push_as_someone_else(repo, remote, f"{newer['sha']}:refs/heads/main")
         git(repo, "fetch", "-q", "origin")
 
     a = proven(engine, repo, "feature a")
@@ -1007,7 +1042,7 @@ def test_k35_a_mirror_refspec_never_writes_a_local_branch(engine, proj, tmp_path
         commit = git(repo, "rev-parse", "v1.1.0^{commit}")
         later["sha"] = git(repo, "commit-tree", f"{commit}^{{tree}}", "-p", commit,
                            "-m", "later work")
-        git(repo, "push", "-q", str(remote), f"{later['sha']}:refs/heads/main")
+        push_as_someone_else(repo, remote, f"{later['sha']}:refs/heads/main")
 
     a = proven(engine, repo, "feature a")
     out = apply(engine, repo, version="1.1.0", entry_ids=[a], on_point=move_remote_branch)
