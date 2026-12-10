@@ -120,8 +120,10 @@ def test_triage_names_only_real_mcp_tools_and_parameters(which):
     otherwise send the model into a refusal it cannot explain."""
     tools = _mcp_tools()
     calls = _calls(_triage_doc(which))
-    assert {"open_triage", "record_findings", "suggest_findings", "close_triage"} \
-        <= {name for name, _ in calls}, which
+    assert {"open_triage", "record_findings", "suggest_findings", "verify_finding",
+            "withdraw_participant", "annotate_findings", "set_dependencies",
+            "export_triage", "decide_findings_from_text", "accept_suggestions",
+            "close_triage"} <= {name for name, _ in calls}, which
     for name, params in calls:
         assert name in tools, f"{which}: {name} is not an MCP tool"
         unknown = set(params) - tools[name]
@@ -143,7 +145,8 @@ def test_triage_cli_commands_as_written_parse(which):
 
     commands = _cli_commands(_triage_doc(which))
     verbs = {c.split()[2] for c in commands}
-    assert {"page", "record", "suggest", "decide", "accept", "close"} <= verbs, (which, verbs)
+    assert {"export", "page", "record", "suggest", "verify", "deps", "annotate", "withdraw",
+            "decide", "accept", "close"} <= verbs, (which, verbs)
     parser = cli.build_parser()
     for command in commands:
         filled = re.sub(r"<[^>]*>", "x", command).replace("[", "").replace("]", "")
@@ -161,10 +164,13 @@ def test_triage_skill_keeps_decisions_the_owners_own():
                  "Note and reject never create items.",
                  "never repair his text yourself"):
         assert rule in flat, rule
-    # The audit fields name the owner, the proposer is bound to what he saw.
+    # The audit fields name the owner; proposals are recorded under the
+    # proposer, and agreement between voices never stands in for his act.
     assert 'decided_by="owner"' in flat
-    assert "expected_by=<the SUGGESTED.by of the page he saw>" in flat
-    assert "suggestions=<SUGGESTED.answers>" in flat
+    assert "by=<proposer>, suggestions=<the map>" in flat
+    assert "Record them under the proposer's label, never under the transporter's" in flat
+    assert "nothing is ever accepted without the owner's explicit act" in flat
+    assert "Agreement between voices is a reading aid, never consent" in flat
 
 
 def test_triage_skill_never_repeats_a_ledger_write_on_resume():
@@ -300,11 +306,148 @@ def test_triage_skill_publishes_the_plain_layer_through_artifact_files():
 @pytest.mark.parametrize("which", TRIAGE_DOCS)
 def test_triage_consultant_reads_cards_json_not_the_page(which):
     """Owner decision 2026-10-21 (K-4 a): every build writes cards.json beside
-    the page — the bytes of `dct triage export --json` — and a consultant
-    works from that file, never from the HTML."""
+    the page — the bytes `dct triage export` prints (JSON; `--json` no longer
+    changes anything, #931) — and a consultant works from that file, never
+    from the HTML."""
     flat = _flat(_triage_doc(which))
-    assert "the bytes `dct triage export --json` prints" in flat, which
+    assert "the bytes `dct triage export` prints" in flat, which
+    assert "`dct triage export --json`" not in flat, which
     assert "never the HTML" in flat, which
     assert "One page per directory" in flat, which
     assert "`cards.json` beside the page" in flat, which
-    assert "CARDS` constant)" not in flat, which
+
+
+# --- /triage lanes (#1152): the flow before the owner sees the page ----------
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_prose_names_no_page_constant(which):
+    """#931: the page data is one JSON block; a workflow that still points at
+    the page's JS constants (or checks `const CLOSED = null;`) checks
+    something no page has any more."""
+    text = _triage_doc(which)
+    for name in re.findall(r"\b(?:CARDS|SUGGESTED|CLOSED|STRINGS|STORAGE_KEY)\b", text):
+        pytest.fail(f"{which}: names the page constant {name}")
+    assert "node --check" not in text, which
+    flat = _flat(text)
+    assert "its `closed` is null and its `digest` equals the printed one" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_page_build_output_is_quoted_as_the_cli_prints_it(which):
+    flat = _flat(_triage_doc(which))
+    assert "`<out>: <n> cards, closed=<yes|no>, digest=<hex>`" in flat, which
+    assert "`<dir>/cards.json: cards export, <n> cards`" in flat, which
+    assert "`<dir>/cards-blind.json: blind export, <n> cards`" in flat, which
+    assert "suggested=<by>" not in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_keeps_one_position_per_finding(which):
+    """Rubric §3: findings are never grouped into a joint position; only a
+    duplicate fingerprint merges; a shared fix site is a marker per card."""
+    flat = _flat(_triage_doc(which))
+    assert "**One finding = one position:** findings are never grouped" in flat, which
+    assert "only duplicates (the same fingerprint) are merged" in flat, which
+    assert re.search(r"`same_fix`[^.]*a marker on each card, never a joint decision", flat), which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_verifies_uncertain_findings_before_any_proposal_counts(which):
+    flat = _flat(_triage_doc(which))
+    assert "is checked BEFORE any proposal counts — read-only" in flat, which
+    assert "a time-boxed failing test kept outside the tree" in flat, which
+    assert "No production code changes" in flat, which
+    assert "makes every current proposal on that finding stale" in flat, which
+    assert re.search(r"\*\*When a voice proposes verify\*\*, verify the finding, record the "
+                     r"result, then ask every voice again", flat), which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_counter_model_is_another_family_working_blind(which):
+    flat = _flat(_triage_doc(which))
+    assert "A model of ANOTHER family than the author of the cards" in flat, which
+    assert "in a FRESH session" in flat, which
+    assert "Its input is the BLIND export" in flat, which
+    assert "never `cards.json` and never the page" in flat, which
+    assert "Without a counter-model the page shows no lanes and nothing counts as agreed" \
+        in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_runs_one_exchange_round_and_leaves_requirements_to_the_owner(which):
+    text = _triage_doc(which)
+    flat = _flat(text)
+    assert "each side gets the other side's argument ONCE" in flat, which
+    assert "A side gives way only by naming the evidence that convinced it" in flat, which
+    assert "There is no second round" in flat, which
+    assert "A requirement choice (a spec-gap, two requirements in conflict, class decide) " \
+        "always goes to the owner, even when every voice agrees" in flat, which
+    coordinator = [a for a in _call_args(text, "suggest_findings") if 'role="coordinator"' in a]
+    assert coordinator and all("reason" in a for a in coordinator), which
+    annotations = _call_args(text, "annotate_findings")
+    assert any("difference" in a and "exchange" in a for a in annotations), which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_records_dependencies_and_one_spot_check(which):
+    flat = _flat(_triage_doc(which))
+    assert "A FULL REPLACE: pass the whole set every time" in flat, which
+    assert "Exactly one agreed finding (`agreed` in the export) gets `spot: true`" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_chat_summary_reports_lanes_not_cards(which):
+    flat = _flat(_triage_doc(which))
+    assert "the count per lane" in flat, which
+    assert "one line per dispute" in flat, which
+    assert "one line per requirement choice" in flat, which
+    assert "the spot-check position" in flat, which
+    assert "Never a second set of cards" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_transcribes_files_instead_of_re_emitting_cards(which):
+    flat = _flat(_triage_doc(which))
+    assert "never transcribed card by card into a tool call" in flat, which
+    assert "`dct triage record <code> --project <slug> --from-file <file> --json`" in flat, which
+    assert "`dct triage suggest <code> --project <slug> --from-file <file> --by <proposer>`" \
+        in flat, which
+    assert "Only when the host refuses the CLI call" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_decides_and_closes_as_the_ledger_now_does(which):
+    """Lanes §6-§7 and D8 / D9: a version 2 text is bound to its page's
+    digest, the acceptance takes only fully agreed findings, the close
+    records the unanswered as left open, an older client's proposal is
+    submitted again, and a silent participant is withdrawn."""
+    flat = _flat(_triage_doc(which))
+    assert "it is refused when the cycle changed since that page was built — rebuild" in flat, which
+    assert "It accepts ONLY the agreed findings" in flat, which
+    assert "`incomplete` (a voice has no current position) or `not_agreed`" in flat, which
+    assert re.search(r"undecided is recorded as `discuss` with basis `left_open`", flat), which
+    assert "submitted again with the current client" in flat, which
+    assert "withdrawn with its reason" in flat, which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_paste_arrives_as_a_chat_message(which):
+    """#932: a dialog's free-text field joins the lines of the pasted text,
+    which the parser then refuses; the dialog asking how to close names the
+    chat-message channel."""
+    flat = _flat(_triage_doc(which))
+    assert "The owner's decision text arrives as an ordinary chat message — never through " \
+        "a dialog's free-text field" in flat, which
+    assert re.search(r"that asks how to close names that channel[^.]*\"paste the page's "
+                     r"decision text as a normal chat message\"", flat), which
+
+
+@pytest.mark.parametrize("which", TRIAGE_DOCS)
+def test_triage_topic_is_a_short_name(which):
+    """#933: the topic becomes the page title and the decision text's first
+    line; the detail of what was reviewed goes into scope."""
+    flat = _flat(_triage_doc(which))
+    assert "`topic` a short name of what was reviewed, a few words" in flat, which
+    assert "it becomes the page title and the first line of the decision text" in flat, which
+    assert "`scope` holds the detail" in flat, which

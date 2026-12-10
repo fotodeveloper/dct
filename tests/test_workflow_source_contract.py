@@ -139,7 +139,7 @@ def test_triage_acceptance_keeps_saved_digest_proof_and_conditional_text_origin(
     text = " ".join(workflow("triage", host).split())
     assert "never a read of the page's current URL as the only proof" in text
     assert "local file exactly as published in this session" in text
-    assert "CLOSED.answers[K-n].origin" in text
+    assert "closed.answers[K-n].origin" in text
     assert "only when the decision came from a prefilled paste" in text
     assert "later decisions without that origin reset it" in text
 

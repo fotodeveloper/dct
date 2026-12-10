@@ -7,12 +7,13 @@ description: "[dct] Run a review's findings through the dct triage ledger: recor
 # $triage — Review findings through the ledger
 
 The ledger is the single source of a triage: findings are recorded right
-after the review is consolidated, every version of the page is DERIVED from
-`export_triage` by `dct triage page`, an agent's prefill goes in through
+after the review is consolidated; uncertain findings are verified, a
+counter-model answers every finding blind, one exchange round settles what it
+can, and only then does the owner see a page. Every version of the page is
+DERIVED from `export_triage` by `dct triage page`; proposals go in through
 `suggest_findings`, the owner's answers through `decide_findings_from_text` /
 `accept_suggestions`, and the closed page is derived from `close_triage`.
-Nobody edits a page file by hand, and nobody hand-writes its `CARDS`,
-`SUGGESTED` or `CLOSED`.
+Nobody edits a page file or its data by hand.
 
 ## Tool discovery
 
@@ -31,9 +32,9 @@ One mode per request, chosen from the user's words in any language:
 
 | The user says | Mode |
 |---|---|
-| "record the findings", "open the triage" (after a consolidated review) | **open**, then **page** |
+| "record the findings", "open the triage" (after a consolidated review) | **open**, then **prepare**, then **page** |
 | "build the page", "publish the triage page", "rebuild it" | **page** |
-| "Codex filled in the proposals", "redeploy the triage", an agent's answer file | **prefill** |
+| "Codex filled in the proposals", "redeploy the triage", an agent's answer file | **prefill**, then **page** |
 | the page's generated decision text pasted into the chat, "accept the proposals as final" | **close** |
 
 A word the user merely quotes or mentions is not a command. When the cycle
@@ -48,35 +49,56 @@ tools never auto-detect it from the working directory. The CLI resolves a
 N` needs no project.
 
 **Inspect first (resume rule).** Every mode starts by reading the cycle:
-`export_triage(cycle=<code>, project=<slug>)` (or `cycle_id`). What it shows
-decides what is still to do — a mode never repeats a write that already
-succeeded:
+`export_triage(cycle=<code>, project=<slug>)` (or `cycle_id`; the CLI twin
+`dct triage export <code> --project <slug>` prints the same JSON). What it
+shows decides what is still to do — a mode never repeats a write that
+already succeeded:
 
 - No such cycle → only **open** may create it.
 - An open cycle without cards (a record that failed) → reuse it: record the
   findings into it; never open a second cycle for the same review.
 - An open cycle WITH cards → never record them again (a re-recorded card is a
-  NEW finding, a duplicate).
+  NEW finding, a duplicate). Its `verified`, `proposals`, `dependencies` and
+  annotations show how far **prepare** got.
 - A closed cycle (`closed` is not null) → never decide, accept or close it
   again; only the page build, the publication and the closure note are
   retried. Report it as "ledger closed; publication pending" until they are
   done.
+- A refusal naming findings with a proposal written by an older dct client →
+  those proposals are submitted again with the current client (**prefill**,
+  from the agent's file); nothing else lifts the refusal.
+
+**Files, not re-emitted cards.** Findings, proposals, verifications,
+dependencies and annotations that exist as a file (an agent's output, the
+consolidated array) are recorded from the file with the CLI twin (`dct
+triage record` / `suggest` / `verify` / `deps` / `annotate … --from-file`) —
+the same core function, validation and atomicity — never transcribed card by
+card into a tool call. Only when the host refuses the CLI call does the MCP
+tool take the file's content. An invalid entry, invalid JSON or a duplicate
+key writes nothing: report the error verbatim and fix the file.
 
 ## Mode: open
 
 The coordinator has consolidated the reviews (rubric §3: findings merged by
 fingerprint, class derived) and every review of the diff has finished — the
-review → triage → fix gate below.
+review → triage → fix gate below. **One finding = one position:** findings
+are never grouped into themes, packages or joint positions for the owner;
+only duplicates (the same fingerprint) are merged. Several findings fixed at
+one site stay separate cards, each marked "same fix as K-n" in **prepare**.
 
 1. `mcp__dct__open_triage(code, topic, created_by, project, scope,
    base_commit, language)` — `code` a short handle (e.g. `rev-877-r2`), unique among
-   the project's live cycles; `created_by=<known_actor_identity>` follows
-   the shared known-component rule below (true client sufficient; no guessed
-   project or UTC time); `scope` what was reviewed (diff range, files);
-   `base_commit` the cycle's fixed base commit; `language` the page
-   language of the cycle (omit it to take `[triage] language` of `dct.toml`,
-   else `en`) — fixed for the cycle's page, rebuilds and accepted-proposal
-   prefix. REMEMBER the returned `cycle_id`.
+   the project's live cycles; `topic` a short name of what was reviewed, a
+   few words (e.g. "release flow, round 2") — it becomes the page title and
+   the first line of the decision text, so the detail never goes there;
+   `scope` holds the detail (item, diff range, files);
+   `created_by=<known_actor_identity>` follows the shared known-component
+   rule below (true client sufficient; no guessed project or UTC time) and
+   becomes the cycle's coordinator voice; `base_commit` the cycle's fixed
+   base commit; `language` the page language of the cycle (omit it to take
+   `[triage] language` of `dct.toml`, else `en`) — fixed for the cycle's
+   page, rebuilds and accepted-proposal prefix. REMEMBER the returned
+   `cycle_id`.
 2. **Purpose and use check** before recording (the class is a recommendation
    and the rubric's threat model is an input to it, not a constant): for every
    card say in its context who supplies the trigger input and whether the
@@ -93,28 +115,130 @@ review → triage → fix gate below.
    hand-written lexer, parser or sanitizer) is recorded as `cls` decide with
    `clsWhy` "class recurrence: structural change or backlog" — never another
    fix round; the summary says so.
-3. `mcp__dct__record_findings(findings=<CARDS>, cycle_id=<id>)` — ONE call
-   with the whole array (atomic: one invalid finding = nothing written). Each
-   finding carries `src` — the reviewer(s) as free display text (`codex`,
-   `panel:security + codex`) — AND `reviewers`, the list of canonical
-   reviewer tokens (lowercase, `^[a-z0-9][a-z0-9:._-]*$`, no duplicates, e.g.
-   `["codex", "panel:security"]`). The coordinator knows who reported what:
-   always pass `reviewers`; never derive them by guessing from `src`.
-   **Findings already in a file** (the consolidated array in exactly this
-   shape, e.g. a consolidation agent's output) are recorded from the file,
-   never re-emitted card by card through the call:
-   `dct triage record <code> --project <slug> --from-file <file> --json` —
-   the same core function, validation and atomicity (an invalid finding,
-   invalid JSON or a duplicate key writes nothing: report the error
-   verbatim and fix the file). Only when the host refuses the CLI call does
-   the MCP call above take the file's array.
+3. Record the whole array in ONE write (atomic: one invalid finding =
+   nothing written). Each finding carries `src` — the reviewer(s) as free
+   display text (`codex`, `panel:security + codex`) — AND `reviewers`, the
+   list of canonical reviewer tokens (lowercase, `^[a-z0-9][a-z0-9:._-]*$`,
+   no duplicates, e.g. `["codex", "panel:security"]`). The coordinator knows
+   who reported what: always pass `reviewers`; never derive them by guessing
+   from `src`. The consolidated array is a file: `dct triage record <code>
+   --project <slug> --from-file <file> --json`. Only when the host refuses
+   the CLI call: `mcp__dct__record_findings(findings=<the file's array>,
+   cycle_id=<id>)`.
 4. The ack's `recorded[]` (with `--json`, the list the CLI prints) lists
    `{seq, finding_id, first_seen_id}`: every
    finding with a non-null `first_seen_id` is a RECURRING fingerprint —
    name it in the summary (K-n and the finding it recurs from). K-n numbers
    start at K-1 in every cycle; the page marks a recurring card with the
    earlier round's K-n and decision (the export's `prev`).
-5. Continue with **page** in the same turn.
+5. Continue with **prepare** in the same turn.
+
+## Mode: prepare
+
+Before the page reaches the owner, in this order: verification, the
+counter-model, one exchange round, dependencies and markers. Each step
+records into the ledger; none of them decides anything.
+
+### 1. Verification of uncertain findings
+
+Every finding of class verify, every one whose facts the reviewers dispute,
+and every one a voice proposes to verify is checked BEFORE any proposal
+counts — read-only: a time-boxed failing test kept outside the tree (the
+session scratchpad), or a complete argument from the code. No production code
+changes; this is the one step that needs no owner decision. Record each
+result:
+
+`mcp__dct__verify_finding(finding="K-<n>", result=<reproduced |
+not_reproduced | confirmed_by_reading | refuted>, text=<what was checked and
+found>, verified_by=<known_actor_identity>, evidence=<the test path or
+file:line>, changes=<{S, O, E} that move>, reason=<why they move>,
+cycle_id=<id>)` — or from a file `{finding, result, text, evidence, changes,
+reason}`: `dct triage verify <code> --project <slug> --from-file <file> --by
+<who>`. A changed field needs its `reason`; the export keeps the reviewer's
+original value visible (`orig`). The ack names `changed`, the new
+`class_rec`, `override_kept` (the derived class moved under a class override:
+re-check the override) and `decided_before` (a decision the owner already
+recorded is kept: tell him, so he re-decides if the result matters).
+
+A verification makes every current proposal on that finding stale, the
+coordinator's included: a stale proposal is no position. **When a voice
+proposes verify**, verify the finding, record the result, then ask every
+voice again on that finding with the result in hand — its earlier proposals
+no longer count.
+
+### 2. The counter-model
+
+A model of ANOTHER family than the author of the cards (cards consolidated by
+a Claude model → a Codex or other non-Claude model, and the reverse) answers
+every card in a FRESH session, checking each against the code. Its input is
+the BLIND export — `dct triage export <code> --project <slug> --blind`
+written to a file, or the `cards-blind.json` every page build writes beside
+the page — with the checkout; never `cards.json` and never the page: they
+carry the recommendation, the class, the option rationale and the other
+voices. It answers every card as `{"K-n": {dec, opt, note}}` — `dec` one of
+fix / verify / backlog / reject / note / discuss, `opt` one of that card's
+option keys, `note` its argument from the code — and records them through
+**prefill** under its own label (e.g. "Codex (gpt-5.5)": the model only when
+known). Every counter participant is a voice: a finding is agreed only when
+every voice holds the same current position on it.
+
+Without a counter-model the page shows no lanes and nothing counts as agreed;
+say so in the summary. A participant that will not answer (a failed run, the
+wrong model) is withdrawn with its reason, never left as a silent voice that
+keeps every finding incomplete: `mcp__dct__withdraw_participant(by=<its
+label>, reason=<why>, cycle_id=<id>)` or `dct triage withdraw <code>
+--project <slug> --by <label> --reason "<why>"`. Its rows stay as history and
+its label cannot come back: a new run is a new label.
+
+### 3. One exchange round
+
+Where the positions on a finding differ (the export's card `positions` has
+more than one entry), each side gets the other side's argument ONCE: the
+counter-model in a fresh read of that finding with the other position and its
+note; the coordinator reading the counter's note against the code. A side
+gives way only by naming the evidence that convinced it:
+
+- the counter-model re-submits under its own label through **prefill**, the
+  entry carrying `reason`;
+- the coordinator revises its own position (its default is the baseline the
+  class gives) with `mcp__dct__suggest_findings(by=<the cycle's created_by>,
+  role="coordinator", suggestions=<{"K-n": {dec, opt, note, reason}}>,
+  cycle_id=<id>)` or `dct triage suggest <code> --project <slug> --from-file
+  <file> --by <the coordinator label> --role coordinator`. `reason` is
+  required whenever a position changes.
+
+Then record what remains with the coordinator's annotations:
+`mcp__dct__annotate_findings(annotations=<{"K-n": {difference, exchange}}>,
+by=<known_actor_identity>, cycle_id=<id>)` or `dct triage annotate <code>
+--project <slug> --from-file <file> --by <who>` — `difference` one sentence
+on what still separates the positions, `exchange` the outcome of the round
+when no single revision reason says it (texts in the cycle's language; `""`
+clears a key). There is no second round: a difference that remains goes to
+the owner as a dispute. A requirement choice (a spec-gap, two requirements in
+conflict, class decide) always goes to the owner, even when every voice
+agrees on it.
+
+### 4. Dependencies, markers, the spot check
+
+- **Dependencies.** Where choosing a variant of one finding makes another
+  unnecessary (`moot`) or changes its sensible variant (`info`), record the
+  pair: `mcp__dct__set_dependencies(dependencies=<[{first, opt, then:
+  ["K-n"…], effect, why, text}]>, recorded_by=<known_actor_identity>,
+  cycle_id=<id>)` or `dct triage deps <code> --project <slug> --from-file
+  <file> --by <who>` — `why` is shown on the dependent before the choice,
+  `text` once it is triggered. A FULL REPLACE: pass the whole set every time
+  (`[]` clears it); a loop of moot pairs is refused. The page orders and
+  applies them; report `auto_reverted`.
+- **Same-fix marker.** Findings fixed at one site each get `same_fix` ("same
+  fix as K-n", in the cycle's language) through `annotate_findings` — a
+  marker on each card, never a joint decision.
+- **Spot check.** Exactly one agreed finding (`agreed` in the export) gets
+  `spot: true` through `annotate_findings`, preferably the agreed fix with the
+  most at stake: agreement between models depends on how the question was
+  put, so the page shows that one expanded. Moving it clears the other in
+  the same call (`spot: false`).
+
+Continue with **page**.
 
 ## Mode: page
 
@@ -124,37 +248,54 @@ review → triage → fix gate below.
    `<safe code>` is the cycle code with every character outside
    `[A-Za-z0-9._-]` replaced by `-`. Create the directory first (`mkdir -p`)
    — the CLI refuses a missing parent directory. One page per directory: the
-   build keeps its companion files (`cards.json`, `plain.json`) beside it.
+   build keeps its companion files (`cards.json`, `cards-blind.json`,
+   `plain.json`) beside it.
 2. Build from the ledger:
    `dct triage page <code> --project <slug> --out <path>` (dct builds from
    the template it ships, in the cycle's language, unless `--template
    <path>` or `[triage] template` in `dct.toml` names another; a template
-   written before dct shipped its own is refused with the upgrade path —
-   pass it on to the user). The CLI
-   is read-only on the database and prints `<out>: <n> cards, closed=<yes|no>,
-   suggested=<by>, digest=<hex>` (or `suggested=none`) — the digest of the
-   proposals exactly as this build put them on the page. It also writes
+   that is refused names what it lacks — pass it on to the user). The CLI is
+   read-only on the database and prints `<out>: <n> cards, closed=<yes|no>,
+   digest=<hex>` — the digest of the very export the page holds, the one its
+   decision text and an acceptance are checked against. It also writes
    `cards.json` beside the page — the export the page was built from, the
-   bytes `dct triage export --json` prints — and prints `<dir>/cards.json:
-   cards export, <n> cards`. That file is what a consultant reads (the
-   cards, their options, proposals and decisions as recorded), never the
-   HTML. A rebuild of THE SAME cycle onto its own path adds
-   `--force`; never `--force` onto any other path — the published or closed
-   page of another cycle is never overwritten.
+   bytes `dct triage export` prints — and prints `<dir>/cards.json: cards
+   export, <n> cards`; and `cards-blind.json`, the bytes `dct triage export
+   --blind` prints, the counter-model's input, printing `<dir>/cards-blind.json:
+   blind export, <n> cards`. `cards.json` is what a consultant reads (the
+   cards, their options, positions and decisions as recorded), never the
+   HTML. A rebuild of THE SAME cycle onto its own path adds `--force`; never
+   `--force` onto any other path — the published or closed page of another
+   cycle is never overwritten.
 2a. **The plain-language layer** (section below), when the template reads
    it: write the cycle's plain file and add `--plain <the cycle's plain
    file>` to the build — it validates the file against the cycle's cards,
    copies it as `plain.json` beside the page and prints one more line
    `<dir>/plain.json: plain layer, <n> cards` — then publish the two
    together.
+2b. **Record the digest** the build printed (`digest=<hex>`) with the page
+   you publish: it identifies what the owner sees. Name it in the report.
+   Every later write to the cycle — a card, a verification, a proposal, a
+   dependency, an annotation — changes it: rebuild and republish before the
+   owner answers, and only the digest of the page actually published counts.
+   Decisions are outside it.
+2c. Before publishing an open page, read the `cards.json` the build wrote:
+   publish only when its `closed` is null and its `digest` equals the printed
+   one. Name every finding whose `lane` is `incomplete` (a voice has no
+   current position on it): it has no bulk action and the owner decides it
+   by hand.
 3. When the host refuses the CLI call, give the exact `dct triage page` command to run and continue only from its actual output.
 4. Publish only through a publishing/artifact capability actually available and authorized on this host. Use the same local path and destination for a republish when the publisher supports a stable URL; do not claim URL stability without that capability. Descriptions use the conversation language, including their first word, and say the page collects the owner's answers. The page's storage key comes from the cycle id, preserving viewer drafts on a rebuild. With the plain-language layer, publish `plain.json` beside the page as a supporting file on every publish (open, prefill, closed) when the publisher supports supporting files; otherwise report the layer as not published.
 5. After the FIRST successful publish, call `update_triage(artifact_url=<actual url>, cycle_id=<id>)` for an open cycle. Do not store a local path as a published URL.
 6. If publication is unavailable, return the local artifact and exact next action/command. Report publication pending; a generic MCP connection does not establish a publisher. For proposals record that local build's digest with its exact artifact; acceptance still needs the exact digest of the artifact the owner actually saw. Never invent a published page or require Claude login.
 
-7. The chat carries the status, the link and the count per class
+7. **The chat summary** carries the status, the link and the digest, then:
+   the count per lane (the `lane` values of `cards.json`; per class
    (`mcp__dct__list_findings(project=<slug>, cycle_id=<id>, limit=0)`, column
-   `class`) — never a second set of cards.
+   `class`) while the cycle has no counter voice, said so); one line per
+   dispute (K-n, the positions and the remaining difference); one line per
+   requirement choice; the spot-check position; the recurring fingerprints;
+   the verifications that moved a field. Never a second set of cards.
 
 ## The plain-language layer
 
@@ -188,7 +329,7 @@ the page (open, prefill, closed) carries it:
   keeps it, refreshed where a decision changed what a text says.
 - **A reading aid, never a decision.** The layer changes no card, no state,
   no proposal and no generated decision text; the ledger stays the source,
-  and the proposals' digest does not depend on it (a rebuild leaves it
+  and the page's digest does not depend on it (a rebuild leaves it
   unchanged). A changed text means an edited JSON file and a republish; the
   page file is still never hand-edited.
 - A template without the slot ignores the file: skip the layer, nothing else
@@ -196,113 +337,119 @@ the page (open, prefill, closed) carries it:
 
 ## Mode: prefill
 
-An agent (Codex, a consultant) proposed answers for an OPEN cycle. Its
-input is the `cards.json` beside the page (written by every build, see
-**page**), never the page's HTML.
+An agent (the counter-model, a consultant) proposed answers for an OPEN
+cycle. Its input was the blind export (the counter-model) or the `cards.json`
+beside the page (a consultant), never the page's HTML.
 
-1. Read its proposals: a file it left or its answer in the chat, in the
-   page's SUGGESTED shape `{by, date, answers: {"K-n": {dec, opt, note}}}`
-   (an older flat map `{"K-n": {dec, opt, note}}` is the `answers` alone). An
-   agent that edited a page file instead: read its `SUGGESTED` constant from
-   that file and NEVER publish the edited file — it is rebuilt from the
+1. Read its proposals: a file it left or its answer in the chat, the map
+   `{"K-n": {dec, opt, note, reason}}` keyed by the cards it answers. An
+   agent that edited a page file instead: take its proposals from what it
+   wrote and NEVER publish the edited file — the page is rebuilt from the
    ledger below.
-   The agent reads the cards from the `cards.json` beside the page, never from the page's HTML. Use the actual available transport: an agent with permitted DCT MCP writes `suggest_findings` directly, then the coordinator verifies the stored proposals and skips duplicate writes. An agent without permitted MCP leaves `suggested.json` in the SUGGESTED shape for the coordinator to record with `by` = the actual proposer. Background/noninteractive execution alone neither proves nor disproves MCP availability. Never require Claude login or pretend an unavailable tool was called; inspect actual authorization/capability. The ledger records the proposer rather than the file transporter.
-2. `mcp__dct__suggest_findings(by=<SUGGESTED.by>,
-   suggestions=<SUGGESTED.answers>, cycle_id=<id>)` — for a proposal-input
-   envelope, only the intended new
-   proposals, keyed by `K-n`, each containing `dec`, `opt`, `note`; never the
-   whole `{by, date, answers}` envelope. An export also carries
-   `suggested.answers[K-n].by`, the proposer of that individual card; the
-   top-level `suggested.by` is only the latest proposer. Both are export
-   metadata, not proposal-input keys or owner identity. When reusing exported
-   answers, explicitly project the selected cards to `dec`, `opt`, `note` and
-   name the actual proposer of this batch in `by`; never replay all mixed-author
-   answers under the latest proposer. Untouched cards retain their own
-   attribution. Proposals never touch a decision.
-   **Proposals already in a file** are recorded from the file, never
-   re-emitted through the call: `dct triage suggest <code> --project <slug>
-   --from-file <file> --by <proposer>` — the same core function and
-   validation. The file holds exactly the `suggestions` map, the flat
-   `{"K-n": {dec, opt, note}}`; from a file in the SUGGESTED shape (step 1)
-   record its `answers` object alone, written to a file of its own (e.g.
-   with `jq .answers`) — the command refuses the envelope. Only when the
-   host refuses the CLI call does the MCP call above take the map.
-3. Rebuild onto the same path (`dct triage page <code> --project <slug>
-   --out <path> --force`, plus `--plain` with its `codex` lines updated when
-   the page carries the plain-language layer above) and republish to the
-   same URL, with its `plain.json`, and a description saying, in the language of the conversation, that the page is open and
-   carries proposals by <by>, not decisions ("Open — proposals by <by>, not
-   decisions"). **Record the digest** the build printed (`digest=<hex>`):
-   it identifies the proposals the owner sees on the published page. Name
-   it in the report (`SUGGESTED.digest <hex>`) so a later session finds it;
-   the published page also carries it in its `SUGGESTED` constant. A later
-   rebuild that changes the proposals publishes a new digest — only the
-   digest of the page actually published counts.
-4. Before that republish, verify the rebuilt file and publish only when all
-   four hold: `const CLOSED = null;` occurs exactly once; the inline script
-   passes `node --check`; every card has a proposal with a valid `dec` and an
-   `opt` among its options (report a card without one instead of publishing
-   it silently); `STORAGE_KEY` equals the first published version's
-   (`triage-<project>-<code>-c<cycle id>-v1`).
-5. Report the link, how many cards got a proposal, every proposal whose
-   variant differs from the card's recommendation, and that the owner's
-   answers still come back as the page's generated text pasted into the chat
-   (or his explicit acceptance of the proposals).
+   The agent reads the cards from the blind export (the counter-model) or the `cards.json` beside the page (a consultant), never from the page's HTML. Use the actual available transport: an agent with permitted DCT MCP writes `suggest_findings` directly under its own label, then the coordinator verifies the stored positions (`export_triage`) and skips duplicate writes. An agent without permitted MCP leaves its answers as a file holding the map above, for the coordinator to record with `by` = the actual proposer. A counter-model runs in a fresh session; wait for it to finish rather than cutting it short. Background/noninteractive execution alone neither proves nor disproves MCP availability. Never require Claude login or pretend an unavailable tool was called; inspect actual authorization/capability. The ledger records the proposer rather than the file transporter.
+2. Record them under the proposer's label, never under the transporter's:
+   `dct triage suggest <code> --project <slug> --from-file <file> --by
+   <proposer>` (role counter). The file holds exactly that map, never the
+   whole `{by, date, answers}` envelope an older agent may write (the
+   command refuses it) — record its `answers` object alone, written to a
+   file of its own (e.g. with `jq .answers`).
+   Only when the host refuses the CLI call:
+   `mcp__dct__suggest_findings(by=<proposer>, suggestions=<the map>,
+   cycle_id=<id>)`. Each label is one voice with its own revisions: another
+   label never overwrites it, the same label re-submitting replaces its own
+   current position. A changed position needs `reason`; an identical
+   resubmission comes back in `unchanged`. Refused: a counter under the
+   coordinator's label, a withdrawn label. Proposals never touch a decision.
+3. A proposal of verify, or a position that differs from another voice's, is
+   not finished here: run **prepare** steps 1 and 3 on those findings (a
+   finding whose exchange round already ran gets no second one), then
+   build and republish the page (**page**) — same path, `--force`, plus
+   `--plain` with its `codex` lines updated when the page carries the
+   plain-language layer above — to the same URL, with its `plain.json`, and a
+   description saying, in the language of the conversation, that the page is
+   open and carries proposals, not decisions ("Open — proposals by <by>, not
+   decisions"). Record the new `digest=<hex>`.
+4. Report the link, the digest, how many cards each voice answered, every
+   finding still `incomplete`, every dispute, and that the owner's answers
+   still come back as the page's generated text pasted into the chat (or his
+   explicit acceptance of the agreed positions).
 
 ## Mode: close
+
+**The channel.** The owner's decision text arrives as an ordinary chat
+message — never through a dialog's free-text field, which joins its lines
+(the parser then refuses it as text that lost its line breaks). A
+decision interaction that asks how to close names that channel in the option
+for his own answers: "paste the page's decision text as a normal chat
+message".
 
 1. **The owner pasted the decision text** →
    `mcp__dct__decide_findings_from_text(text=<the pasted text, verbatim>,
    decided_by="owner", decision_source="chat <YYYY-MM-DD>", cycle_id=<id>)`.
    The text is parsed before anything is written; a parse error (it names
    the line number and the key) writes nothing — report it verbatim and ask
-   the owner for the corrected line; never repair his text yourself. A card
-   the page left without a decision ("— (no decision)", "— (brak
-   decyzji)") and with no note is NOT addressed: it keeps
-   its stored state and comes back in the ack's `skipped` — name every
-   skipped K-n in the report (they still need the owner's answer). A
-   starting-point line ("Starting point:", "Punkt wyjścia:") in the text is
-   stored with the decisions as their
-   text origin: it shows the form was seeded from proposals, not who wrote
-   each note.
-2. **The owner accepts the proposals as final** →
+   the owner for the corrected line or a fresh paste; never repair his text
+   yourself. The page writes a version 2 text: its page line `Page: v2
+   <digest>` binds it to the page it came from, and it is refused when the
+   cycle changed since that page was built — rebuild, republish, record the
+   new digest and ask him to paste again from the new page (his draft stays
+   in his browser). A second partial paste from the same page stays valid.
+   A line marked `[accepted]` takes one of the finding's positions; a line
+   marked `[auto K-a (k)]` is an automatic note from a dependency, never
+   applied over an answer he gave by hand (listed in `auto_skipped`).
+   A card the page left without a decision ("— (no decision)", "— (brak
+   decyzji)") and with no note is NOT addressed: it keeps its stored state
+   and comes back in the ack's `skipped` — name every skipped K-n in the
+   report (they still need the owner's answer). A starting-point line
+   ("Starting point:", "Punkt wyjścia:") in the text is stored with the
+   decisions as their text origin: it shows the form was seeded from
+   proposals, not who wrote each note. Report `auto_reverted` (an automatic
+   note his decision ended).
+2. **The owner accepts the agreed positions as final** — only on his explicit
+   words; nothing is ever accepted without the owner's explicit act →
    `mcp__dct__accept_suggestions(decided_by="owner",
-   decision_source="chat <YYYY-MM-DD>", expected_by=<the SUGGESTED.by of the
-   page he saw>, expected_digest=<the digest recorded when that page was
-   built and published>, cycle_id=<id>)`. The digest is the one saved in
-   **prefill** (the `digest=` line of the `dct triage page` build that was
-   published, or the `SUGGESTED.digest` of that local file exactly as
-   published in this session) — NEVER a fresh one from `export_triage` or a
-   new build, and never a read of the page's current URL as the only proof:
-   both can carry proposals he has not seen. No saved digest → do not
-   accept: rebuild, republish and let him look again. It refuses when a proposal's
-   author differs from `expected_by` or the digest differs (cards or
-   proposals changed after he saw them, even by the same author — rebuild,
-   republish, record the new digest and let him look again) and when an
-   addressed finding already carries a decision; `overwrite=true` only when
-   the owner said that his proposals replace earlier decisions. Each
-   accepted note is prefixed with its author's name, so a consultant's
-   proposal is never presented as the owner's words. `without_suggestion`
-   lists the cards it left untouched —
-   they need the owner's own text. When he accepts the proposals AND changes
-   some cards, accept first, then decide his text: his text wins.
+   decision_source="chat <YYYY-MM-DD>", expected_digest=<the digest
+   recorded for the published page he saw>, expected_by=<the counter label
+   that page showed, only when it showed exactly one>, cycle_id=<id>)`. The
+   digest is the one recorded at **page** (the `digest=` line of the build
+   that was published, or the `digest` of the `cards.json` beside that
+   local file exactly as published in this session) — NEVER a fresh one from
+   `export_triage` or a new
+   build, and never a read of the page's current URL as the only proof:
+   both can carry positions he has not seen. No recorded digest → do not
+   accept: rebuild, republish and let him look again. Omit `expected_by`
+   when the page showed several counter voices. It accepts ONLY the agreed
+   findings (every voice holds the same current position) and lists every
+   other finding once: `incomplete` (a voice has no current position) or
+   `not_agreed` (several positions) — those need his own text. It refuses
+   when the digest differs (rebuild, republish, record the new digest and
+   let him look again), when nothing is agreed, and when an agreed finding
+   already carries a decision (`already_decided`); `overwrite=true` only
+   when the owner said that the accepted positions replace earlier
+   decisions. Each accepted note is prefixed with the voices that held the
+   position, so a consultant's proposal is never presented as the owner's
+   words. When he accepts AND changes some cards, accept first, then decide
+   his text: his text wins.
    CLI twins, for a host without the MCP tools (CLI texts are English; the
    parser reads the page's own labels): `dct triage decide <code> --project
    <slug> --from-text <file> --decided-by owner --source "chat <YYYY-MM-DD>"`
    (`--from-text -` reads stdin), `dct triage accept <code> --project <slug>
-   --decided-by owner --source "chat <YYYY-MM-DD>" --expected-by <by>
-   --expected-digest <the saved digest>`, and
-   for step 4 `dct triage close <code> --project <slug> --source "chat
-   <YYYY-MM-DD>" --note "<paragraph>"` (`--note` repeatable).
+   --decided-by owner --source "chat <YYYY-MM-DD>" --expected-digest <the
+   recorded digest> --expected-by <label>` (drop `--expected-by` with
+   several counter voices), and for step 4 `dct triage close <code>
+   --project <slug> --source "chat <YYYY-MM-DD>" --note "<paragraph>"`
+   (`--note` repeatable).
 3. **Partial answers.** Only the addressed cards change; the ack's
    `undecided` is the real state after the write. While it is not empty, do
-   not close: report the outstanding K-n (the skipped ones included) and
-   that the next paste continues (an open page does not show partial
-   decisions — they live in the ledger).
+   not close on your own: report the outstanding K-n (the skipped ones
+   included) and that the next paste continues (an open page does not show
+   partial decisions — they live in the ledger). Close with findings still
+   undecided only when the owner says to close now: the close records each
+   of them as left open, never as his answer.
 4. **Close.** Close only after a real owner step in this mode — his pasted
-   text recorded or his acceptance recorded — AND when `undecided` is empty.
-   Never close on an agent's proposals alone, and never close a cycle no
-   owner answer reached. A `discuss` decision counts as decided for the
+   text recorded or his acceptance recorded. Never close on an agent's
+   proposals alone, and never close a cycle no owner answer reached (the
+   close refuses it). A `discuss` decision counts as decided for the
    ledger, but the card stays open in substance: the report names it as
    still to be discussed. A closed triage records decisions; it does not
    mean any fix is done.
@@ -310,11 +457,13 @@ input is the `cards.json` beside the page (written by every build, see
    cycle_id=<id>)` — the notes say what was executed, what the answers do
    NOT approve (a commit, a push, a release) and, after an acceptance, the
    owner's words of acceptance quoted verbatim plus one sentence that the
-   per-card notes are the accepted proposal text, not his words. When the
-   pasted text carried a starting-point line, it is stored with the decision
-   and comes back as `CLOSED.answers[K-n].origin`; a note may quote it too.
-   `CLOSED.answers[K-n]` includes this `origin` only when the decision came
-   from a prefilled paste; later decisions without that origin reset it.
+   per-card notes are the accepted proposal text, not his words. Every
+   finding still undecided is recorded as `discuss` with basis `left_open`
+   and listed in the ack's `left_open`. In the closed record,
+   `closed.answers[K-n].origin` is present only when the decision came from
+   a prefilled paste (later decisions without that origin reset it); `basis`
+   when it is known; `accepted` (the voices whose position he accepted) or
+   `auto` (the sources of an automatic note).
 5. Rebuild onto the same path with `--force` (plus `--plain` when the page
    carries the plain-language layer above) and republish to the same URL,
    with its `plain.json`, and a description starting with the word "Closed" and the date, in the
@@ -335,16 +484,17 @@ input is the `cards.json` beside the page (written by every build, see
 7. **Closure note.** When the review belongs to a tracked item (the item the
    reviewed work was done for), `mcp__dct__add_note(item_id, note="Triage
    <code> closed <YYYY-MM-DD>: <n> fix, <n> verify, <n> backlog, <n> reject,
-   <n> note, <n> discuss — <page url>")`. No item known → say so; never pick
-   one by guess.
+   <n> note, <n> discuss (<n> left open) — <page url>")`. No item known → say
+   so; never pick one by guess.
 8. **Report**: the link; which decisions approve fixes (each fix / verify K-n
    with its variant); for every open fix / verify finding one explicit
    follow-up sentence — who does what next (the fix to implement, or the
    check to run and its reopen condition per the rubric; an unreproduced
    verify goes to dct tagged `unreproduced`), since closing the triage
-   finished none of them; every `discuss` card as still open; the skipped
-   cards, if any; the items promoted; and, in plain words, that commit, push
-   and release are NOT approved by these answers.
+   finished none of them; every `discuss` card as still open, the left-open
+   ones named as unanswered; the skipped cards, if any; the items promoted;
+   and, in plain words, that commit, push and release are NOT approved by
+   these answers.
 
 ## Rules
 
@@ -356,16 +506,22 @@ The common consent boundary is the exact readable proposal before the user's exp
 
 Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
 - **Consent.** Decisions come only from the owner's own text. An agent's
-  proposals never become decisions without the owner's acceptance. Note and
-  reject never create items. `decided_by` / `decision_source` are an audit
-  record, never filled for a decision the owner did not make.
+  proposals never become decisions without the owner's acceptance.
+  Agreement between voices is a reading aid, never consent: nothing turns
+  proposals into decisions without his explicit act. Note and reject never
+  create items. `decided_by` / `decision_source` are an audit record, never
+  filled for a decision the owner did not make.
 - **The review → triage → fix gate.** A review stays read-only; the findings
   are recorded only after every parallel review of the diff has finished; no
   fix starts before the owner's answers approve it — and those answers never
-  approve a commit, a push or a release.
+  approve a commit, a push or a release. The read-only verification of
+  **prepare** is the only step that needs no owner decision.
+- **One finding = one position.** Never group findings into a joint
+  position; merge duplicates by fingerprint only; a shared fix site is a
+  marker.
 - **The page is derived, never edited.** Every page version comes from
   `export_triage` through `dct triage page`; never rebuild a page from
-  anything else, never hand-edit its constants, never publish a file another
+  anything else, never hand-edit its data, never publish a file another
   agent edited. A published or closed page file is overwritten only by a
   rebuild of its own cycle from the ledger (`--force` onto its own path).
 - **Resume, never repeat.** Inspect the cycle first (above). A failed step is

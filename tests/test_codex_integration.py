@@ -251,10 +251,10 @@ def test_triage_asset_is_client_neutral_and_keeps_consent():
                  "proposals never become decisions without the owner's acceptance",
                  "note and reject never create items",
                  "commit, push and release are not approved by these answers",
-                 "never hand-edit its constants",
+                 "never hand-edit its data",
                  "return the local artifact and exact next action/command"):
         assert rule in flat, rule
-    assert 'suggestions=<suggested.answers>' in flat and 'never the whole `{by, date, answers}` envelope' in flat
+    assert 'suggestions=<the map>' in flat and 'never the whole `{by, date, answers}` envelope' in flat
 
 
 def test_triage_is_installed_and_a_user_owned_triage_is_kept(adapter):
