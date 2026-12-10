@@ -932,9 +932,36 @@ def ensure_sqlite_dir(database_url: str) -> None:
         Path(database).parent.mkdir(parents=True, exist_ok=True)
 
 
+MIN_SQLITE_VERSION = (3, 35, 0)
+
+
+class UnsupportedSQLite(RuntimeError):
+    """The SQLite library this Python links is older than MIN_SQLITE_VERSION."""
+
+
+def require_supported_sqlite(version_info: tuple[int, ...] | None = None) -> None:
+    """Refuse a SQLite library older than MIN_SQLITE_VERSION.
+
+    INSERT ... RETURNING and ALTER TABLE ... DROP COLUMN, which dct's writes
+    and migrations use, arrived in SQLite 3.35; on an older library the first
+    such statement fails halfway through an operation. `version_info`
+    defaults to the library this Python links.
+    """
+    import sqlite3
+
+    found = sqlite3.sqlite_version_info if version_info is None else version_info
+    if tuple(found) >= MIN_SQLITE_VERSION:
+        return
+    raise UnsupportedSQLite(
+        f"dct needs SQLite {'.'.join(map(str, MIN_SQLITE_VERSION))} or newer, but this "
+        f"Python ({sys.executable}) links SQLite {'.'.join(map(str, found))}. Run dct "
+        "with a Python built against a newer SQLite, or use the PostgreSQL backend.")
+
+
 def get_engine(database_url: str) -> sa.Engine:
     kwargs = {}
     if database_url.startswith("sqlite"):
+        require_supported_sqlite()
         kwargs["connect_args"] = {"check_same_thread": False}
         if database_url in ("sqlite://", "sqlite:///:memory:"):
             # In-memory sqlite must share ONE connection (StaticPool): the
@@ -996,6 +1023,7 @@ def get_readonly_engine(database_url: str) -> sa.Engine:
 
     url = sa.engine.make_url(database_url)
     if url.get_backend_name() == "sqlite":
+        require_supported_sqlite()
         # K-99: the path the NORMAL engine opens for this URL (one parser).
         database = sqlite_database_path(database_url)
         if database is None:

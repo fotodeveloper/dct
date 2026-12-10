@@ -31,8 +31,13 @@ RELEASE_FLOW = ("stamped", "files_written", "committed", "tagged", "pushed",
 def bootstrap_engine(*args, **kwargs):
     """dct.core.engine.bootstrap_engine, imported on first use."""
     from dct.core.engine import bootstrap_engine as _bootstrap_engine
+    from dct.db import UnsupportedSQLite
 
-    return _bootstrap_engine(*args, **kwargs)
+    try:
+        return _bootstrap_engine(*args, **kwargs)
+    except UnsupportedSQLite as e:
+        print(f"✗ Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 def get_engine(*args, **kwargs):
@@ -69,13 +74,14 @@ def _get_engine():
 
 def _get_readonly_engine():
     """The read-only engine (K-84) for commands that promise no side effects;
-    a missing database or older schema exits 1 naming `dct db upgrade`."""
+    a missing database or older schema exits 1 naming `dct db upgrade`, an
+    unsupported SQLite library exits 1 naming the minimum."""
     from dct.core.engine import readonly_engine
-    from dct.db import SchemaNotReady
+    from dct.db import SchemaNotReady, UnsupportedSQLite
 
     try:
         return readonly_engine()
-    except SchemaNotReady as e:
+    except (SchemaNotReady, UnsupportedSQLite) as e:
         print(f"✗ Error: {e}", file=sys.stderr)
         sys.exit(1)
 

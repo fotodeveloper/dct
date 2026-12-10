@@ -55,7 +55,7 @@ No forms, no context switch. Handoff and pickup workflows are packaged as skills
 
 **Release availability:** DCT **1.6.0** includes the shared CLI/MCP surface, Claude Code and Codex integration installers, `dct integrate`, `dct doctor`, and packaged workflow skills for both clients. Native Codex hooks remain experimental and require the host capabilities and explicit trust described below.
 
-Pick one — whichever matches your Python workflow. The distribution is named **`dctracker`** (PyPI); the installed command is **`dct`**. Prerequisites: Python 3.11+. Client-specific skills and hooks require the corresponding host. The CLI and MCP server work independently of either client.
+Pick one — whichever matches your Python workflow. The distribution is named **`dctracker`** (PyPI); the installed command is **`dct`**. Prerequisites: Python 3.11+ (the SQLite default needs a Python that links SQLite 3.35 or newer). Client-specific skills and hooks require the corresponding host. The CLI and MCP server work independently of either client.
 
 ```bash
 # Option A: uv tool (recommended — isolated, upgradable)
