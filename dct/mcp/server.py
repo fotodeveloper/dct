@@ -3476,24 +3476,34 @@ def open_triage(
 # cycle's project slug, read from the cycle itself, never from the server's CWD.
 
 
-def _triage_cycle_target(cycle_id: int, cycle: str, project: str) -> tuple[int, str]:
-    """(cycle_id, cycle, project) of a triage tool → (the cycle's id, its
-    project's slug), through the workflow's ONE resolver (resolve_cycle).
+def _triage_cycle_selector(cycle_id: int, cycle: str) -> int | str:
+    """The one cycle selector of a triage tool: cycle_id (0 = not given) or
+    cycle ('' = not given), exactly one — the reference the workflow's
+    resolver (resolve_cycle) takes; a code stays a str, never an id.
+    ValueError on both or neither."""
+    if cycle_id and cycle:
+        raise ValueError("Pass cycle_id OR cycle (a code, with project), not both")
+    if not cycle_id and not cycle:
+        raise ValueError("A cycle is required: cycle_id, or cycle (its code) with project")
+    return cycle_id or cycle
 
-    Exactly one of cycle_id (0 = not given) / cycle ('' = not given); a code
-    is never re-read as an id, and a code without `project` is refused.
-    Raises ValueError on every refusal (the caller wraps it in {"error"})."""
+
+def _triage_cycle_target(cycle_id: int, cycle: str, project: str) -> tuple[int, str]:
+    """(cycle_id, cycle, project) of a triage WRITE → (the cycle's id, its
+    project's slug), through the workflow's ONE resolver (resolve_cycle), on
+    the writer engine.
+
+    Exactly one of cycle_id / cycle (_triage_cycle_selector); a code without
+    `project` is refused. Raises ValueError on every refusal (the caller
+    wraps it in {"error"})."""
     import sqlalchemy as sa
 
     from dct.db import projects, triage_cycles
     from dct.workflows.triage import resolve_cycle
 
-    if cycle_id and cycle:
-        raise ValueError("Pass cycle_id OR cycle (a code, with project), not both")
-    if not cycle_id and not cycle:
-        raise ValueError("A cycle is required: cycle_id, or cycle (its code) with project")
+    ref = _triage_cycle_selector(cycle_id, cycle)
     with _get_engine().connect() as conn:
-        resolved = resolve_cycle(conn, project or None, cycle_id or cycle)
+        resolved = resolve_cycle(conn, project or None, ref)
         slug = conn.execute(
             sa.select(projects.c.slug)
             .select_from(triage_cycles.join(projects, projects.c.id == triage_cycles.c.project_id))
@@ -3565,8 +3575,9 @@ def record_findings(
     "reviewers": ["codex"],
     "opts": [{"k": "a", "t": "...", "rec": true, "root": true}]}]
     A re-recorded CARD is a NEW finding; decisions are never imported, and
-    the export's derived card keys (prev, lane, agreed, positions, orig,
-    verified, decided_before, diff, exchange, same_fix, spot) are ignored.
+    the export's derived card keys (prev, baseline, lane, agreed, positions,
+    orig, verified, decided_before, diff, exchange, same_fix, spot) are
+    ignored.
 
     The class (class_rec) is derived by the rubric §4 rule; first_seen_id
     links a recurring finding to the earliest live finding of the project
@@ -3643,7 +3654,9 @@ def decide_findings(
     here has decision basis 'own' (an acceptance of proposals is recorded
     only by a version 2 page text or accept_suggestions). A decision on the
     source of a finding's automatic note that makes its dependency stop
-    acting returns that finding to undecided (listed in auto_reverted).
+    acting returns that finding — a card this call does not name — to
+    undecided unless another of its sources still acts (listed in
+    auto_reverted).
 
     Args:
         decisions: Non-empty JSON object keyed by "K-<n>" (shape above).
@@ -3725,7 +3738,8 @@ def suggest_findings(
             that finding ("" / omitted = none); note the proposed comment;
             reason why the position changed (required when dec / opt differ
             from the participant's current row, and on the coordinator's
-            first row). Example: {"K-1": {"dec": "fix", "opt": "a"},
+            first row; a blank or whitespace-only reason is none). Example:
+            {"K-1": {"dec": "fix", "opt": "a"},
             "K-2": {"dec": "backlog", "reason": "the verification lowered E"}}
         cycle_id: The cycle's global id (from open_triage); 0 = not given.
         cycle: The cycle's code instead (e.g. "rev-877-r2"); a code is unique
@@ -3743,11 +3757,12 @@ def suggest_findings(
         {"error": "..."} — nothing written — on an unknown key (in an entry
         or a K-n with no live finding), a K-n addressed twice, an invalid
         dec, an opt that is not an option of that finding, a changed
-        position without reason, an empty / over-long `by`, an unknown role,
-        role 'coordinator' under another label, a new counter under the
-        coordinator's label, a withdrawn label, tool-call markup, or a
-        missing / closed / other project's cycle, both or neither of
-        cycle_id / cycle, a code without project.
+        position (or the coordinator's first row) without a reason, an
+        empty / over-long `by`, an unknown role, role 'coordinator' under
+        another label, a new counter under the coordinator's label, a
+        withdrawn label, tool-call markup, or a missing / closed / other
+        project's cycle, both or neither of cycle_id / cycle, a code without
+        project.
     """
     if (err := _reject_toolcall_markup(
         by=by, suggestions=suggestions, cycle=cycle, project=project,
@@ -3859,9 +3874,9 @@ def verify_finding(
             establishes — keys S | impact (0-3), O | reachability (0-3 or
             "?"), E | evidence (0-3), never both spellings of one field; a
             value equal to the current one is no change. Omit / null = none.
-            Example: {"E": 3}
+            Example: {"E": 3} or {"impact": 1}
         reason: Why the fields change — required when `changes` changes any
-            field; "" = none.
+            field; "" (or whitespace only) = none.
 
     Returns: {cycle_id, project, finding: "K-n", verification_id, changed:
         {S|O|E: {from, to}}, class_rec (the derived class after the write),
@@ -3869,9 +3884,10 @@ def verify_finding(
         (proposal rows made stale now)}. {"error": "..."} — nothing written
         — on an unknown result, an empty text / verified_by, an over-long
         verified_by / evidence, a K-n with no live finding, an unknown key or
-        both spellings in `changes`, a level out of range, a change without
-        reason, tool-call markup, or a missing / closed / other project's
-        cycle, both or neither of cycle_id / cycle, a code without project.
+        both spellings of one field in `changes`, a level out of range, a
+        change without a reason, tool-call markup, or a missing / closed /
+        other project's cycle, both or neither of cycle_id / cycle, a code
+        without project.
     """
     if (err := _reject_toolcall_markup(
         finding=finding, result=result, text=text, verified_by=verified_by,
@@ -3909,9 +3925,12 @@ def set_dependencies(
     ACTS while K-a's selected variant is <k> and K-a is undecided or decided
     fix / verify; the page then notes the dependent automatically. `info`
     never changes a decision. A pair identical to a live one is kept, every
-    other live pair is removed and the missing ones inserted. In the same
-    transaction every finding whose automatic note rests only on removed
-    pairs returns to undecided (auto_reverted). Cycle lock.
+    other live pair is removed and the missing ones inserted. A pair re-sent
+    with the same first, opt, then and effect but another why / text is the
+    same dependency: the automatic notes resting on it keep resting on its
+    new row. In the same transaction every automatic note resting on a
+    removed pair returns its finding to undecided (auto_reverted) unless
+    another of its sources still acts. Cycle lock.
 
     Args:
         dependencies: JSON array of dependency objects (shape above); []
@@ -4025,13 +4044,16 @@ def close_triage(
 ) -> dict:
     """Close a triage cycle with the owner's recorded answers (the page's closed record).
 
-    One transaction under the cycle lock: refused unless at least one
-    finding holds an owner answer (a decision whose basis is neither 'auto'
-    — an automatic note — nor 'left_open'; a decision recorded before the
-    basis existed counts); then every live finding still undecided is
-    recorded as 'discuss', no note, basis 'left_open', decided_by "owner",
-    decision_source = `source` (listed in left_open); then the cycle
-    closes. After the close every write to the cycle is refused.
+    One transaction under the cycle lock: a cycle with live findings is
+    refused unless at least one of them holds an owner answer (a decision
+    whose basis is neither 'auto' — an automatic note — nor 'left_open'; a
+    decision recorded before the basis existed counts), while a cycle
+    without live findings closes as it is; then every live finding still
+    undecided is recorded as 'discuss', no note, basis 'left_open',
+    decided_by "owner", decision_source = `source` (listed in left_open);
+    then the cycle closes. After the close every triage write to the cycle
+    is refused, except promote_finding_to_item, which still turns a
+    decided finding of the closed cycle into an item.
 
     Args:
         source: Where the owner's answers are recorded (chat, a dct note, a
@@ -4056,12 +4078,12 @@ def close_triage(
         decision came from a prefilled paste; `basis` (own | accepted | auto
         | left_open) only when known; `accepted` = the labels of the voices
         whose position was accepted, `auto` = ["K-a (k)"…] the sources of an
-        automatic note. {"error": "..."} — nothing written — when no finding
-        holds an owner answer, an open cycle holds a proposal written by an
-        older dct client (named, with the remedy), an empty or over-long
-        source, tool-call markup, or a missing / already closed / other
-        project's cycle, both or neither of cycle_id / cycle, a code without
-        project.
+        automatic note. {"error": "..."} — nothing written — when the cycle
+        has live findings and none holds an owner answer, an open cycle
+        holds a proposal written by an older dct client (named, with the
+        remedy), an empty or over-long source, tool-call markup, or a
+        missing / already closed / other project's cycle, both or neither of
+        cycle_id / cycle, a code without project.
     """
     if (err := _reject_toolcall_markup(
         source=source, notes=notes, cycle=cycle, project=project,
@@ -4109,12 +4131,17 @@ def decide_findings_from_text(
     verbatim, one line. K-01 = K-1. Skip rule: a card line with the
     no-decision label ("— (no decision)" / "— (brak decyzji)") and an EMPTY
     note is a card the owner did not address — skipped, its stored state
-    unchanged, listed in `skipped` (its K-n and variant are still
-    validated); the same label WITH a note refuses the whole text. The
-    starting-point line, when present, is stored verbatim with every
-    decision this text writes (findings.decision_text_origin; a later
-    decision without one resets it) — it proves the form was seeded from
-    proposals, not who wrote each note.
+    unchanged (except an automatic note in a version 2 text, below), listed
+    in `skipped` (its K-n and variant are still validated); the same label
+    WITH a note refuses the whole text. The starting-point line, when
+    present, is stored verbatim with every decision this text writes
+    (findings.decision_text_origin; a later decision without one resets
+    it) — it proves the form was seeded from proposals, not who wrote each
+    note. A layout preview's text (its header starts with "[layout
+    preview]" / "[podgląd układu]", `dct triage page --preview`) is refused
+    as a whole. A text of ONE line whose note holds the "K-<n>:" of another
+    card of the cycle is refused as a text that lost its line breaks (paste
+    it as an ordinary chat message); it is never repaired.
 
     Version 1 text (no page line — every text of an older page): bracketed
     annotations are display only and the decision basis stays unknown.
@@ -4130,10 +4157,16 @@ def decide_findings_from_text(
     the finding, recorded with basis 'auto' — but never over an answer the
     ledger holds with another basis (not written, listed in auto_skipped).
     Every other decided line gets basis 'own'; any other bracket is display
-    only. The text is parsed BEFORE anything is written, then written in ONE
-    transaction exactly like decide_findings (stamps, provenance,
-    refusals, the end of automatic notes). Only the cards the text decides
-    change; the others keep their stored state.
+    only. A no-decision line of a version 2 text on a finding that holds an
+    automatic note ends that note (the finding returns to undecided), also
+    in a text that decides nothing. The text is parsed BEFORE anything is
+    written, then written in ONE transaction exactly like decide_findings
+    (stamps, provenance, refusals, the end of automatic notes). The cards
+    the text decides change; so can a card it does not decide: one whose
+    automatic note the text ends (that no-decision line, or a decision on
+    one of its sources that stops the dependency acting — also on a card
+    the text skips or leaves out), listed in auto_reverted. Every other
+    card keeps its stored state.
 
     Args:
         text: The owner's pasted decision text (required, verbatim).
@@ -4156,15 +4189,18 @@ def decide_findings_from_text(
         — undecided = the live findings still without a decision after the
         write; skipped = the no-decision lines left untouched (a text of only
         such lines decides 0 and writes nothing); auto_skipped = automatic
-        notes not applied over an earlier answer; auto_reverted = automatic
-        notes this write ended. {"error": "..."} — nothing written — on a
-        parse error (named by its 1-based line: an empty or header-only
+        notes not applied over an earlier answer; auto_reverted = the
+        findings whose automatic note this write ended, by seq.
+        {"error": "..."} — nothing written — on a layout preview's text, on
+        a parse error (named by its 1-based line: an empty or header-only
         text, a line that is not a card, a no-decision line with a note or
         an annotation, an unknown decision label, a K-n that is not a card of
         the cycle or addressed twice, a variant that is not an option of
         that card, a malformed or misplaced page line, two annotations on a
         line, an automatic note on a line not decided note or naming a
-        source that is not a card or option of the cycle), a version 2 text
+        source that is not a card or option of the cycle, a one-line text
+        whose note holds another card's "K-<n>:"; a refusal of a text that
+        seems to have lost its line breaks says so), a version 2 text
         whose digest differs or whose [accepted] / automatic-note line does
         not match the ledger (named by its line), an open cycle holding a
         proposal an older client wrote, any decide_findings refusal (reject
@@ -4452,7 +4488,10 @@ def export_triage(
 ) -> dict:
     """Export a triage cycle's page data (version 2) as a semantic dict (read-only).
 
-    One read transaction. The canonical page build is the CLI `dct triage
+    One read transaction on the read-only engine, the cycle resolved there
+    too: the export never creates, migrates or takes over anything — a
+    missing database or one whose schema needs an upgrade is refused
+    naming `dct db upgrade`. The canonical page build is the CLI `dct triage
     page <code> --project <slug> --out <file>`: it builds the whole page
     from this same export (never assemble or edit a page by hand). This tool
     returns data, not a page: the texts are as recorded, unescaped. The CLI
@@ -4484,9 +4523,11 @@ def export_triage(
         legacy_writes ["K-n"…] — a CLOSED cycle an older client wrote
         proposals to]};
         cards by seq = {id "K-n", title, area, src, S, O, E, K, origin, type,
-        fp, ctx [..], opts [{k, rec, root, t, why}]} plus, each only when
-        set: conflict / violation / dispute / openDesign, cls + clsWhy (an
-        override), reviewers [token…], prev {cycle, id, dec, opt, basis}
+        fp, ctx [..], opts [{k, rec, root, t, why}], baseline {dec, opt}
+        (the coordinator's baseline position, on every card — derived, so
+        record_findings ignores it too)} plus, each only when set: conflict
+        / violation / dispute / openDesign, cls + clsWhy (an override),
+        reviewers [token…], prev {cycle, id, dec, opt, basis}
         (the latest earlier occurrence of the fingerprint), lane (key |
         dispute | key_agreed | agreed_other | agreed_fix | incomplete),
         agreed: true, positions [{dec, opt, by: [labels], coordinator}],
@@ -4511,17 +4552,20 @@ def export_triage(
         hash of the export without its decision data, the one
         accept_suggestions(expected_digest=…) and a version 2 page text
         check: keep the one of the export the published page was built from.
-        {"error": "..."} on a missing or other project's cycle, both or
-        neither of cycle_id / cycle, a code without project, an OPEN cycle
-        holding a proposal an older dct client wrote (the full export only;
-        the message names the findings and the remedy), a cycle an older
-        client opened that dct has not taken over yet (start dct again).
+        {"error": "..."} on a missing database or an older schema (names
+        `dct db upgrade`), a missing or other project's cycle, both or
+        neither of cycle_id / cycle, a code without project, and — for the
+        full export of an OPEN cycle only, never the blind one — a proposal
+        an older dct client wrote (the message names the findings and the
+        remedy) or a cycle an older client opened that no bootstrap has
+        taken over yet (the message names `dct db upgrade`). A closed cycle
+        is never refused for either.
     """
     from dct.workflows.triage import export_triage as _export
 
     try:
-        target, _slug = _triage_cycle_target(cycle_id, cycle, project)
-        return _export(_get_engine(), target, project=project or None, blind=blind)
+        ref = _triage_cycle_selector(cycle_id, cycle)
+        return _export(_get_readonly_engine(), ref, project=project or None, blind=blind)
     except Exception as e:
         return {"error": str(e)}
 

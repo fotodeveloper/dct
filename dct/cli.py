@@ -2720,9 +2720,9 @@ def _triage_undecided(seqs) -> str:
 
 def _read_json_file(path: str):
     """The JSON value of `--from-file <file|->` (UTF-8; '-' = stdin), its shape
-    left to the core. A duplicate key at any level is refused
-    (triage_page.no_duplicate_keys). ValueError naming the source on every
-    refusal."""
+    left to the core. A duplicate key at any level and NaN / Infinity /
+    -Infinity are refused (triage_page.strict_json_loads). ValueError naming
+    the source on every refusal."""
     import json
 
     if not path.strip():
@@ -2734,10 +2734,10 @@ def _read_json_file(path: str):
         raise ValueError(f"{source} is not UTF-8 ({exc.reason} at byte {exc.start})") from None
     except OSError as exc:
         raise ValueError(f"cannot read {source}: {exc.strerror or exc}") from None
-    from dct.workflows.triage_page import no_duplicate_keys
+    from dct.workflows.triage_page import strict_json_loads
 
     try:
-        return json.loads(text, object_pairs_hook=no_duplicate_keys)
+        return strict_json_loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{source}: not valid JSON — {exc}") from None
     except ValueError as exc:
@@ -2819,9 +2819,9 @@ def _triage_page_target(out_arg: str, code: str, template: Path, force: bool,
                         plain: Path | None = None, preview: bool = False) -> Path:
     """The file `dct triage page` writes. A directory → `<dir>/<safe
     code>.html` (`…-preview.html` with `preview`). Refused: a missing parent directory (never created), the template itself
-    (also through a symlink), the --plain source, a companion file's name,
-    an existing path (a symlink too, even a dangling one) without --force,
-    a directory at the target."""
+    (also through a symlink), the --plain source, a companion file's name
+    in any letter case or Unicode normal form, an existing path (a symlink
+    too, even a dangling one) without --force, a directory at the target."""
     out = Path(out_arg).expanduser()
     if out.is_dir():
         out = out / _triage_page_filename(code, preview)
@@ -2834,9 +2834,18 @@ def _triage_page_target(out_arg: str, code: str, template: Path, force: bool,
         raise ValueError(f"{out}: --out is the --plain file — refusing to overwrite it")
     if out.is_dir():
         raise ValueError(f"{out}: is a directory")
+    import unicodedata
+
     from dct.workflows.triage_page import PLAIN_FILENAME
 
-    if out.name in (_TRIAGE_CARDS_FILENAME, _TRIAGE_BLIND_FILENAME, PLAIN_FILENAME):
+    def fold(name: str) -> str:
+        return unicodedata.normalize("NFC", name).casefold()
+
+    # A case-insensitive volume (the macOS default) maps CARDS-BLIND.JSON to
+    # the entry the blind export is written to after the page: reserve every
+    # spelling that volume could treat as the same name.
+    reserved = {fold(n) for n in (_TRIAGE_CARDS_FILENAME, _TRIAGE_BLIND_FILENAME, PLAIN_FILENAME)}
+    if fold(out.name) in reserved:
         raise ValueError(f"{out}: {out.name} is the name of a file kept beside the page — "
                          "name the page differently")
     if os.path.lexists(out) and not force:
@@ -2947,10 +2956,11 @@ def cmd_triage_page(args):
 
     Companion files beside the page, each printed on a line of its own:
     cards.json (owner decision 2026-10-21) — the export the page was built
-    from, the bytes `dct triage export` prints, for a consultant who does
-    not read the HTML (`<dir>/cards.json: cards export, <n> cards`);
-    cards-blind.json (triage lanes §5.1) — the blind export a counter-model
-    reads before it proposes, the bytes `dct triage export --blind` prints
+    from, the bytes `dct triage export` prints, the coordinator's check
+    before publishing (`<dir>/cards.json: cards export, <n> cards`);
+    cards-blind.json (triage lanes §5.1) — the blind export every proposer,
+    a consultant included, reads before it proposes, the bytes
+    `dct triage export --blind` prints
     (`<dir>/cards-blind.json: blind export, <n> cards`); with --plain <file>
     (#988) plain.json — the plain-language layer, validated against the same
     export (validate_plain_layer) and copied byte for byte (`<dir>/plain.json:
@@ -2969,8 +2979,8 @@ def cmd_triage_page(args):
 
     Every target (page, cards.json, cards-blind.json, plain.json) is checked
     before the first write under the page's --force rule; --out may not take
-    a companion file's name, and no target may be the template or the
-    --plain source.
+    a companion file's name in any letter case, and no target may be the
+    template or the --plain source.
     """
     _require_one_triage_selector(args)
     if not args.out.strip():
@@ -3166,9 +3176,11 @@ def cmd_triage_deps(args):
     """`dct triage deps (<code> | --cycle-id N) --from-file <file|-> --by
     <who>` — set_dependencies, the MCP tool's core, from a file holding its
     `dependencies` array ([] clears the set; `--by` = recorded_by). A FULL
-    REPLACE of the cycle's set in one transaction; automatic notes resting
-    only on removed pairs return to undecided and are named. The file is
-    read before the database is touched."""
+    REPLACE of the cycle's set in one transaction. A pair re-sent with only
+    its why / text changed is the same dependency (the notes resting on it
+    stay); an automatic note resting on a removed pair returns its finding
+    to undecided, named, unless another of its sources still acts. The file
+    is read before the database is touched."""
     from dct.workflows.triage import set_dependencies
 
     _require_one_triage_selector(args)
@@ -3242,12 +3254,16 @@ def cmd_triage_decide(args):
     """`dct triage decide (<code> | --cycle-id N) --from-text <file|->` — the
     OWNER's pasted decision text (the page's "Tekst do wklejenia") recorded
     through decide_findings_from_text: parsed first (a parse error writes
-    nothing), then one transaction; only the cards the text decides change.
-    A card line left with the no-decision label and no note is skipped
-    (K-31) and listed; a starting-point line is stored as the decisions'
-    text origin (K-40). Every language of the string table is read (#991).
-    A version 2 text is bound to its page digest; the automatic notes it
-    did not apply over an earlier answer and those the write ended are
+    nothing), then one transaction. The cards the text decides change, and
+    so can a card it does not decide: an automatic note ends when the text
+    decides one of its sources so that the dependency stops acting, or when
+    a version 2 text leaves the noted card itself without a decision. A
+    card line left with the no-decision label and no note is skipped (K-31)
+    and listed; a starting-point line is stored as the decisions' text
+    origin (K-40). Every language of the string table is read (#991). A
+    version 2 text is bound to its page digest (decisions are outside it,
+    so a second partial paste of one page stays valid); the automatic notes
+    it did not apply over an earlier answer and those the write ended are
     listed."""
     from dct.workflows.triage import decide_findings_from_text
 
@@ -3275,9 +3291,12 @@ def cmd_triage_accept(args):
     final (accept_suggestions): only findings every voice of the cycle
     agrees on are written; the others are listed for the owner to decide by
     hand. The digest is the one `dct triage page` printed for the published
-    page (K-32) — never one read just now: anything changed since refuses
-    the whole acceptance, nothing written. --expected-by: the cycle must
-    have exactly that one counter voice."""
+    page (K-32) — never one read just now: a card, participant, proposal,
+    verification, annotation or dependency changed since refuses the whole
+    acceptance, nothing written (decisions are outside the digest, so one
+    recorded since does not). A written position can end an automatic note
+    on another card (listed). --expected-by: the cycle must have exactly
+    that one counter voice."""
     from dct.workflows.triage import accept_suggestions
 
     _require_one_triage_selector(args)
@@ -3303,8 +3322,10 @@ def cmd_triage_accept(args):
 
 def cmd_triage_close(args):
     """`dct triage close (<code> | --cycle-id N) --source <where> [--note …]…`
-    — close_triage: refused while no finding holds an owner answer; every
-    finding still undecided is recorded as discuss, left open, and listed."""
+    — close_triage: a cycle with live findings is refused while none of
+    them holds an owner answer (a cycle without live findings closes as it
+    is); every finding still undecided is recorded as discuss, left open,
+    and listed."""
     from dct.workflows.triage import close_triage
 
     _require_one_triage_selector(args)

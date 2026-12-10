@@ -12,8 +12,12 @@ Expectations come from the contract, not from reading the code.
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 import sqlalchemy as sa
+import test_migration_guarantees as guarantees
 
 from dct.core.projects import create_project
 from dct.db import finding_proposals, finding_verifications, findings
@@ -28,6 +32,7 @@ from dct.workflows.triage import (
 )
 
 OWNER = {"decided_by": "owner", "decision_source": "owner chat 2026-12-09"}
+two_engines = guarantees.two_engines
 
 
 def finding(**over):
@@ -97,6 +102,19 @@ def test_a_change_moves_the_field_rederives_the_class_and_needs_a_reason(cycle):
         "2", "0", "the view is staff-only")
 
 
+def test_the_fields_take_their_full_names_too(cycle):
+    """The tool schema names S | impact, O | reachability, E | evidence, as
+    record_findings accepts them."""
+    eng, cycle_id = cycle
+    out = verify_finding(eng, cycle_id, "K-1", "confirmed_by_reading", "read", "Claude Code",
+                         changes={"impact": 2, "reachability": 1, "evidence": "3"},
+                         reason="staff only")
+    assert out["changed"] == {"S": {"from": 3, "to": 2}, "O": {"from": 2, "to": 1},
+                              "E": {"from": 2, "to": 3}}
+    row = _finding(eng, 1)
+    assert (row["impact"], row["reachability"], row["evidence"]) == (2, "1", 3)
+
+
 def test_a_value_equal_to_the_current_one_is_not_a_change(cycle):
     eng, cycle_id = cycle
     out = verify_finding(eng, cycle_id, "K-1", "reproduced", "same", "Claude Code",
@@ -129,7 +147,7 @@ def test_an_override_is_kept_and_reported_when_the_class_moves_under_it(cycle):
     assert still["override_kept"] == []  # reject → reject: the class did not move
     plain = verify_finding(eng, cycle_id, "K-1", "refuted", "x", "Claude Code",
                            changes={"O": 0}, reason="dead code")
-    assert plain["override_kept"] == []  # no override to keep
+    assert plain["override_kept"] == []
 
 
 def test_every_current_position_becomes_stale_the_coordinators_included(cycle):
@@ -151,7 +169,7 @@ def test_every_current_position_becomes_stale_the_coordinators_included(cycle):
     k1, k2 = _finding(eng, 1)["id"], _finding(eng, 2)["id"]
     assert [tuple(r) for r in rows] == [
         (k1, True, False),   # superseded: history, not marked
-        (k2, False, False),  # another finding
+        (k2, False, False),
         (k1, False, True),
         (k1, False, True),
     ]
@@ -219,6 +237,13 @@ def test_the_export_shows_the_reviewers_values_and_every_verification(cycle):
     (("K-1", "reproduced", "t", "v" * 201), {}, "verified_by too long"),
     (("K-1", "reproduced", "t", "me"), {"evidence": "e" * 501}, "evidence too long"),
     (("K-1", "reproduced", "t", "me"), {"changes": {"K": "M"}}, "unknown keys: K"),
+    (("K-1", "reproduced", "t", "me"), {"changes": {"S": 2, "impact": 2}, "reason": "r"},
+     "S and impact name the same field"),
+    (("K-1", "reproduced", "t", "me"), {"changes": {"E": 3}}, "reason is required"),
+    (("K-1", "reproduced", "t", "me"), {"changes": {"E": 3}, "reason": " "},
+     "reason is required — the verification changes E of K-1"),
+    (("K-1", "reproduced", "t", "me"), {"changes": {"E": 3}, "reason": "\t\n"},
+     "reason is required — the verification changes E of K-1"),
     (("K-1", "reproduced", "t", "me"), {"changes": {"S": 4}, "reason": "r"}, "S .* must be 0-3"),
     (("K-1", "reproduced", "t", "me"), {"changes": {"O": "x"}, "reason": "r"}, "O .* must be"),
     (("K-1", "reproduced", "t", "me"), {"changes": {"E": True}, "reason": "r"}, "E .* must be"),
@@ -248,3 +273,76 @@ def test_a_soft_deleted_finding_or_a_closed_cycle_is_not_verified(cycle):
     with pytest.raises(ValueError, match="is closed"):
         verify_finding(eng, cycle_id, "K-1", "reproduced", "t", "me")
     assert _verifications(eng) == []
+
+
+# ── the order of events is the order of the writes under the cycle lock ──────
+
+
+def _race(engines, first, second):
+    """Run `first` on engines[0] and `second` on engines[1] so that `first`
+    reads the clock, then waits (at most a second) for `second` to finish
+    before it goes on — the interleaving a timestamp read before the cycle
+    lock allows. → (result of first, result of second)."""
+    from dct.workflows import triage
+
+    real_now = triage._now
+    clock_read, second_done = threading.Event(), threading.Event()
+    racer = {}
+
+    def now():
+        value = real_now()
+        if threading.get_ident() == racer.get("first") and not clock_read.is_set():
+            clock_read.set()
+            second_done.wait(timeout=1)
+        return value
+
+    def run_first():
+        racer["first"] = threading.get_ident()
+        return first(engines[0])
+
+    def run_second():
+        assert clock_read.wait(timeout=15)
+        try:
+            return second(engines[1])
+        finally:
+            second_done.set()
+
+    triage._now = now
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = pool.submit(run_first), pool.submit(run_second)
+            return a.result(timeout=60), b.result(timeout=60)
+    finally:
+        triage._now = real_now
+
+
+@pytest.fixture
+def raced(two_engines):
+    eng = two_engines[0]
+    create_project(eng, "proj-a", "A")
+    cycle_id = open_triage(eng, "proj-a", "rev-1", "review", "Claude Code")["cycle_id"]
+    record_findings(eng, cycle_id, [finding()])
+    return two_engines, cycle_id
+
+
+def test_a_verification_that_saw_a_decision_marks_it_decided_before(raced):
+    """§2.4 step 4: the verification that finds a decision under the lock
+    reports it under decided_before, and the export marks the card — the
+    decision committed first, whenever the verification read the clock."""
+    engines, cycle_id = raced
+    verified, _ = _race(
+        engines,
+        lambda eng: verify_finding(eng, cycle_id, "K-1", "reproduced", "red", "Claude Code"),
+        lambda eng: decide_findings(eng, cycle_id, {"K-1": {"dec": "fix", "opt": "a"}}, **OWNER))
+    marked = _card(engines[0], cycle_id).get("decided_before", False)
+    assert marked is bool(verified["decided_before"])
+
+
+def test_a_decision_made_after_a_verification_is_not_marked_decided_before(raced):
+    engines, cycle_id = raced
+    _, verified = _race(
+        engines,
+        lambda eng: decide_findings(eng, cycle_id, {"K-1": {"dec": "fix", "opt": "a"}}, **OWNER),
+        lambda eng: verify_finding(eng, cycle_id, "K-1", "reproduced", "red", "Claude Code"))
+    marked = _card(engines[0], cycle_id).get("decided_before", False)
+    assert marked is bool(verified["decided_before"])

@@ -391,32 +391,75 @@ def _counting_snapshots(monkeypatch) -> list[int]:
     return reads
 
 
+def _write_after_the_snapshot(monkeypatch, engine, cycle_id) -> dict:
+    """Commit a verification of K-1 from another connection right after the
+    read transaction that ran cycle_snapshot ends: a projection read
+    anywhere outside that transaction would show it, the snapshot does not.
+    Returns the probe's state ({"written": bool})."""
+    import contextlib
+
+    from dct.workflows import triage
+
+    state = {"snapshot": False, "written": False}
+    real_snapshot, real_transaction = triage.cycle_snapshot, triage.project_transaction
+
+    def snapshot(conn, cycle, **kwargs):
+        state["snapshot"] = True
+        return real_snapshot(conn, cycle, **kwargs)
+
+    @contextlib.contextmanager
+    def transaction(engine_, slug, **kwargs):
+        with real_transaction(engine_, slug, **kwargs) as pair:
+            yield pair
+        if state["snapshot"] and not state["written"]:
+            state["written"] = True
+            verify_finding(engine, cycle_id, "K-1", "reproduced", "concurrent", "another-client")
+
+    monkeypatch.setattr(triage, "cycle_snapshot", snapshot)
+    monkeypatch.setattr(triage, "project_transaction", transaction)
+    return state
+
+
+def _verified_counts(cards) -> dict:
+    return {c["id"]: len(c.get("verified", [])) for c in cards}
+
+
 def test_the_export_pair_is_both_projections_of_one_read(monkeypatch, cli_engine, two_cards):
     suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
     verify_finding(cli_engine, two_cards, "K-2", "reproduced", "red test", "claude-code")
     full, blind = (export_triage(cli_engine, two_cards),
                    export_triage(cli_engine, two_cards, blind=True))
     reads = _counting_snapshots(monkeypatch)
+    probe = _write_after_the_snapshot(monkeypatch, cli_engine, two_cards)
     pair = export_triage_pair(cli_engine, "rev-2", project="proj-a")
-    assert reads == [two_cards]
+    assert probe["written"] and reads == [two_cards]
     assert pair == {"export": full, "blind": blind}
+    assert _verified_counts(export_triage(cli_engine, two_cards)["cards"]) == {"K-1": 1, "K-2": 1}
 
 
 def test_the_page_and_its_blind_export_come_from_one_read(monkeypatch, capsys, cli_engine,
                                                           two_cards, template, tmp_path):
     """A write landing between two reads could make cards-blind.json
-    describe another cycle state than the page: the build reads once."""
+    describe another cycle state than the page: the page, cards.json and
+    cards-blind.json all show the state the one read saw."""
     suggest_findings(cli_engine, two_cards, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
+    before = export_triage(cli_engine, two_cards)
+    blind_before = export_triage(cli_engine, two_cards, blind=True)
     reads = _counting_snapshots(monkeypatch)
+    probe = _write_after_the_snapshot(monkeypatch, cli_engine, two_cards)
     out = tmp_path / "rev-2.html"
     code, _o, err = _run(monkeypatch, capsys, "page", "rev-2", "--project", "proj-a",
                          "--template", str(template), "--out", str(out))
     assert code == 0, err
-    assert reads == [two_cards]
-    assert (tmp_path / "cards-blind.json").read_text(encoding="utf-8") == json.dumps(
-        export_triage(cli_engine, two_cards, blind=True), indent=2, ensure_ascii=False) + "\n"
-    assert json.loads((tmp_path / "cards.json").read_text(encoding="utf-8")) == json.loads(
-        json.dumps(export_triage(cli_engine, two_cards)))
+    assert probe["written"] and reads == [two_cards]
+    page_cards = _page_constant(out.read_text(encoding="utf-8"), "CARDS")
+    cards = json.loads((tmp_path / "cards.json").read_text(encoding="utf-8"))
+    blind = json.loads((tmp_path / "cards-blind.json").read_text(encoding="utf-8"))
+    assert page_cards == cards["cards"] == json.loads(json.dumps(before["cards"]))
+    assert blind == json.loads(json.dumps(blind_before))
+    assert _verified_counts(blind["cards"]) == _verified_counts(cards["cards"]) == {
+        "K-1": 0, "K-2": 0}
+    assert _verified_counts(export_triage(cli_engine, two_cards)["cards"])["K-1"] == 1
 
 
 def test_page_metadata_flags_override_the_defaults(monkeypatch, capsys, two_cards, template,
@@ -1002,8 +1045,13 @@ _DUPLICATE_TITLE = '[{"title": "shadowed", ' + json.dumps(_finding())[1:] + "]"
     (json.dumps([_finding(), _finding(fp="other", bogus=1)]), "unknown keys: bogus"),
     (json.dumps([_finding(seq=1), _finding(seq=1, fp="other")]), "duplicate seq"),
     (json.dumps([_finding(), _finding(fp="other", S=7)]), "findings[1]"),
+    # A derived key record_findings drops before validation: only the strict
+    # read stands between a Python-dumped NaN and a successful write.
+    (json.dumps([_finding(prev=float("nan"))]), "NaN is not JSON"),
+    (json.dumps([_finding(ctx=[float("inf")])]), "Infinity is not JSON"),
+    (json.dumps([_finding(prev={"id": float("-inf")})]), "-Infinity is not JSON"),
 ], ids=["truncated", "empty", "object", "string", "empty-array", "duplicate-key",
-        "unknown-key", "duplicate-seq", "bad-level"])
+        "unknown-key", "duplicate-seq", "bad-level", "nan", "infinity", "minus-infinity"])
 def test_record_refuses_an_invalid_file_and_writes_nothing(
         monkeypatch, capsys, cli_engine, empty_cycle, tmp_path, payload, message):
     path = _json_file(tmp_path, payload)
@@ -1038,8 +1086,10 @@ def test_record_from_an_unreadable_source_writes_nothing(
                                      ("verify", "--by", "C"), ("deps", "--by", "C"),
                                      ("annotate", "--by", "C")],
                          ids=["record", "suggest", "verify", "deps", "annotate"])
-@pytest.mark.parametrize("payload", ['[{"title": "cut', '{"K-1": {}, "K-1": {}}', None],
-                         ids=["truncated", "duplicate-key", "absent"])
+@pytest.mark.parametrize("payload", ['[{"title": "cut', '{"K-1": {}, "K-1": {}}',
+                                     '{"finding": "K-1", "changes": {"E": NaN}}',
+                                     '{"finding": "K-1", "changes": {"S": -Infinity}}', None],
+                         ids=["truncated", "duplicate-key", "nan", "minus-infinity", "absent"])
 def test_a_file_refused_by_the_read_never_opens_the_database(
         monkeypatch, capsys, cli_engine, two_cards, tmp_path, command, payload):
     def no_engine():
@@ -1471,6 +1521,42 @@ def test_out_may_not_take_a_companion_files_name(monkeypatch, capsys, two_cards,
     code, _o, err = _page_into(monkeypatch, capsys, template, pages / name, "--force")
     assert code == 1 and name in err
     assert list(pages.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["CARDS-BLIND.JSON", "Cards.json", "plain.JSON"])
+@pytest.mark.parametrize("force", [(), ("--force",)], ids=["plain", "force"])
+def test_out_may_not_take_a_companion_files_name_in_another_letter_case(
+        monkeypatch, capsys, two_cards, template, pages, name, force):
+    """On a case-insensitive volume (macOS by default) `CARDS-BLIND.JSON` is
+    the directory entry the blind export is written to last: the page would
+    be replaced by JSON, or the build would fail after its first writes."""
+    code, _o, err = _page_into(monkeypatch, capsys, template, pages / name, *force)
+    assert code == 1 and name in err and "kept beside the page" in err
+    assert list(pages.iterdir()) == []
+
+
+def test_out_naming_the_plain_source_is_refused_and_the_source_kept(
+        monkeypatch, capsys, two_cards, template, pages):
+    """The source is not named plain.json, so with --force only this guard
+    stands between the build and the layer's own source."""
+    source = pages / "plain-rev-2.json"
+    source.write_text(PLAIN_OK, encoding="utf-8")
+    code, _o, err = _plain_page(monkeypatch, capsys, template, source, source, "--force")
+    assert code == 1 and "--out is the --plain file" in err
+    assert source.read_text(encoding="utf-8") == PLAIN_OK
+    assert sorted(p.name for p in pages.iterdir()) == ["plain-rev-2.json"]
+
+
+def test_a_template_named_like_a_companion_is_refused_and_kept(
+        monkeypatch, capsys, two_cards, pages):
+    """A template that sits where cards.json is about to be written is an
+    input of the build: refused before any write, its bytes untouched."""
+    template = pages / "cards.json"
+    template.write_text(SKELETON, encoding="utf-8")
+    code, _o, err = _page_into(monkeypatch, capsys, template, pages / "rev-2.html", "--force")
+    assert code == 1 and "is an input of this build" in err
+    assert template.read_text(encoding="utf-8") == SKELETON
+    assert sorted(p.name for p in pages.iterdir()) == ["cards.json"]
 
 
 def test_a_failed_build_writes_no_cards_json(monkeypatch, capsys, two_cards, tmp_path, pages):

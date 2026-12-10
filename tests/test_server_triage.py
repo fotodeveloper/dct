@@ -221,14 +221,22 @@ def test_record_findings_into_a_missing_cycle_is_an_error(srv):
 # ── suggest / decide / close ─────────────────────────────────────────────────
 
 
-def test_suggestions_never_become_decisions(srv):
+def test_suggestions_never_become_decisions(srv, engine):
+    import sqlalchemy as sa
+
+    from dct.db import triage_participants
+
     cycle_id = _open(srv)
     srv.record_findings(cycle_id=cycle_id, findings=[finding()])
     out = srv.suggest_findings(cycle_id=cycle_id, by="Codex",
                                suggestions={"K-1": {"dec": "fix", "opt": "a"}})
+    with engine.connect() as conn:
+        (stored_id,) = conn.execute(
+            sa.select(triage_participants.c.id).where(
+                triage_participants.c.cycle_id == cycle_id,
+                triage_participants.c.label == "Codex")).scalars().all()
     assert out == {"cycle_id": cycle_id, "project": "test", "suggested": 1, "unchanged": [],
-                   "participant": {"id": out["participant"]["id"], "label": "Codex",
-                                   "role": "counter"}}
+                   "participant": {"id": stored_id, "label": "Codex", "role": "counter"}}
     export = srv.export_triage(cycle_id=cycle_id)
     assert [p["by"] for p in export["proposals"]["K-1"]] == ["claude-test", "Codex"]
     assert export["proposals"]["K-1"][1]["dec"] == "fix"
@@ -988,26 +996,67 @@ def test_withdraw_participant_ack_and_refusals(srv):
     assert set(again) == {"error"} and "withdrew" in again["error"]
 
 
-def test_verify_finding_moves_the_fields_and_makes_proposals_stale(srv):
+def _stored_verification(engine, cycle_id, seq):
+    """(the finding's verification row ids, its stored class_rec), read from
+    the tables rather than from any tool's answer."""
+    import sqlalchemy as sa
+
+    from dct.db import finding_verifications, findings
+
+    with engine.connect() as conn:
+        finding_id, class_rec = conn.execute(
+            sa.select(findings.c.id, findings.c.class_rec)
+            .where(findings.c.cycle_id == cycle_id, findings.c.seq == seq)).one()
+        ids = conn.execute(
+            sa.select(finding_verifications.c.id)
+            .where(finding_verifications.c.finding_id == finding_id)
+            .order_by(finding_verifications.c.id)).scalars().all()
+    return ids, class_rec
+
+
+def test_verify_finding_moves_the_fields_and_makes_proposals_stale(srv, engine):
     cycle_id = _two_findings(srv)
     srv.suggest_findings(cycle_id=cycle_id, by="Codex", suggestions={"K-1": AGREED})
     ack = srv.verify_finding(finding="K-1", result="reproduced", text="red test fails",
                              verified_by="claude-test", evidence="tests/test_x.py::test_y",
                              changes={"E": 3}, reason="reproduced by a test", cycle_id=cycle_id)
+    (stored_id,), stored_class = _stored_verification(engine, cycle_id, 1)
     assert ack == {"cycle_id": cycle_id, "project": "test", "finding": "K-1",
-                   "verification_id": ack["verification_id"],
-                   "changed": {"E": {"from": 2, "to": 3}}, "class_rec": ack["class_rec"],
+                   "verification_id": stored_id,
+                   "changed": {"E": {"from": 2, "to": 3}}, "class_rec": "fix",
                    "override_kept": [], "decided_before": [], "stale": 1}
+    assert stored_class == "fix"
     card = srv.export_triage(cycle_id=cycle_id)["cards"][0]
     assert (card["E"], card["orig"]) == (3, {"E": 2})
     assert card["verified"][0]["evidence"] == "tests/test_x.py::test_y"
+
+
+@pytest.mark.parametrize(("changes", "field", "value", "cls"), [
+    ({"impact": 1}, "S", 1, "quick"),
+    ({"reachability": 0}, "O", 0, "reject"),
+    ({"evidence": 1}, "E", 1, "verify"),
+], ids=["impact", "reachability", "evidence"])
+def test_verify_finding_takes_the_full_field_names_its_schema_names(srv, engine, changes, field,
+                                                                     value, cls):
+    """The docstring promises `S | impact`, `O | reachability`, `E |
+    evidence`: a full name moves its field and re-derives the class."""
+    cycle_id = _two_findings(srv)
+    ack = srv.verify_finding(finding="K-1", result="confirmed_by_reading", text="read it",
+                             verified_by="claude-test", changes=changes,
+                             reason="the reading shows otherwise", cycle_id=cycle_id)
+    assert "error" not in ack, ack
+    before = {"S": 3, "O": 2, "E": 2}[field]
+    assert ack["changed"] == {field: {"from": before, "to": value}}
+    (stored_id,), stored_class = _stored_verification(engine, cycle_id, 1)
+    assert (ack["verification_id"], ack["class_rec"], stored_class) == (stored_id, cls, cls)
+    assert srv.export_triage(cycle_id=cycle_id)["cards"][0][field] == value
 
 
 @pytest.mark.parametrize(("kwargs", "needle"), [
     ({"changes": {"E": 3}}, "reason is required"),
     ({"result": "maybe"}, "result"),
     ({"finding": "K-9"}, "K-9"),
-    ({"changes": {"S": 2, "impact": 2}}, "impact"),
+    ({"changes": {"S": 2, "impact": 2}, "reason": "r"}, "S and impact name the same field"),
     ({"text": "read <invoke name=\"x\">"}, "markup"),
     ({"verified_by": ""}, "verified_by"),
 ], ids=["no-reason", "bad-result", "unknown-finding", "both-spellings", "markup", "no-author"])

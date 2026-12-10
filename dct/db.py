@@ -618,10 +618,12 @@ finding_reviewers = sa.Table(
 
 
 # ── Triage lanes (contract 2026-12-09 §2) ─────────────────────────────────────
-# Rows are never edited in place, so no updated_at: a proposal is superseded
-# by its next revision, a participant withdrawn, a verification appended, a
-# dependency set replaced by soft deletes. Value domains (role, decision,
-# result, effect) are validated in dct/workflows/triage.py.
+# A row's content is never rewritten, so no updated_at: only its lifecycle
+# stamps are set in place — a proposal is superseded by its next revision
+# (superseded_at) or made stale by a verification (stale_since), a
+# participant withdrawn (withdrawn_at), a dependency set replaced by soft
+# deletes (deleted_at); a verification is appended. Value domains (role,
+# decision, result, effect) are validated in dct/workflows/triage.py.
 
 # §2.1 (D8): a voice of a cycle. `label` is for display; identity is the row.
 # role coordinator | counter, fixed for the row's life; a withdrawn
@@ -1137,13 +1139,14 @@ def lock_item_row(conn: sa.Connection, item_id: int) -> bool:
 def lock_cycle_row(conn: sa.Connection, cycle_id: int) -> bool:
     """lock_row on triage cycle `cycle_id` — the open-cycle contract (#909).
 
-    Every writer that requires an OPEN cycle (record / decide / suggest
-    findings), close_triage and promote_finding_to_item take this lock
-    before they read the cycle's state, so a finding or a decision lands
-    either before the close reads the cycle or is refused after it, never
-    written into a closed cycle. It is the FIRST lock of decide / suggest /
-    close / promote; record_findings takes the project row before it
-    (first_seen is project-wide). The per-operation order is listed in the
+    Every writer of dct.workflows.triage that requires an OPEN cycle,
+    close_triage and promote_finding_to_item take this lock before they read
+    the cycle's state, so a write lands either before the close reads the
+    cycle or is refused after it, never written into a closed cycle; the
+    bootstrap's takeover of version 1 proposals (_import_cycle_suggestions)
+    takes it too. It is the first lock of every one of them except
+    record_findings, which takes the project row before it (first_seen is
+    project-wide). The per-operation order is listed in the
     dct.workflows.triage module docstring.
     """
     return lock_row(conn, triage_cycles, cycle_id)
@@ -1440,10 +1443,11 @@ RELEASE_LEDGER_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
 # #909 K-5: decision-origin columns, K-23: the decision writer's
 # provenance, #930 K-40: the decision text's prefill line, and the triage
 # lanes columns (contract 2026-12-09 §2.3), added to `findings` after the
-# ledger first reached development databases. Nullable, no backfill (an undecided finding has none; a decision
-# recorded before them stays unattributed — never a guessed author or
-# basis, never copied from the finding's creation provenance). Healed like
-# RELEASE_LEDGER_COLUMNS.
+# ledger first reached development databases. Nullable, no backfill (an
+# undecided finding has none; a decision recorded before them stays
+# unattributed — never a guessed author or basis, never copied from the
+# finding's creation provenance) — except findings.spot_check, NOT NULL
+# DEFAULT false. Healed like RELEASE_LEDGER_COLUMNS.
 TRIAGE_LEDGER_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
     # #991: existing cycles get 'pl' (built from the Polish template).
     # proposals_imported_at stays NULL here: _import_v1_suggestions sets it.

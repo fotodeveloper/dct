@@ -28,8 +28,10 @@
   progress" (overall bar, per-lane bars — or, without lanes, the groups "decisions to make" /
   "fixes to acknowledge" —, a full-width "hide decided" toggle, the buttons and the collapsed
   counters and explanations) and "text to paste" (generate, copy, a short read-only textarea,
-  toast); the aside fits an 800px high viewport. At <=960px the aside is a bottom bar
-  (#sheet-toggle) that expands into a sheet; Escape collapses it.
+  toast); the aside fits an 800px high viewport. A card counts as decided — in every counter, bar
+  and for "hide decided" — when the form, an automatic note or the ledger (DATA.decided) holds a
+  decision. No button decides several cards outside an agreed lane's bulk action (D8). At
+  <=960px the aside is a bottom bar (#sheet-toggle) that expands into a sheet; Escape collapses it.
   HIDE DECIDED: with the toggle on, a card or row that becomes decided (by the owner's action, a bulk
   action or an automatic note) stays visible for HIDE_GRACE_MS marked card.hide_soon; a click or focus
   inside it meanwhile holds it (card.hide_on_leave) until a click or focus lands outside it. Turning
@@ -38,30 +40,36 @@
   is stored.
   LANES (triage lanes contract §4.2, D4): with DATA.lanes the cards are ordered by their own
   card.lane (key, dispute, key_agreed, agreed_other, agreed_fix, incomplete), each lane headed by
-  its name and one sentence; a card another depends on is pulled in front of its dependent and
-  shown there, still counted in its own lane. Without lanes the cards keep class order. The
-  page never derives a lane, a position or "agreed": they come from the export.
+  its name, the number of cards shown under it and one sentence; a card another depends on is
+  pulled in front of its dependent and shown there, still counted (bars, lane end, bulk action) in
+  its own lane. Without lanes the cards keep class order. The page never derives a lane, a
+  position or "agreed": they come from the export.
   CARDS: K-n, title, chips (class derived by classify() — rubric §4, first match; a coordinator
-  override cls + clsWhy keeps the derived class visible —, S O E K, origin, type, card.prev,
-  and the marks: after the exchange, spot check, same fix, decided before this verification,
+  override cls + clsWhy keeps the derived class visible —, S O E K, origin, type, card.prev, and
+  the marks: after the exchange, spot check, same fix, decided before this verification,
   recorded in dct (DATA.decided), dependencies), fingerprint, area, source, boxes (what
   separates the positions — card.diff —, after the exchange — card.exchange and each proposal's
-  revision reason —, verifications — card.verified, card.orig —, dependencies), context,
-  options (radio variants tagged at the root | hotfix, every position of card.positions as a
-  tag "voices: decision" on the variant it names — a position without a variant below the
-  options — and each holder's note under it), then at the bottom one accept action per
-  position (D1) and the owner's own decision and comment; a comment typed with an acceptance
-  means "accepted with changes". A card without positions keeps the class's decision marked
-  (data-rec-mark). TICK-OFF ROWS: an agreed card (card.agreed) of agreed_other / agreed_fix is
-  a row (by K-n): title, the plain-language text, the chosen variant in full, collapsed
-  "rationale, other variants and full text" and "otherwise or a question", and an "agree" tick
-  at the bottom right whose label turns into "own decision" or "noted automatically"; the spot
-  check row (card.spot) is expanded. Each of key_agreed / agreed_other / agreed_fix ends with
-  a bar "decided n of m" and the bulk action, which accepts only untouched agreed cards (D8).
+  revision reason —, verifications — card.verified, card.orig —, dependencies), context, options
+  (radio variants tagged at the root | hotfix, every position of card.positions as a tag
+  "voices: decision" on the variant it names — a position without a variant below the options —
+  and each holder's note under it), then at the bottom one accept action per position (D1) and
+  the owner's own decision and comment; a comment typed with an acceptance means "accepted with
+  changes". A card without positions keeps the coordinator's baseline decision (card.baseline,
+  §2.2) marked (data-rec-mark). TICK-OFF ROWS: an agreed card (card.agreed) of agreed_other /
+  agreed_fix is a row (by K-n): title, the plain-language text, the chosen variant in full,
+  collapsed "rationale, other variants and full text" and "otherwise or a question", and an
+  "agree" tick at the bottom right whose label turns into "own decision" or "noted
+  automatically"; the spot check row (card.spot) is expanded. Each of key_agreed / agreed_other
+  / agreed_fix ends with a bar "decided n of m" and the bulk action, which accepts only
+  untouched agreed cards: no decision, variant, comment or acceptance in the form, no decision
+  in the ledger, no automatic note (D8).
   DEPENDENCIES: actingDependencies() is the rule of triage_derive.acting_dependencies (§4.3, D2,
   D3) applied to the form overlaid on DATA.decided; a dependent with an acting moot dependency
   and no decision of its own — none in the form, and none in the ledger but an automatic note —
-  is noted automatically (greyed); any decision on it takes over.
+  is noted automatically (greyed); any decision on it takes over. A dependent's chip and its
+  dependency box link to the source card: following the link scrolls it into view (no smooth
+  scrolling under prefers-reduced-motion), focuses and briefly marks it, and holds it visible
+  when "hide decided" hid it.
   DECISION TEXT: buildDecisionText() — a pure function inside the <decision-text> markers (no
   DOM, storage or clock; tests run it from this file under node) — writes one header line (on a
   preview starting with [<text.preview word>]), a "starting point" line when counter voices
@@ -69,22 +77,26 @@
   "K-n: <decision> · <variant word> (k) [annotations] · <notes word>: <note>" with [<accepted
   word>] for a position taken through an accept action (note: the accepted prefix, each holder's
   note, the owner's comment) and [<auto word> K-a (k), …] naming every acting moot source of an
-  automatic note (§6.1). Every word comes from STRINGS; dct's parser reads the same table for
+  automatic note (§6.1). Labels and notes go through oneLine (every line break str.splitlines
+  knows becomes a space). Every word comes from STRINGS; dct's parser reads the same table for
   every language.
   Storage: { v: 4, state: {K-n: {opt, dec, note, acc}} } (acc = the accepted position's
-  signature); any other stored shape is ignored, and an acceptance whose position changed on a
-  rebuild is dropped and the card says so.
+  signature: the position and each holder's revision and note); readState also reads the older
+  pages' bare map and { v: 3 } drafts (opt, dec, note). An acceptance whose position or holders'
+  notes changed on a rebuild, and a v3 "accept" reaction, are dropped and the card says so.
   CLOSED: the page reads its state from CLOSED (never from localStorage), shows the closed
   status and panel (the owner's answers apart from those left open at the close or noted
-  automatically, and legacy_writes), the verification, exchange, difference, dependency and
-  accepted-proposal boxes read-only, the full decision text, and disables its inputs.
+  automatically, and legacy_writes; the working tally of reactions is off), the verification,
+  exchange, difference, dependency and accepted-proposal boxes read-only, the full decision
+  text, and disables its inputs.
   PREVIEW (`dct triage page --preview`, #1150): any cycle, open or closed, built as if it were
   open (closed null) under a storage key of its own; the status line says page.status_preview and
   the decision text's header starts with [<text.preview word>], which dct refuses — a preview
   records nothing.
   PLAIN (reading aid): a plain.json published beside the page ({ by, date, cards: { K-n:
   { title, problem, was, fix, opts: { key: text }, codex, amends } } }) adds plain-language
-  texts per card, with a side-panel toggle plain / full / both (remembered per viewer under
+  texts per card (codex — the proposals in short — as a line of the card's plain block, under no
+  voice's label), with a side-panel toggle plain / full / both (remembered per viewer under
   STORAGE_KEY + '-plain'). Plain texts never touch state, the decision text or the page data;
   without the file nothing changes. It is the only file the page fetches.
 -->
@@ -213,6 +225,8 @@
   .box { padding: 10px 14px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface-2); font-size: 0.94rem; max-width: 100%; }
   .box b { font-weight: 600; } .box.diff { border-left: 3px solid var(--sev-med); } .box.ver { border-left: 3px solid var(--ok); } .box.dep { border-left: 3px solid var(--accent); }
   .box.dep.hit { background: var(--sev-med-soft); } .box.closed-basis { border-left: 3px solid var(--accent); }
+  a.jump { font-size: 0.86rem; white-space: nowrap; } a.chip.jump { text-decoration: none; } a.chip.jump:hover { text-decoration: underline; }
+  .card.jump-hit { outline: 3px solid var(--accent); outline-offset: 2px; transition: outline-color 400ms ease; }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .acts button { border-color: var(--accent); }
   .acts button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
@@ -248,7 +262,7 @@
   .note:disabled { opacity: 1; color: var(--ink); background: var(--surface-2); }
   .layout > *, .card, .opt, .optbody { min-width: 0; }
   .card { overflow-wrap: anywhere; }
-  @media (prefers-reduced-motion: reduce) { .bar > span { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .bar > span, .card.jump-hit { transition: none; } }
   /* PLAIN layer (see header): prosty hides .p-full and .p-oba; pelny hides .p-plain and .p-prosty; oba hides .p-prosty. */
   .plain-block { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 5px; background: var(--surface-2); }
   .plain-block .section-label { margin: 0; } .plain-block p { max-width: 78ch; } .plain-block b { font-weight: 600; }
@@ -256,7 +270,6 @@
   .plain-block ul { margin: 0; padding-left: 1.4em; display: grid; gap: 4px; } .plain-block li { max-width: 78ch; }
   .plain-block .optkey { font-family: "IBM Plex Mono", Menlo, monospace; font-weight: 500; }
   .t-plain { display: block; }
-  .sugg-note.p-prosty { font-style: normal; color: var(--ink); }
   #plain-panel .seg label { font-size: 0.84rem; }
   body[data-plain="prosty"] .p-full, body[data-plain="prosty"] .p-oba { display: none !important; }
   body[data-plain="pelny"] .p-plain, body[data-plain="pelny"] .p-prosty { display: none !important; }
@@ -307,8 +320,6 @@
           <button type="button" id="hide-done" aria-pressed="false" data-t="button.hide_done"></button>
         </div>
         <div class="btnrow">
-          <button type="button" id="btn-rec" data-t="button.recommendations"></button>
-          <button type="button" id="btn-note-all" data-t="button.note_all" hidden></button>
           <button type="button" id="btn-clear" data-t="button.clear"></button>
         </div>
         <details class="hint"><summary data-t="progress.details"></summary>
@@ -316,7 +327,6 @@
           <div class="counts" id="sugg-counts" hidden></div>
           <p class="hint" id="suggest-hint" hidden></p>
           <p class="hint" id="lanes-hint" data-t="hint.lanes" hidden></p>
-          <p class="hint" id="rec-hint" data-t="hint.recommendations"></p>
           <p class="hint" data-t="hint.copy"></p>
         </details>
       </section>
@@ -361,8 +371,8 @@
   const STRINGS = DATA.strings;
   // One entry per K-n: id, title, area, src, S, O, E, K, origin, type, fp, ctx [paragraphs],
   // opts [{ k, rec, root, t, why }], optional flags conflict / violation / dispute / openDesign,
-  // optional override cls + clsWhy, and the export's optional keys (lane, agreed, positions,
-  // orig, verified, decided_before, diff, exchange, same_fix, spot, prev).
+  // optional override cls + clsWhy, the coordinator's baseline { dec, opt }, and the export's optional keys
+  // (lane, agreed, positions, orig, verified, decided_before, diff, exchange, same_fix, spot, prev).
   const CARDS = DATA.cards;
   // { K-n: [{ by, role, dec?, opt?, note?, rev?, stale?, was?, reason?, baseline? }] }: the coordinator first.
   const PROPOSALS = isMap(DATA.proposals) ? DATA.proposals : {};
@@ -427,18 +437,71 @@
     });
     return { list: list, shown: shown };
   }
-  // What an acceptance stores: a rebuild that changes the position (its voices included) no longer matches it.
-  function positionSig(p) { return JSON.stringify([p.dec, p.opt || '', p.by]); }
-  function positionOf(c, sig) { return (Array.isArray(c.positions) ? c.positions : []).find(function (p) { return positionSig(p) === sig; }) || null; }
-  // The proposal entries holding a position: a current row that is not stale; the coordinator without one holds
-  // its baseline; a withdrawn voice holds nothing.
+  function positions(c) { return Array.isArray(c.positions) ? c.positions : []; }
+  function plainText(v) { return typeof v === 'string' && v.trim() ? v.trim() : ''; }
+  // What an acceptance stores: the position and what each holder said through it, so a rebuild that changes a voice,
+  // a revision or a note no longer matches it.
+  function positionSig(id, p, proposals, participants) {
+    const said = holders(id, p, proposals, participants).map(function (h) { return h.row ? [h.by, h.rev, h.note] : [h.by]; });
+    return JSON.stringify([p.dec, p.opt || '', p.by, said]);
+  }
+  function positionOf(c, sig, proposals, participants) {
+    return positions(c).find(function (p) { return positionSig(c.id, p, proposals, participants) === sig; }) || null;
+  }
+  // The voices holding a position → [{ by, role, row, rev, note }]: through a current row that is not stale (row true,
+  // its revision and note), or the coordinator without one through its baseline (row false, no note — as the core's
+  // _position_holders); a withdrawn voice holds nothing.
   function holders(id, pos, proposals, participants) {
     const entries = isMap(proposals) && Array.isArray(proposals[id]) ? proposals[id] : [];
-    return entries.filter(function (e) {
-      if ((participants || []).some(function (p) { return p.withdrawn && p.label === e.by && p.role === e.role; })) return false;
-      const held = typeof e.rev === 'number' && !e.stale ? e : e.role === 'coordinator' && isMap(e.baseline) ? e.baseline : null;
-      return !!held && held.dec === pos.dec && (held.opt || '') === (pos.opt || '');
+    const out = [];
+    entries.forEach(function (e) {
+      if ((participants || []).some(function (p) { return p.withdrawn && p.label === e.by && p.role === e.role; })) return;
+      const row = typeof e.rev === 'number' && !e.stale;
+      const held = row ? e : e.role === 'coordinator' && isMap(e.baseline) ? e.baseline : null;
+      if (!held || held.dec !== pos.dec || (held.opt || '') !== (pos.opt || '')) return;
+      out.push({ by: e.by, role: e.role, row: row, rev: row ? e.rev : null, note: row && typeof e.note === 'string' ? e.note : '' });
     });
+    return out;
+  }
+  // D8: the bulk action of an agreed lane takes only a card the owner has not touched — no decision, variant, comment
+  // or acceptance in the form, no decision in the ledger, no automatic note.
+  function untouched(st, decided, auto) {
+    return !st.dec && !st.acc && !st.opt && !plainText(st.note) && !auto && !isMap(decided);
+  }
+  // The cards the bulk action of lane `lane` accepts: agreed, with a position, untouched. auto = {K-n: …} of the
+  // automatic notes.
+  function laneTargets(cards, lane, answers, decided, auto) {
+    return cards.filter(function (c) {
+      const st = isMap(answers[c.id]) ? answers[c.id] : {};
+      return c.lane === lane && !!c.agreed && !!positions(c)[0] && untouched(st, decided[c.id], !!auto[c.id]);
+    });
+  }
+  const STATE_VERSION = 4;
+  const STATE_FIELDS = ['opt', 'dec', 'note'];
+  function validField(c, f, v) {
+    if (f === 'opt') return v === '' || c.opts.some(function (o) { return o.k === v; });
+    if (f === 'dec') return v === '' || DECISION_KEYS.indexOf(v) >= 0;
+    return typeof v === 'string';
+  }
+  // A stored draft → { state: {K-n: {opt, dec, note, acc}}, revised: {K-n: true} }. Shapes: { v: 4, state } (acc = the
+  // accepted position's signature), and the older pages' drafts — a bare {K-n: {opt, dec, note}} map and
+  // { v: 3, state: {K-n: {opt, dec, note, resp, seen}} } —, of which opt, dec and note are kept. An acceptance never
+  // outlives what it accepted: a v4 one whose position changed on a rebuild, and a v3 'accept' reaction, give up the
+  // accepted decision and variant and mark the card revised.
+  function readState(raw, cards, proposals, participants) {
+    const v4 = isMap(raw) && raw.v === STATE_VERSION && isMap(raw.state);
+    const saved = v4 || (isMap(raw) && raw.v === 3 && isMap(raw.state)) ? raw.state : isMap(raw) && raw.v === undefined ? raw : {};
+    const state = {}; const revised = {};
+    cards.forEach(function (c) {
+      const sv = isMap(saved[c.id]) ? saved[c.id] : null; if (!sv) return;
+      const st = { opt: '', dec: '', note: '', acc: '' };
+      STATE_FIELDS.forEach(function (f) { if (sv[f] !== undefined && validField(c, f, sv[f])) st[f] = sv[f]; });
+      const acc = v4 && typeof sv.acc === 'string' ? sv.acc : '';
+      if (acc && positionOf(c, acc, proposals, participants)) st.acc = acc;
+      else if (acc || (!v4 && sv.resp === 'accept')) { st.dec = ''; st.opt = ''; revised[c.id] = true; }
+      state[c.id] = st;
+    });
+    return { state: state, revised: revised };
   }
   // triage_derive.acting_dependencies (§4.3): deps [{first, opt, then, effect}], state {K-n: {opt, decision}} →
   // {then: [the acting moot dependencies, in input order]}. Sources in topological order; a dependent with an acting
@@ -488,8 +551,8 @@
     return { acting: acting, auto: auto };
   }
   // The position an accept action took, while the form still holds it.
-  function acceptedPosition(c, st) {
-    const p = st && st.acc ? positionOf(c, st.acc) : null;
+  function acceptedPosition(c, st, proposals, participants) {
+    const p = st && st.acc ? positionOf(c, st.acc, proposals, participants) : null;
     return p && st.dec === p.dec && (st.opt || '') === (p.opt || '') ? p : null;
   }
   // `text` with each {name} replaced by vars[name]; a parameter without a value stays as written.
@@ -498,7 +561,8 @@
       return vars && Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : m;
     });
   }
-  function oneLine(t) { return String(t || '').trim().replace(/\s+/g, ' '); }
+  // The parser splits lines with str.splitlines, which also breaks at U+0085 and U+001C-U+001E (not in JS \s).
+  function oneLine(t) { return String(t || '').replace(/[\s\u0085\u001c-\u001e]+/g, ' ').trim(); }
   // input: { cards, answers: {K-n: {dec, opt, note, acc}}, proposals, participants, dependencies, decided, lanes,
   //   digest, proposers, strings, topic, project, rubric, stamp, preview } → the text the owner pastes back.
   function buildDecisionText(input) {
@@ -507,7 +571,7 @@
     const answers = isMap(input.answers) ? input.answers : {}; const deps = input.dependencies || [];
     const header = t('text.header', { topic: input.topic, project: input.project, stamp: input.stamp, rubric: input.rubric });
     const lines = [input.preview ? '[' + t('text.preview') + '] ' + header : header];
-    if (input.proposers) lines.push(t('text.prefill', { by: input.proposers }));
+    if (input.proposers) lines.push(t('text.prefill', { by: oneLine(input.proposers) }));
     if (input.digest) lines.push(t('text.page') + ': v2 ' + input.digest);
     const auto = autoNotes(input.cards, answers, isMap(input.decided) ? input.decided : {}, deps).auto;
     ordered(input.cards, input.lanes, deps).list.forEach(function (c) {
@@ -519,15 +583,15 @@
       let line = c.id + ': ' + (dec ? t('decision.' + dec) : t('decision.none'));
       if (opt) line += ' · ' + t('text.variant') + ' (' + opt.k + ')' + (opt.rec ? '' : ' ' + t('text.other_recommendation'));
       if (dec && dec !== recDec(c)) line += ' ' + t('text.other_class', { cls: t('class.' + cls(c)) });
-      const pos = own ? acceptedPosition(c, st) : null;
+      const pos = own ? acceptedPosition(c, st, input.proposals, input.participants) : null;
       if (input.digest && pos) line += ' [' + t('text.accepted') + ']';
       if (input.digest && sources) line += ' [' + t('text.auto') + ' ' + sources.map(function (d) { return d.first + ' (' + d.opt + ')'; }).join(', ') + ']';
       const mine = oneLine(st.note);
       let note = mine;
-      if (pos) { // an accepted position opens the note: the voices holding it, each proposer's words, then the owner's
-        const marked = holders(c.id, pos, input.proposals, input.participants).filter(function (e) { return typeof e.rev === 'number' && oneLine(e.note); })
-          .map(function (e) { return t('text.proposal_note', { by: e.by, note: oneLine(e.note) }); });
-        note = t('response.accept_tag', { by: pos.by.join(', ') }) + (marked.length ? ' ' + marked.join(' · ') : '') + (mine ? ' ' + t('text.owner_comment') + ' ' + mine : '');
+      if (pos) { // an accepted position opens the note: the voices holding it, each one's words through its row, then the owner's
+        const marked = holders(c.id, pos, input.proposals, input.participants).filter(function (h) { return h.row && oneLine(h.note); })
+          .map(function (h) { return t('text.proposal_note', { by: oneLine(h.by), note: oneLine(h.note) }); });
+        note = t('response.accept_tag', { by: pos.by.map(oneLine).join(', ') }) + (marked.length ? ' ' + marked.join(' · ') : '') + (mine ? ' ' + t('text.owner_comment') + ' ' + mine : '');
       }
       if (note) line += ' · ' + t('text.notes') + ': ' + note;
       lines.push(line);
@@ -579,41 +643,25 @@
     return '';
   }
   function unique(xs) { return xs.filter(function (x, i) { return xs.indexOf(x) === i; }); }
-  function positions(c) { return Array.isArray(c.positions) ? c.positions : []; }
   function isRow(c) { return LANES && TICK_LANES.indexOf(c.lane) >= 0 && !!c.agreed; }
   function closedAnswer(c) { return CLOSED && isMap(CLOSED.answers) && isMap(CLOSED.answers[c.id]) ? CLOSED.answers[c.id] : {}; }
+  // The decision the card's recommendation marks: the coordinator's baseline the export carries (§2.2).
+  function recommended(c) { return isMap(c.baseline) ? c.baseline.dec : ''; }
+  function sigOf(c, p) { return positionSig(c.id, p, PROPOSALS, PARTICIPANTS); }
+  function acceptedOf(c, st) { return acceptedPosition(c, st, PROPOSALS, PARTICIPANTS); }
   // A closed page shows the owner's recorded answers, never whatever a browser stored.
-  const FIELDS = ['opt', 'dec', 'note'];
-  const STATE_VERSION = 4;
-  const revised = {}; // K-n whose accepted position changed since the acceptance (this visit only)
-  const state = CLOSED ? closedState() : loadState();
+  const loaded = CLOSED ? { state: closedState(), revised: {} } : loadState();
+  const state = loaded.state;
+  const revised = loaded.revised; // K-n whose accepted position changed since the acceptance (this visit only)
   if (Object.keys(revised).length) saveState(); // store the dropped acceptances
   function closedState() {
     const out = {};
     CARDS.forEach(function (c) { const a = closedAnswer(c); out[c.id] = { opt: a.opt || '', dec: a.dec || '', note: a.note || '', acc: '' }; });
     return out;
   }
-  function valid(c, f, v) {
-    if (f === 'opt') return v === '' || c.opts.some(function (o) { return o.k === v; });
-    if (f === 'dec') return v === '' || DECISION_KEYS.indexOf(v) >= 0;
-    return typeof v === 'string';
-  }
   function loadState() {
     let raw = null; try { raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'); } catch (e) { raw = null; }
-    // Only the current shape is read; an older one is ignored rather than misread.
-    const saved = isMap(raw) && raw.v === STATE_VERSION && isMap(raw.state) ? raw.state : {};
-    const out = {};
-    CARDS.forEach(function (c) {
-      const sv = isMap(saved[c.id]) ? saved[c.id] : null; if (!sv) return;
-      const st = { opt: '', dec: '', note: '', acc: '' };
-      FIELDS.forEach(function (f) { if (sv[f] !== undefined && valid(c, f, sv[f])) st[f] = sv[f]; });
-      if (typeof sv.acc === 'string' && sv.acc) {
-        if (positionOf(c, sv.acc)) st.acc = sv.acc;
-        else { st.dec = ''; st.opt = ''; revised[c.id] = true; } // the accepted position is gone after a rebuild
-      }
-      out[c.id] = st;
-    });
-    return out;
+    return readState(raw, CARDS, PROPOSALS, PARTICIPANTS);
   }
   function saveState() { if (CLOSED) return; try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ v: STATE_VERSION, state: state })); } catch (e) {} }
   function s(id) { state[id] = state[id] || { opt: '', dec: '', note: '', acc: '' }; return state[id]; }
@@ -629,9 +677,13 @@
   function fitNotes() { document.querySelectorAll('textarea.note').forEach(fitNote); }
   function vtag(who, dec, counter) { return '<span class="vtag' + (counter ? ' cx' : '') + '"><b>' + escapeHtml(who) + '</b> ' + escapeHtml(decLabel(dec)) + '</span>'; }
   function noteBlocks(c, p) {
-    return holders(c.id, p, PROPOSALS, PARTICIPANTS).filter(function (e) { return typeof e.rev === 'number' && plainText(e.note); }).map(function (e) {
-      return '<div class="sugg"><div class="sugg-head"><b>' + escapeHtml(e.by) + '</b></div><div class="sugg-note">' + textHtml(e.note.trim()) + '</div></div>';
+    return holders(c.id, p, PROPOSALS, PARTICIPANTS).filter(function (h) { return h.row && plainText(h.note); }).map(function (h) {
+      return '<div class="sugg"><div class="sugg-head"><b>' + escapeHtml(h.by) + '</b></div><div class="sugg-note">' + textHtml(h.note.trim()) + '</div></div>';
     }).join('');
+  }
+  // A quick link to the source card of a dependency (in-page: no navigation, so it works inside a sandboxed frame).
+  function jumpLink(first, html, className) {
+    return '<a href="#card-' + escapeHtml(first) + '" class="' + className + '" data-jump="' + escapeHtml(first) + '" aria-label="' + th('dep.jump', { first: first }) + '">' + html + '</a>';
   }
   // The revisions that say why a voice moved (the exchange round): a reason and the position it replaced.
   function revisions(c) {
@@ -657,7 +709,7 @@
     const thens = unique(DEPS.filter(function (d) { return d.first === c.id; }).map(function (d) { return d.then; }));
     if (thens.length) chips.push({ html: '<span class="chip owner">' + th('dep.source_chip', { ids: thens.join(', ') }) + '</span>', row: true });
     unique(DEPS.filter(function (d) { return d.then === c.id; }).map(function (d) { return d.first; })).forEach(function (f) {
-      chips.push({ html: '<span class="chip owner">' + th('dep.target_chip', { first: f }) + '</span>', row: true });
+      chips.push({ html: jumpLink(f, th('dep.target_chip', { first: f }), 'chip owner jump'), row: true });
     });
     return chips;
   }
@@ -704,7 +756,7 @@
   function ownHtml(c, st) {
     const ps = positions(c);
     const decHtml = DECISION_KEYS.map(function (v) {
-      const rec = !ps.length && recDec(c) === v; // without positions the class's decision stays marked
+      const rec = !ps.length && recommended(c) === v;
       return '<label' + (rec ? ' class="rec" data-rec-mark="' + th('decision.recommended_mark') + '"' : '') + '><input type="radio" name="dec-' + escapeHtml(c.id) + '" value="' + v + '"' + (st.dec === v ? ' checked' : '') + '>' + escapeHtml(decLabel(v)) + '</label>';
     }).join('');
     if (!ps.length) return '<div class="section-label">' + th('card.decision') + '</div><div class="seg">' + decHtml + '</div>' +
@@ -721,7 +773,7 @@
         const g = document.createElement('div'); g.className = 'group-title'; lastGroup = grp;
         if (!LANES) g.textContent = classLabel(k);
         else {
-          const n = CARDS.filter(function (x) { return x.lane === ln; }).length;
+          const n = list.filter(function (x) { return shownLane(x) === ln; }).length;
           g.innerHTML = '<span>' + escapeHtml(laneTitle(ln)) + ' · ' + n + '</span><span class="group-hint">' + th('lane.' + ln + '_hint') + '</span>';
         }
         root.appendChild(g);
@@ -756,7 +808,7 @@
       const tick = art.querySelector('input[data-tick]');
       if (tick) tick.addEventListener('change', function () {
         const x = s(c.id);
-        if (tick.checked) { if (!acceptedPosition(c, x)) accept(c, 0); return; }
+        if (tick.checked) { if (!acceptedOf(c, x)) accept(c, 0); return; }
         x.acc = ''; x.dec = ''; x.opt = ''; syncInputs(c); refresh();
       });
       art.querySelectorAll('details').forEach(function (d) { d.addEventListener('toggle', fitNotes); });
@@ -767,7 +819,7 @@
     });
     refresh();
   }
-  // The bar closing an agreed lane: its count and the one bulk action, which takes only untouched agreed cards (D8).
+  // The bar closing an agreed lane: its count and its bulk action.
   function laneEnd(ln) {
     const e = document.createElement('div'); e.className = 'lane-end';
     const bulk = CARDS.some(function (c) { return c.lane === ln && c.agreed; });
@@ -776,29 +828,26 @@
     const b = e.querySelector('button'); if (b) b.addEventListener('click', function () { acceptLane(ln); });
     return e;
   }
-  function untouched(c) { const st = s(c.id); return !st.dec && !st.acc && !isAuto(c) && !isMap(DECIDED[c.id]); }
   function acceptLane(ln) {
-    let n = 0;
-    CARDS.forEach(function (c) {
-      const p = positions(c)[0];
-      if (c.lane !== ln || !c.agreed || !p || !untouched(c)) return;
-      const st = s(c.id); st.acc = positionSig(p); st.dec = p.dec; st.opt = p.opt || ''; delete revised[c.id]; n++;
+    const targets = laneTargets(CARDS, ln, state, DECIDED, RULE.auto);
+    targets.forEach(function (c) {
+      const p = positions(c)[0]; const st = s(c.id); st.acc = sigOf(c, p); st.dec = p.dec; st.opt = p.opt || ''; delete revised[c.id];
     });
-    syncAll(); toast(tx('toast.lane_accepted', { n: n }));
+    syncAll(); toast(tx('toast.lane_accepted', { n: targets.length }));
   }
   // An accept action takes the position (D1); a second click on the pressed one undoes it.
   function accept(c, i) {
     const p = positions(c)[i]; if (!p) return; const st = s(c.id);
-    if (acceptedPosition(c, st) === p) { st.acc = ''; st.dec = ''; st.opt = ''; }
-    else { st.acc = positionSig(p); st.dec = p.dec; st.opt = p.opt || ''; }
+    if (acceptedOf(c, st) === p) { st.acc = ''; st.dec = ''; st.opt = ''; }
+    else { st.acc = sigOf(c, p); st.dec = p.dec; st.opt = p.opt || ''; }
     delete revised[c.id]; syncInputs(c); refresh();
   }
   // A choice made by hand: one that leaves the accepted position makes the card the owner's own decision.
   function manual(c) {
-    const st = s(c.id); if (st.acc && !acceptedPosition(c, st)) st.acc = '';
+    const st = s(c.id); if (st.acc && !acceptedOf(c, st)) st.acc = '';
     delete revised[c.id]; refresh();
   }
-  // The card's form controls follow its stored state (the only state-dependent part of the markup).
+  // The card's form controls follow its stored state.
   function syncInputs(c) {
     const art = document.getElementById('card-' + c.id); if (!art) return;
     const st = s(c.id);
@@ -810,9 +859,9 @@
   function refresh() { saveState(); ruleNow(); CARDS.forEach(syncCard); updateProgress(); }
   function syncCard(c) {
     const art = document.getElementById('card-' + c.id); if (!art) return;
-    const st = s(c.id); const auto = isAuto(c); const p = acceptedPosition(c, st);
+    const st = s(c.id); const auto = isAuto(c); const p = acceptedOf(c, st);
     const accepted = CLOSED ? closedAnswer(c).basis === 'accepted' : !!p;
-    const was = art.classList.contains('decided'); const decided = !!st.dec || auto;
+    const was = art.classList.contains('decided'); const decided = done(c);
     art.classList.toggle('decided', decided);
     stepGrace(c, { type: 'sync', was: was, decided: decided, hide: document.body.classList.contains('hide-done') });
     art.classList.toggle('moot', auto);
@@ -840,15 +889,34 @@
       const hit = !!d.opt && (state[d.first] || {}).opt === d.opt; const acts = acting.indexOf(d) >= 0;
       box.classList.toggle('hit', hit);
       box.innerHTML = '<b>' + th(hit ? 'dep.hit' : 'dep.first', { first: d.first }) + '</b> ' + textHtml(hit ? d.text : d.why) +
-        (acts ? ' <b>' + th(auto ? 'dep.auto' : 'dep.own', { first: d.first, opt: d.opt }) + '</b>' : '');
+        (acts ? ' <b>' + th(auto ? 'dep.auto' : 'dep.own', { first: d.first, opt: d.opt }) + '</b>' : '') +
+        ' ' + jumpLink(d.first, th('dep.jump_link', { first: d.first }), 'jump');
     });
   }
+  // Bring the card `id` into view and mark it for a moment; a card "hide decided" hides is held visible as if
+  // the owner had clicked inside it.
+  const JUMP_MARK_MS = 1600;
+  function jumpTo(id) {
+    const c = CARDS.find(function (x) { return x.id === id; }); const art = document.getElementById('card-' + id); if (!c || !art) return;
+    if (art.classList.contains('decided') && document.body.classList.contains('hide-done')) stepGrace(c, { type: 'toggle', hide: true, decided: true, focused: true });
+    const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    art.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+    art.setAttribute('tabindex', '-1'); art.focus({ preventScroll: true });
+    art.classList.add('jump-hit'); setTimeout(function () { art.classList.remove('jump-hit'); }, JUMP_MARK_MS);
+  }
+  document.addEventListener('click', function (e) {
+    const a = e.target && e.target.closest ? e.target.closest('a[data-jump]') : null; if (!a) return;
+    e.preventDefault(); jumpTo(a.getAttribute('data-jump'));
+  });
   // Informational (without lanes only) = class note or reject.
   function infoCard(c) { const k = cls(c); return !LANES && (k === 'note' || k === 'reject'); }
+  // Decided: in the form, by an automatic note, or in the ledger (DATA.decided) — one notion for the counters,
+  // "hide decided" and the card's mark.
+  function decisionOf(c) { const d = DECIDED[c.id]; return s(c.id).dec || (isAuto(c) ? 'note' : '') || (isMap(d) ? d.dec : ''); }
+  function done(c) { return !!decisionOf(c); }
   function updateProgress() {
     const total = CARDS.length; let decided = 0; const cnt = {};
-    const done = function (c) { return !!s(c.id).dec || isAuto(c); };
-    CARDS.forEach(function (c) { const d = s(c.id).dec || (isAuto(c) ? 'note' : ''); if (d) { decided++; cnt[d] = (cnt[d] || 0) + 1; } });
+    CARDS.forEach(function (c) { const d = decisionOf(c); if (d) { decided++; cnt[d] = (cnt[d] || 0) + 1; } });
     document.getElementById('bar').style.width = (total ? Math.round(100 * decided / total) : 0) + '%';
     document.getElementById('progress-text').textContent = tx('progress.text', { n: decided, total: total });
     document.getElementById('sheet-summary').textContent = CLOSED ? tx('sheet.closed', { date: CLOSED.date }) : tx('sheet.summary', { n: decided, total: total });
@@ -864,16 +932,16 @@
       const n = g.cards.filter(done).length;
       return '<div class="g"><span>' + escapeHtml(g.label) + ': <b>' + n + ' / ' + g.cards.length + '</b></span><div class="bar g-' + g.key + '"><span style="width:' + Math.round(100 * n / g.cards.length) + '%"></span></div></div>';
     }).join('');
-    const bn = document.getElementById('btn-note-all'); bn.hidden = !!CLOSED || !CARDS.some(function (c) { return infoCard(c) && !s(c.id).dec; });
     document.querySelectorAll('[data-lane-count]').forEach(function (el) {
       const ln = el.getAttribute('data-lane-count'); const cs = CARDS.filter(function (c) { return c.lane === ln; });
       el.textContent = tx('lane.end_count', { lane: laneTitle(ln), n: cs.filter(done).length, total: cs.length });
     });
+    // The working tally of reactions; a closed page has the recorded one in its closed panel.
     const withPos = CARDS.filter(function (c) { return positions(c).length; });
-    const sc = document.getElementById('sugg-counts'); sc.hidden = !PROPOSERS.length || !withPos.length;
+    const sc = document.getElementById('sugg-counts'); sc.hidden = !!CLOSED || !PROPOSERS.length || !withPos.length;
     if (sc.hidden) return;
     const rc = { accept: 0, amend: 0, own: 0, none: 0 };
-    withPos.forEach(function (c) { const st = s(c.id); rc[acceptedPosition(c, st) ? (plainText(st.note) ? 'amend' : 'accept') : st.dec ? 'own' : 'none']++; });
+    withPos.forEach(function (c) { const st = s(c.id); rc[acceptedOf(c, st) ? (plainText(st.note) ? 'amend' : 'accept') : st.dec ? 'own' : 'none']++; });
     sc.innerHTML = '<span>' + th('progress.proposals', { n: withPos.length }) + '</span>' + ['accept', 'amend', 'own', 'none']
       .map(function (k) { return '<span>' + th('progress.' + k) + ': <b>' + rc[k] + '</b></span>'; }).join('');
   }
@@ -899,21 +967,6 @@
     const done = function () { toast(tx('toast.copied')); };
     if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(out.value).then(done, function () { toast(tx('toast.no_clipboard')); }); }
     else { toast(tx('toast.no_clipboard')); }
-  });
-  // "Mark recommendations" (a page without lanes): the class's decision and variant wherever the form has none.
-  document.getElementById('btn-rec').addEventListener('click', function () {
-    CARDS.forEach(function (c) {
-      const st = s(c.id);
-      if (!st.opt) { const r = c.opts.find(function (o) { return o.rec; }); st.opt = r ? r.k : ''; }
-      if (!st.dec) st.dec = recDec(c);
-    });
-    syncAll(); toast(tx('toast.recommended'));
-  });
-  // "Note informational cards": the class's decision on every informational card still without one (its variant stays untouched).
-  document.getElementById('btn-note-all').addEventListener('click', function () {
-    let n = 0;
-    CARDS.filter(infoCard).forEach(function (c) { const st = s(c.id); if (!st.dec) { st.dec = recDec(c); n++; } });
-    syncAll(); toast(tx('toast.noted', { n: n }));
   });
   // The artifact viewer never shows confirm(): the button asks for a second click instead.
   let clearArmed = null;
@@ -967,7 +1020,7 @@
   });
   document.getElementById('hide-done').addEventListener('click', function () { setHideDone(!document.body.classList.contains('hide-done')); });
   applyStrings();
-  if (LANES) { document.getElementById('btn-rec').hidden = true; document.getElementById('rec-hint').hidden = true; document.getElementById('lanes-hint').hidden = false; }
+  if (LANES) document.getElementById('lanes-hint').hidden = false;
   if (PROPOSERS.length && !CLOSED) {
     document.getElementById('status').textContent = tx('page.status_proposals', { by: PROPOSERS.join(', ') });
     const sh = document.getElementById('suggest-hint'); sh.hidden = false;
@@ -1016,7 +1069,6 @@
   }
   // PLAIN layer (header comment): plain.json beside the page adds plain-language texts in place.
   const PLAIN_MODES = ['prosty', 'pelny', 'oba'];
-  function plainText(v) { return typeof v === 'string' && v.trim() ? v.trim() : ''; }
   // The card at the top of the viewport (the first whose bottom is below the top edge).
   function anchorCard() {
     const cards = document.querySelectorAll('article.card');
@@ -1032,10 +1084,10 @@
     fitNotes();
     if (a) window.scrollBy(0, a.getBoundingClientRect().top - before); // the card you were reading stays where it was
   }
-  function pairText(el, plain, tag) {
+  function pairText(el, plain) {
     if (!el || !plain) return;
     el.classList.add('p-full');
-    const sp = document.createElement(tag || 'span'); sp.className = (el.className.replace(/\bp-full\b/, '').trim() || '') + ' p-prosty';
+    const sp = document.createElement('span'); sp.className = (el.className.replace(/\bp-full\b/, '').trim() || '') + ' p-prosty';
     sp.innerHTML = textHtml(plain); el.insertAdjacentElement('beforebegin', sp);
   }
   function applyPlain(plain) {
@@ -1053,9 +1105,8 @@
         pairText(o.querySelector('.opt-t'), input ? plainText(opts[input.value]) : '');
       });
       const chosen = art.querySelector('.chosen[data-ok]'); if (chosen) pairText(chosen.querySelector('.opt-t'), plainText(opts[chosen.getAttribute('data-ok')]));
-      const sugg = art.querySelector('.sugg');
-      if (sugg) pairText(sugg.querySelector('.sugg-note'), codex, 'div');
-      // both and plain: one summary block under the head; in both it also lists the options and the proposal in short.
+      // both and plain: one summary block under the head; in both it also lists the options. The proposal in short
+      // is the card's own line, never set under one voice's label: plain.json does not say whose words it sums up.
       const paras = [];
       if (plainText(p.problem)) paras.push('<p>' + textHtml(p.problem) + '</p>');
       if (plainText(p.was)) paras.push('<p><b>' + th('plain.was') + '</b> ' + textHtml(p.was) + '</p>');
@@ -1064,7 +1115,7 @@
         return '<li><span class="optkey">(' + escapeHtml(o.k) + ')</span> ' + textHtml(opts[o.k]) + (o.rec ? ' <span class="chip ok">' + th('tag.recommended') + '</span>' : '') + '</li>';
       });
       if (items.length) paras.push('<div class="p-oba"><b>' + th('plain.options') + '</b><ul>' + items.join('') + '</ul></div>');
-      if (codex && sugg) paras.push('<p class="p-oba"><b>' + th('plain.proposal') + '</b> ' + textHtml(codex) + '</p>');
+      if (codex) paras.push('<p><b>' + th('plain.proposal') + '</b> ' + textHtml(codex) + '</p>');
       if (plainText(p.amends)) paras.push('<p class="amends">' + th('plain.amends') + ' ' + textHtml(p.amends) + '</p>');
       if (paras.length) {
         const b = document.createElement('div'); b.className = 'plain-block p-plain';

@@ -233,6 +233,24 @@ def no_duplicate_keys(pairs: list) -> dict:
     return out
 
 
+def no_json_constants(name: str):
+    """json.loads' parse_constant that refuses NaN, Infinity and -Infinity
+    (ValueError naming it): Python reads them, but they are not JSON, so a
+    strict reader of the same file would refuse it."""
+    raise ValueError(f"{name} is not JSON (no number has that spelling)")
+
+
+def strict_json_loads(text: str):
+    """json.loads of a file dct reads (`dct triage --from-file`, the plain
+    layer) refusing what json.loads alone lets through: a duplicate key at
+    any level (no_duplicate_keys) and NaN / Infinity / -Infinity
+    (no_json_constants), both as ValueError naming the culprit; invalid JSON
+    raises json.JSONDecodeError (itself a ValueError)."""
+    import json
+
+    return json.loads(text, object_pairs_hook=no_duplicate_keys, parse_constant=no_json_constants)
+
+
 def validate_plain_layer(text: str, export: Mapping) -> int:
     """Check a plain-language layer (`plain.json`, #988) against a cycle's
     export → the number of cards it names. Pure: no I/O.
@@ -242,14 +260,15 @@ def validate_plain_layer(text: str, export: Mapping) -> int:
     `by` / `date` strings; any other top-level key is the author's metadata
     and is kept. Per card an object of optional fields: title, problem, was,
     fix, codex, amends (strings) and opts (an object mapping that card's own
-    option keys to strings). ValueError, naming the culprit, on invalid JSON,
-    a duplicate key at any level, a key no card carries, an unknown field, an
+    option keys to strings). ValueError, naming the culprit, on invalid JSON
+    (strict_json_loads: a duplicate key at any level, NaN or ±Infinity
+    included), a key no card carries, an unknown field, an
     option key the card does not have or a non-string text — a typo would
     otherwise make the page silently show the full text instead."""
     import json
 
     try:
-        data = json.loads(text, object_pairs_hook=no_duplicate_keys)
+        data = strict_json_loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"plain: not valid JSON — {exc}") from None
     except ValueError as exc:

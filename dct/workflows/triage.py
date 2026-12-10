@@ -22,7 +22,10 @@ Contracts:
   participants, verifications, dependencies and annotations requires an open
   cycle and close_triage closes it; all take db.lock_cycle_row, so a write
   lands before the close reads the cycle or is refused after it — never
-  written into a closed cycle.
+  written into a closed cycle. Two writers reach a closed cycle on purpose,
+  under the same lock: promote_finding_to_item (findings.item_id, cycle →
+  finding lock) and the bootstrap's takeover of version 1 proposals
+  (db._import_cycle_suggestions: participants and proposal rows).
 - Explicit row locks (db.lock_row: FOR NO KEY UPDATE on PostgreSQL, the
   whole database on SQLite), per operation, in the order taken; every
   operation follows the one order project row → cycle row → finding row →
@@ -79,9 +82,10 @@ Contracts:
   the owner saw, §6.2); close_triage records the findings left undecided
   as 'discuss' (basis 'left_open', §7). All of them validate and write
   through one connection-level step under the cycle lock (_decide_locked,
-  which also writes the decision basis and ends the automatic notes a
-  write on their sources stops), and change ONLY the findings they
-  address.
+  which also writes the decision basis), and change only the findings they
+  address — except that an automatic note a write ends on another finding
+  returns that finding to undecided, listed as auto_reverted
+  (_end_auto_notes).
 - JSON: every returned value is JSON-serialisable (datetimes as ISO strings);
   page_constants_json is the one serializer of those values into a page.
 """
@@ -104,6 +108,7 @@ from dct.core.sprint import _json_safe, _parse_since_conn, _to_cols_rows
 from dct.db import (
     PARTICIPANT_COORDINATOR,
     PARTICIPANT_COUNTER,
+    UPGRADE_COMMAND,
     finding_dependencies,
     finding_options,
     finding_proposals,
@@ -212,14 +217,14 @@ UNANSWERED_BASES = ("auto", "left_open")
 # decided_by of the findings close_triage records as left open (§7).
 CLOSE_DECIDED_BY = "owner"
 
-# Keys an export adds to a card from the ledger's other tables (§3): an
-# exported card records back unchanged, so record_findings drops them.
-DERIVED_CARD_KEYS = ("prev", "lane", "agreed", "positions", "orig", "verified", "diff",
-                     "exchange", "same_fix", "spot", "decided_before")
+# Keys an export derives for a card (§3, `baseline` §2.2): an exported card
+# records back unchanged, so record_findings drops them.
+DERIVED_CARD_KEYS = ("prev", "baseline", "lane", "agreed", "positions", "orig", "verified",
+                     "diff", "exchange", "same_fix", "spot", "decided_before")
 
 # The decision columns of an undecided finding: a decision that returns to
-# undecided (an automatic note whose dependencies are gone, §2.5 / §6.1)
-# clears every one of them, the stamp and the basis included.
+# undecided (an automatic note that ends, §2.5 / §6.1) clears every one of
+# them, the stamp and the basis included.
 UNDECIDED_VALUES: dict = dict.fromkeys((
     "decision", "decision_opt", "decision_note", "decided_at", "decided_by",
     "decision_source", "decision_actor_type", "decision_actor_client",
@@ -299,9 +304,12 @@ def _canonical(raw: Mapping, spellings: dict[str, tuple[str, ...]], where: str) 
     return out
 
 
-def _required_text(value, label: str, where: str) -> str:
+def _required_text(value, label: str, where: str, why: str | None = None) -> str:
+    """`value` unchanged when it is a string holding more than whitespace;
+    refused otherwise, naming `why` it is required when given."""
     if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{where}: {label} is required (a non-empty string)")
+        raise ValueError(f"{where}: {label} is required — {why}" if why
+                         else f"{where}: {label} is required (a non-empty string)")
     return value
 
 
@@ -370,8 +378,8 @@ def _seq_value(value, where: str) -> int:
 def _card_shape(raw, where: str) -> dict:
     """Accept the exported card shape on input (K-13): `id` 'K-<n>' becomes
     seq; the §4 flags at the top level join `flags`; every key the export
-    derives from the ledger's other tables (DERIVED_CARD_KEYS: `prev`,
-    #992, and the lanes keys of contract §3) is dropped. Each field still
+    derives (DERIVED_CARD_KEYS: `prev`, #992, the coordinator's `baseline`
+    and the lanes keys of contract §3) is dropped. Each field still
     has one spelling per finding — id with seq, or a flag both at the top
     level and inside flags, is refused. Everything else passes through to
     _canonical (unknown keys are refused there)."""
@@ -959,19 +967,19 @@ def decide_findings(
     finding whose promoted item is still open is refused, naming the item
     to close first (K-2). Every decision is recorded with basis 'own'
     (triage lanes §6.1: an acceptance is recorded only through an input
-    bound to a digest — a version 2 text or accept_suggestions). Locks: the
-    cycle row, then the promoted item of each such reject / note (lock
-    order: module docstring). `undecided` lists the live findings still
-    without a decision; `auto_reverted` the automatic notes this write
-    ended (a decision on one of their sources that stops it acting,
-    _end_auto_notes), now undecided.
+    bound to a digest — a version 2 text or accept_suggestions). decided_at
+    is taken under the cycle lock, so the ledger's event order is the order
+    of its writes. Locks: the cycle row, then the promoted item of each such
+    reject / note (lock order: module docstring). `undecided` lists the
+    live findings still without a decision; `auto_reverted` the automatic
+    notes this write ended (a decision on one of their sources that stops it
+    acting, _end_auto_notes), now undecided.
     """
     stamp = _decision_stamp(decided_by, decision_source, "decide_findings")
-    now = _now()
     with engine.begin() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         _lock_open_cycle(conn, cycle_id)
-        return _decide_locked(conn, cycle_id, decisions, stamp, now)
+        return _decide_locked(conn, cycle_id, decisions, stamp, _now())
 
 
 def _decision_stamp(decided_by, decision_source, where: str) -> dict:
@@ -1008,7 +1016,8 @@ def _decide_locked(
     """The ONE connection-level decision step (decide_findings,
     decide_findings_from_text, accept_suggestions, close_triage's
     left-open findings): the caller holds the cycle row lock of an open
-    cycle (_lock_open_cycle) in this transaction. Reads the live findings
+    cycle (_lock_open_cycle) in this transaction and took `now`, the
+    write's decided_at, after that lock. Reads the live findings
     and options, validates EVERY entry (_resolve_answers, then
     _refuse_open_promotion — which locks the item of each promoted reject /
     note: lock order cycle → item) before the first write, so one bad entry
@@ -1036,24 +1045,28 @@ def _decide_locked(
             decision_basis=basis, decision_basis_ref=ref,
             decision_basis_at=None if basis is None else now, **stamp))
         written[row["id"]] = (dec, opt)
-    reverted = _end_auto_notes(conn, cycle_id, written, now) if end_auto_notes else []
+    reverted = _end_auto_notes(conn, cycle_id, now, written=written) if end_auto_notes else []
     return {"decided": len(resolved), "undecided": _undecided(conn, cycle_id),
             "auto_reverted": reverted}
 
 
-def _end_auto_notes(conn: sa.Connection, cycle_id: int,
-                    written: Mapping[int, tuple[str, str | None]], now: datetime) -> list[str]:
-    """Triage lanes §6.1: an automatic note ends with a decision WRITE on
-    one of its sources that stops that source's edge acting, when no other
-    recorded source still acts — each such finding returns to undecided →
-    ['K-<n>'…]. `written` = {finding id: (decision, variant)} of this write.
-    A source this write did not touch keeps the state its note observed (a
-    variant only selected on the page keeps supporting it) unless the
-    ledger decided it after the note — then its stored decision and
-    variant count; a dependency row no longer live supports nothing. The
-    rule itself is triage_derive.acting_dependencies, over the note's own
-    sources."""
-    if not written:
+def _end_auto_notes(conn: sa.Connection, cycle_id: int, now: datetime, *,
+                    written: Mapping[int, tuple[str, str | None]] | None = None,
+                    removed: frozenset[int] | set[int] = frozenset()) -> list[str]:
+    """Triage lanes §6.1, §2.5, D3: the one rule that ends an automatic
+    note after an event on its sources — a decision WRITE on one of them
+    (`written` = {finding id: (decision, variant)} of this write) or
+    set_dependencies removing a dependency row it rests on (`removed` = row
+    ids, already soft-deleted in this transaction). A note the event touches
+    is judged again over its recorded sources whose row is still live; when
+    none of them acts any more, the finding returns to undecided →
+    ['K-<n>'…]. A source the write did not touch keeps the state its note
+    observed (a variant only selected on the page keeps supporting it)
+    unless the ledger decided it after the note — then its stored decision
+    and variant count. The rule itself is triage_derive.acting_dependencies,
+    over the note's own sources."""
+    written = written or {}
+    if not written and not removed:
         return []
     rows = _live_findings(conn, cycle_id)
     by_id = {r["id"]: r for r in rows}
@@ -1068,6 +1081,7 @@ def _end_auto_notes(conn: sa.Connection, cycle_id: int,
     reverted = []
     for r in noted:
         edges, state = [], {}
+        touched = any(int(source["id"]) in removed for source in refs[r["id"]])
         for source in refs[r["id"]]:
             d = deps.get(int(source["id"]))
             if d is None or d["first_finding_id"] not in live or d["then_finding_id"] not in live:
@@ -1077,19 +1091,24 @@ def _end_auto_notes(conn: sa.Connection, cycle_id: int,
                           "then": d["then_finding_id"], "effect": d["effect"]})
             stored = by_id[first]
             if first in written:
+                touched = True
                 dec, opt = written[first]
             elif stored["decided_at"] is not None and stored["decided_at"] > r["decided_at"]:
                 dec, opt = stored["decision"], stored["decision_opt"]
             else:
                 dec, opt = source.get("decision"), source.get("opt")
             state[first] = {"opt": opt, "decision": dec}
-        if not any(e["first"] in written for e in edges):
+        if not touched:
             continue
         if not triage_derive.acting_dependencies(edges, state).get(r["id"]):
-            conn.execute(findings.update().where(findings.c.id == r["id"])
-                         .values(updated_at=now, **UNDECIDED_VALUES))
-            reverted.append(f"K-{r['seq']}")
+            reverted.append(_return_to_undecided(conn, r, now))
     return reverted
+
+
+def _return_to_undecided(conn: sa.Connection, row: Mapping, now: datetime) -> str:
+    conn.execute(findings.update().where(findings.c.id == row["id"])
+                 .values(updated_at=now, **UNDECIDED_VALUES))
+    return f"K-{row['seq']}"
 
 
 # ── participants and proposals (triage lanes §2.1, §2.2) ─────────────────────
@@ -1110,13 +1129,14 @@ def _participants(conn: sa.Connection, cycle_id: int) -> list[dict]:
 def _require_imported(cycle: Mapping, where: str) -> None:
     """A cycle without proposals_imported_at was opened by a client older
     than the participant model after the last bootstrap (§9): it has no
-    coordinator yet, and its proposals live in suggested_* until the next
-    bootstrap takes them over."""
+    coordinator yet, and its proposals live in suggested_* until a bootstrap
+    takes them over. A read-only command never bootstraps, so the remedy is
+    one that does."""
     if cycle["proposals_imported_at"] is None:
         raise ValueError(
             f"{where}: triage cycle {cycle['code']} was opened by an older dct client and its "
-            "proposals are not taken over yet — start dct again (each start takes such a "
-            "cycle over), then retry")
+            f"proposals are not taken over yet — run `{UPGRADE_COMMAND}` (or any dct command "
+            "that writes: each takes such a cycle over), then retry")
 
 
 def _coordinator(participants: list[dict], cycle: Mapping, where: str) -> dict:
@@ -1202,7 +1222,8 @@ def suggest_findings(
     requires `reason` and keeps its baseline as was_*); identical (dec, opt,
     note) on a current row that is not stale → unchanged; identical
     position on a stale row → a new revision confirming it; a different
-    (dec, opt) → a new revision, `reason` required; only the note differs →
+    (dec, opt) → a new revision, `reason` required (a required reason is
+    more than whitespace); only the note differs →
     a new revision. A new revision supersedes the current row and stores
     the position it replaced (was_*). Never writes a decision or
     suggested_*; every addressed finding's suggested_imported_at is set to
@@ -1240,10 +1261,9 @@ def suggest_findings(
             if now_row is None:
                 if role == PARTICIPANT_COORDINATOR:
                     was = _baseline(row, options[row["id"]])
-                    if reason is None:
-                        raise ValueError(
-                            f"{at}: reason is required — the coordinator's first proposal on "
-                            f"K-{row['seq']} replaces its baseline {_position_text(*was)}")
+                    _required_text(reason, "reason", at, why=(
+                        f"the coordinator's first proposal on K-{row['seq']} replaces its "
+                        f"baseline {_position_text(*was)}"))
                 else:
                     was = (None, None)
                 revision = 1
@@ -1253,10 +1273,10 @@ def suggest_findings(
                         and now_row["stale_since"] is None):
                     unchanged.append(f"K-{row['seq']}")
                     continue
-                if was != (dec, opt) and reason is None:
-                    raise ValueError(
-                        f"{at}: reason is required — the position changes from "
-                        f"{_position_text(*was)} to {_position_text(dec, opt)}")
+                if was != (dec, opt):
+                    _required_text(reason, "reason", at, why=(
+                        f"the position changes from {_position_text(*was)} to "
+                        f"{_position_text(dec, opt)}"))
                 revision = now_row["revision"] + 1
             writes.append({"finding_id": row["id"], "decision": dec, "opt": opt, "note": note,
                            "revision": revision, "reason": reason, "was_decision": was[0],
@@ -1322,9 +1342,10 @@ def withdraw_participant(
 
 # ── verifications (triage lanes §2.4) ────────────────────────────────────────
 
-# verify_finding's `changes`: the card key → the findings column it moves.
+# verify_finding's `changes`: the findings column a field moves → its card
+# key and its full name, as record_findings spells them (_FINDING_SPELLINGS).
 _VERIFIED_FIELDS: dict[str, tuple[str, ...]] = {
-    "impact": ("S",), "reachability": ("O",), "evidence": ("E",),
+    field: _FINDING_SPELLINGS[field] for field in ("impact", "reachability", "evidence")
 }
 _CARD_KEY = {"impact": "S", "reachability": "O", "evidence": "E"}
 
@@ -1360,9 +1381,12 @@ def verify_finding(
     `key` = 'K-<n>' or the seq; `result` one of VERIFICATION_RESULTS; `text`
     (what was checked and found) and `verified_by` (≤ 200) required;
     `evidence` = the red test's path or the code reference (≤ 500);
-    `changes` = {S?, O?, E?} the values the verification establishes — a
-    value equal to the current one is not a change; `reason` is required
-    when any field changes. One transaction: the row is appended (each
+    `changes` = {S|impact?, O|reachability?, E|evidence?} the values the
+    verification establishes (either spelling of a field, never both — as
+    record_findings) — a value equal to the current one is not a change;
+    `reason` (more than whitespace) is required when any field changes. One
+    transaction, its timestamp taken under the cycle lock (so the event
+    order of the ledger is the order of its writes): the row is appended (each
     changed field with its _from / _to); the finding's S / O / E are
     updated and class_rec re-derived (rubric.classify) — an override is
     kept and the finding listed under override_kept when the derived class
@@ -1386,19 +1410,19 @@ def verify_finding(
     }
     ensure_fits(finding_verifications, {"verified_by": verified_by, "evidence": evidence},
                 {"verified_by": f"{where}: verified_by", "evidence": f"{where}: evidence"})
-    now = _now()
     with engine.begin() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         _lock_open_cycle(conn, cycle_id)
+        now = _now()
         found = _live_finding(conn, cycle_id, seq)
         if found is None or not lock_row(conn, findings, found["id"]):
             raise ValueError(f"{where}: no live finding K-{seq} in this cycle")
         row = _live_finding(conn, cycle_id, seq)
         changed = {f: (row[f], v) for f, v in targets.items() if row[f] != v}
-        if changed and reason is None:
-            raise ValueError(
-                f"{where}: reason is required — the verification changes "
-                + ", ".join(_CARD_KEY[f] for f in changed) + f" of K-{seq}")
+        if changed:
+            _required_text(reason, "reason", where, why=(
+                "the verification changes " + ", ".join(_CARD_KEY[f] for f in changed)
+                + f" of K-{seq}"))
         pairs = {}
         for field, (old, new) in changed.items():
             pairs[f"{field}_from"], pairs[f"{field}_to"] = old, new
@@ -1506,10 +1530,13 @@ def set_dependencies(
     then, an option that is not first's, a pair listed twice, a loop of the
     moot graph (named). A live row identical to a wanted pair (first, opt,
     then, effect, why, text) is kept; every other live row of the cycle is
-    soft-deleted and the missing pairs inserted. In the same transaction
-    every finding whose automatic note (decision basis 'auto') rests only on
-    rows this call removes returns to undecided (auto_reverted). Locks: the
-    cycle row."""
+    soft-deleted and the missing pairs inserted. A pair re-sent with the
+    same first, opt, then and effect but another why or text is the same
+    dependency: its new row replaces the old one in the basis of every
+    automatic note resting on it. In the same transaction every automatic
+    note (decision basis 'auto') resting on a row this call removes returns
+    to undecided when none of its remaining sources still acts
+    (_end_auto_notes, D3) — listed in auto_reverted. Locks: the cycle row."""
     where = "set_dependencies"
     recorded_by = _required_text(recorded_by, "recorded_by", where)
     ensure_fits(finding_dependencies, {"recorded_by": recorded_by},
@@ -1544,29 +1571,41 @@ def set_dependencies(
                     r["why"], r["text"])
 
         kept = {identity(r): r["id"] for r in existing if identity(r) in wanted}
-        removed = [r["id"] for r in existing if identity(r) not in kept]
+        removed = [r for r in existing if identity(r) not in kept]
         if removed:
-            conn.execute(finding_dependencies.update()
-                         .where(finding_dependencies.c.id.in_(removed)).values(deleted_at=now))
-        added = []
+            conn.execute(finding_dependencies.update().where(
+                finding_dependencies.c.id.in_([r["id"] for r in removed])).values(deleted_at=now))
+        added: dict[tuple, int] = {}
         for first_id, opt, then_id, effect, why, text in sorted(wanted - set(kept)):
-            added.append(conn.execute(finding_dependencies.insert().values(
-                cycle_id=cycle_id, first_finding_id=first_id, trigger_opt=opt,
-                then_finding_id=then_id, effect=effect, why=why, text=text,
-                recorded_by=recorded_by, created_at=now,
-            )).inserted_primary_key[0])
-        live_after = set(kept.values()) | set(added)
-        reverted = []
-        for r in rows:
-            if known_basis(r) != "auto":
-                continue
-            rests_on = _auto_dependency_ids(r)
-            if rests_on & set(removed) and not rests_on & live_after:
-                conn.execute(findings.update().where(findings.c.id == r["id"])
-                             .values(updated_at=now, **UNDECIDED_VALUES))
-                reverted.append(f"K-{r['seq']}")
+            added[(first_id, opt, then_id, effect)] = conn.execute(
+                finding_dependencies.insert().values(
+                    cycle_id=cycle_id, first_finding_id=first_id, trigger_opt=opt,
+                    then_finding_id=then_id, effect=effect, why=why, text=text,
+                    recorded_by=recorded_by, created_at=now,
+                )).inserted_primary_key[0]
+        reworded = {r["id"]: added[identity(r)[:4]] for r in removed if identity(r)[:4] in added}
+        _move_auto_sources(conn, rows, reworded, now)
+        reverted = _end_auto_notes(
+            conn, cycle_id, now, removed={r["id"] for r in removed} - set(reworded))
     return {"cycle_id": cycle_id, "dependencies": len(wanted), "added": len(added),
             "removed": len(removed), "auto_reverted": reverted}
+
+
+def _move_auto_sources(conn: sa.Connection, rows: list[Mapping], moved: Mapping[int, int],
+                       now: datetime) -> None:
+    """Point every automatic note of `rows` that rests on a dependency row
+    of `moved` {old row id: new row id} at the new row, keeping the source
+    state it observed — a reworded pair is the same dependency (§2.5)."""
+    if not moved:
+        return
+    for r in rows:
+        if known_basis(r) != "auto" or not _auto_dependency_ids(r) & set(moved):
+            continue
+        sources = json.loads(r["decision_basis_ref"])["dependencies"]
+        ref = auto_basis_ref([{**s, "id": moved.get(int(s["id"]), int(s["id"]))}
+                              for s in sources])
+        conn.execute(findings.update().where(findings.c.id == r["id"])
+                     .values(decision_basis_ref=ref, updated_at=now))
 
 
 # ── annotations of the exchange round (triage lanes §2.3) ────────────────────
@@ -1808,9 +1847,11 @@ def parse_decision_batch(text: str, *, cards: list[dict]) -> dict:
       inside it kept verbatim; an empty note is None.
     - K-31: a card line whose label is the no-decision label of any
       language ("— (no decision)", "— (brak decyzji)" — the page's
-      undecided card) with an empty note is NOT addressed: listed in
+      undecided card) with an empty note is NOT decided: listed in
       `skipped` (in text order) with its variant in `skipped_opts`, absent
-      from `decisions` — the card keeps its stored state. Its key,
+      from `decisions` — decide_findings_from_text keeps the card's stored
+      state, except an automatic note in a version 2 text, which the line
+      ends (§6.1). Its key,
       duplicates and variant are still validated. The same line WITH a
       non-empty note, or with a version 2 annotation, refuses the whole
       text (the owner wrote a comment without choosing a decision).
@@ -1990,29 +2031,16 @@ def _parse_cards(conn: sa.Connection, cycle_id: int) -> list[dict]:
 
 def _position_holders(snap: Mapping, seq: int, dec: str, opt: str | None) -> dict | None:
     """Who holds the position (dec, opt) on finding `seq` of a
-    cycle_snapshot (§4.1) → {proposals: [current, not stale row ids],
-    baseline: the coordinator's baseline {dec, opt} when the coordinator
-    holds it without a row of its own, else None, labels: [voices, the
-    coordinator first, then counters by id], notes: [(label, row note)]};
-    None when no voice holds it."""
+    cycle_snapshot, as triage_derive.derive found it (§4.1) → {proposals:
+    [current, not stale row ids], baseline: the coordinator's baseline {dec,
+    opt} when the coordinator holds it without a row of its own, else None,
+    labels: [voices, the coordinator first, then counters by id], notes:
+    [(label, row note)]}; None when no voice holds it."""
     want = (dec, opt or None)
-    coordinator = snap["coordinator"]
-    voices = [coordinator] + [p for p in snap["participants"]
-                              if p["role"] == PARTICIPANT_COUNTER and p["withdrawn_at"] is None]
-    out: dict = {"proposals": [], "baseline": None, "labels": [], "notes": []}
-    for voice in voices:
-        row = snap["proposals"].get((seq, voice["id"]))
-        if row is not None and row["stale_since"] is None:
-            if (row["decision"], row["opt"] or None) == want:
-                out["proposals"].append(row["id"])
-                out["labels"].append(voice["label"])
-                out["notes"].append((voice["label"], row["note"]))
-        elif voice is coordinator:
-            baseline = snap["derived"]["findings"][seq]["baseline"]
-            if (baseline["dec"], baseline["opt"] or None) == want:
-                out["baseline"] = dict(baseline)
-                out["labels"].append(voice["label"])
-    return out if out["labels"] else None
+    for position in snap["derived"]["findings"][seq]["positions"]:
+        if (position["dec"], position["opt"]) == want:
+            return {**position["holders"], "labels": list(position["by"])}
+    return None
 
 
 def _sources_text(sources) -> str:
@@ -2028,16 +2056,20 @@ def _text_bases(snap: Mapping, batch: Mapping, where: str) -> tuple[dict, list[s
     answer whose basis is not auto). Refuses, naming the line, an accepted
     line that is none of the finding's positions and an automatic note that
     does not name exactly the moot sources acting on its finding — acting
-    judged on the text overlaid on the ledger: a decided line gives its
-    decision and variant, a no-decision line its variant with the decision
+    judged on the state the write leaves: a decided line gives its decision
+    and variant, except an automatic note the ledger's answer takes over
+    (that answer stays), a no-decision line its variant with the decision
     the ledger holds, a finding absent from the text its ledger state."""
     rows = {r["seq"]: r for r in snap["rows"]}
     derived = snap["derived"]["findings"]
     decisions = batch["decisions"]
+    answered = {_seq_of_key(key) for key, mark in batch["annotations"].items()
+                if "auto" in mark and _holds_an_answer(rows[_seq_of_key(key)])}
     state = {seq: {"opt": r["decision_opt"], "decision": r["decision"]}
              for seq, r in rows.items()}
     for key, d in decisions.items():
-        state[_seq_of_key(key)] = {"opt": d["opt"], "decision": d["dec"]}
+        if _seq_of_key(key) not in answered:
+            state[_seq_of_key(key)] = {"opt": d["opt"], "decision": d["dec"]}
     for key, opt in batch["skipped_opts"].items():
         seq = _seq_of_key(key)
         state[seq] = {"opt": opt, "decision": rows[seq]["decision"]}
@@ -2066,13 +2098,18 @@ def _text_bases(snap: Mapping, batch: Mapping, where: str) -> tuple[dict, list[s
                 f"{at}: the automatic note names {_sources_text(named)}, but the sources "
                 f"acting on {key} are {_sources_text((d['first'], d['opt']) for d in sources)}"
                 " — nothing was recorded")
-        row = rows[seq]
-        if row["decision"] is not None and known_basis(row) != "auto":
+        if seq in answered:
             auto_skipped.append(key)
             continue
         bases[seq] = ("auto", auto_basis_ref([{"id": d["id"], **state[d["first"]]}
                                               for d in sources]))
     return bases, auto_skipped
+
+
+def _holds_an_answer(row: Mapping) -> bool:
+    """A decision an automatic note never replaces (§6.1): any recorded
+    decision whose basis is not auto, an unknown basis included."""
+    return row["decision"] is not None and known_basis(row) != "auto"
 
 
 def decide_findings_from_text(
@@ -2097,13 +2134,15 @@ def decide_findings_from_text(
     (_decide_locked: same stamp, provenance, K-2 refusal and atomicity —
     the first invalid entry refuses the whole batch). Only the findings the
     text decides are changed: a no-decision line without a note is
-    skipped (K-31, listed in `skipped`, its stored decision kept); a text of
+    skipped (K-31, listed in `skipped`, its stored decision kept — except
+    an automatic note in a version 2 text, below); a text of
     skipped lines only still locks and checks the open cycle, then writes
     nothing (decided 0). The text's starting-point line, when present, is
     stored verbatim in decision_text_origin of every finding it decides
     (K-40 — never in decision_note / decision_source; a later decision
     without it resets the field to NULL). `parsed` counts the decided
-    lines, `undecided` is the post-write state.
+    lines, `undecided` is the post-write state. decided_at is taken under
+    the cycle lock.
 
     Version 1 text (no page line) keeps its exact meaning: no annotation is
     read and the basis stays unknown (NULL). Version 2 text (triage lanes §6.1), in
@@ -2118,8 +2157,12 @@ def decide_findings_from_text(
     names exactly the acting moot sources and is decided note — but never
     over an answer the ledger holds with another basis (listed in
     `auto_skipped`, not written); every other decided line with basis
-    'own'. `auto_reverted`: findings whose automatic note this write ended
-    (_decide_locked). Locks: as decide_findings."""
+    'own'. A no-decision line of a version 2 text on a finding holding an
+    automatic note addresses that finding (the page writes a line for every
+    card, so the page no longer notes it): the note ends, also in a text
+    that decides nothing. `auto_reverted`: findings whose automatic note
+    this text ended, that way or by a decision on one of their sources
+    (_decide_locked), by seq. Locks: as decide_findings."""
     where = "decide_findings_from_text"
     stamp = _decision_stamp(decided_by, decision_source, where)
     with engine.connect() as conn:
@@ -2130,9 +2173,10 @@ def decide_findings_from_text(
     stamp["decision_text_origin"] = batch["prefill_line"]
     bases: dict = {}
     auto_skipped: list[str] = []
-    now = _now()
+    unnoted: list[Mapping] = []
     with engine.begin() as conn:
         _lock_open_cycle(conn, cycle_id)
+        now = _now()
         if batch["page_digest"] is not None:
             snap = cycle_snapshot(conn, cycle_id, where=where)
             refuse_legacy_writes(snap, where)
@@ -2145,11 +2189,16 @@ def decide_findings_from_text(
             bases, auto_skipped = _text_bases(snap, batch, where)
             for key in auto_skipped:
                 del decisions[key]
+            skipped = {_seq_of_key(key) for key in batch["skipped"]}
+            unnoted = [r for r in snap["rows"]
+                       if r["seq"] in skipped and known_basis(r) == "auto"]
+        ended = [_return_to_undecided(conn, r, now) for r in unnoted]
         if decisions:
             out = _decide_locked(conn, cycle_id, decisions, stamp, now, bases=bases,
                                  default_basis="own" if batch["page_digest"] else None)
         else:
             out = {"decided": 0, "undecided": _undecided(conn, cycle_id), "auto_reverted": []}
+        out["auto_reverted"] = sorted([*ended, *out["auto_reverted"]], key=_seq_of_key)
     return {**out, "parsed": len(batch["decisions"]), "skipped": batch["skipped"],
             "auto_skipped": auto_skipped}
 
@@ -2188,8 +2237,8 @@ def accept_suggestions(
     decided unless `overwrite` (then replaced and still listed in
     already_decided), any decide_findings refusal. One transaction under the
     cycle lock through the decide_findings step (_decide_locked: stamp,
-    provenance, K-2 refusal, atomicity, the end of automatic notes). Locks:
-    as decide_findings."""
+    provenance, K-2 refusal, atomicity, the end of automatic notes),
+    decided_at taken under that lock. Locks: as decide_findings."""
     where = "accept_suggestions"
     expected_digest = _required_text(expected_digest, "expected_digest", where)
     if expected_by is not None:
@@ -2197,10 +2246,10 @@ def accept_suggestions(
     if not isinstance(overwrite, bool):
         raise ValueError(f"{where}: overwrite must be true or false, got {overwrite!r}")  # noqa: TRY004 — every refusal is a ValueError
     stamp = _decision_stamp(decided_by, decision_source, where)
-    now = _now()
     with engine.begin() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         cycle_row = _lock_open_cycle(conn, cycle_id)
+        now = _now()
         snap = cycle_snapshot(conn, cycle_id, where=where)
         refuse_legacy_writes(snap, where)
         if expected_by is not None:
@@ -2456,11 +2505,11 @@ def close_triage(
     else:
         raise ValueError(f"{where}: notes must be a string or a list of strings")
     ensure_fits(triage_cycles, {"closed_source": source}, {"closed_source": "source"})
-    now = _now()
     stamp = _decision_stamp(CLOSE_DECIDED_BY, source, where)
     with engine.begin() as conn:
         cycle_id, _project = _resolve_cycle(conn, project, cycle)
         cycle_row = _lock_open_cycle(conn, cycle_id)
+        now = _now()
         refuse_legacy_writes(cycle_snapshot(conn, cycle_id, where=where), where)
         rows = _live_findings(conn, cycle_id)
         if rows and not any(r["decision"] is not None and known_basis(r) not in UNANSWERED_BASES
@@ -2869,7 +2918,6 @@ def _live_reviewers(conn: sa.Connection, finding_ids: list[int]) -> dict[int, li
 
 
 def _current_proposals(conn: sa.Connection, finding_ids: list[int]) -> list[dict]:
-    """The live current proposal rows (superseded_at NULL) of the findings."""
     if not finding_ids:
         return []
     return [dict(r) for r in conn.execute(
@@ -2913,11 +2961,11 @@ def _live_dependencies(conn: sa.Connection, cycle_id: int,
 
 
 def _card(row: Mapping, options: list[dict], reviewers: list[str]) -> dict:
-    """One exported card from the findings row alone — the page's card field
-    names, plus `reviewers` (#930 §2a, the canonical tokens) when the
-    finding has any; like the optional flags it is absent otherwise, so an
-    exported card records back unchanged (record_findings refuses an empty
-    list). The keys derived from the other tables are added by the export
+    """One exported card from the findings row, its options and its
+    reviewer tokens — the page's card field names, plus `reviewers` (#930
+    §2a) when the finding has any; like the optional flags it is absent
+    otherwise, so an exported card records back unchanged (record_findings
+    refuses an empty list). The derived keys are added by the export
     (DERIVED_CARD_KEYS)."""
     card = {
         "id": f"K-{row['seq']}",
@@ -3021,7 +3069,8 @@ def _suggested_payload(rows: list[Mapping], coordinator: Mapping, counters: list
             "date": latest[1]["created_at"].strftime("%Y-%m-%d"), "answers": answers}
 
 
-def cycle_snapshot(conn: sa.Connection, cycle_id: int, *, where: str = "cycle_snapshot") -> dict:
+def cycle_snapshot(conn: sa.Connection, cycle_id: int, *, where: str = "cycle_snapshot",
+                   blind: bool = False) -> dict:
     """One read of a cycle and everything derived from it (triage lanes §4,
     §5) — the ONE reader behind export_triage and every check made under
     the cycle lock. Call it on the caller's connection: inside a read
@@ -3040,10 +3089,16 @@ def cycle_snapshot(conn: sa.Connection, cycle_id: int, *, where: str = "cycle_sn
     client wrote), export (export_triage's version 2 dict, built from this
     read; its `digest` is the cycle's current triage digest)}.
 
-    Refused (ValueError naming `where`): a missing cycle; a cycle an older
-    client opened that the next bootstrap has not taken over yet."""
+    Refused (ValueError naming `where`): a missing cycle; an OPEN cycle an
+    older client opened that no bootstrap has taken over yet (§9) — unless
+    `blind`: the caller reads the blind projection only, which shows no
+    proposal. A cycle not taken over has no coordinator participant: its
+    opener (created_by) stands in for it, with no row id, so a CLOSED one
+    exports its recorded decisions and lists the older client's proposals
+    under legacy_writes."""
     cycle = _cycle_row(conn, cycle_id)
-    _require_imported(cycle, where)
+    if cycle["closed_at"] is None and not blind:
+        _require_imported(cycle, where)
     slug = conn.execute(
         sa.select(projects.c.slug).where(projects.c.id == cycle["project_id"])
     ).scalar_one()
@@ -3052,7 +3107,12 @@ def cycle_snapshot(conn: sa.Connection, cycle_id: int, *, where: str = "cycle_sn
     seq_of = {r["id"]: r["seq"] for r in rows}
     options = _live_options(conn, ids)
     participants = _participants(conn, cycle_id)
-    coordinator = _coordinator(participants, cycle, where)
+    if (cycle["proposals_imported_at"] is None
+            and not any(p["role"] == PARTICIPANT_COORDINATOR for p in participants)):
+        coordinator = {"id": None, "label": cycle["created_by"],
+                       "role": PARTICIPANT_COORDINATOR, "withdrawn_at": None}
+    else:
+        coordinator = _coordinator(participants, cycle, where)
     current = {(seq_of[p["finding_id"]], p["participant_id"]): p
                for p in _current_proposals(conn, ids)}
     verifications = _live_verifications(conn, ids)
@@ -3062,9 +3122,11 @@ def cycle_snapshot(conn: sa.Connection, cycle_id: int, *, where: str = "cycle_sn
           "cls": _effective_class(r), "rec_opt": _recommended_opt(options[r["id"]])}
          for r in rows],
         [{"id": p["id"], "label": p["label"], "role": p["role"],
-          "withdrawn": p["withdrawn_at"] is not None} for p in participants],
+          "withdrawn": p["withdrawn_at"] is not None}
+         for p in [coordinator, *(p for p in participants if p is not coordinator)]],
         [{"seq": seq, "participant_id": pid, "decision": p["decision"], "opt": p["opt"],
-          "stale": p["stale_since"] is not None} for (seq, pid), p in current.items()],
+          "stale": p["stale_since"] is not None, "id": p["id"], "note": p["note"]}
+         for (seq, pid), p in current.items()],
     )
     snapshot = {
         "cycle": cycle, "project": slug, "rows": rows, "options": options,
@@ -3106,12 +3168,14 @@ def _export(conn: sa.Connection, snap: Mapping) -> dict:
         card = _card(r, snap["options"][r["id"]], reviewers[r["id"]])
         if r["id"] in previous:
             card["prev"] = previous[r["id"]]
+        card["baseline"] = dict(found["baseline"])
         if derived["lanes"]:
             card["lane"] = found["lane"]
         if found["agreed"]:
             card["agreed"] = True
         if proposals is not None:
-            card["positions"] = found["positions"]
+            card["positions"] = [{k: v for k, v in p.items() if k != "holders"}
+                                 for p in found["positions"]]
         card.update(_verification_keys(r, snap["verifications"][r["id"]]))
         card.update(_annotation_keys(r))
         cards.append(card)
@@ -3205,7 +3269,10 @@ def export_triage(
       voice) + `legacy_writes` ['K-<n>'…] for a CLOSED cycle an older client
       wrote proposals to (absent otherwise).
     - cards (by seq): the page's card fields (`reviewers` when recorded),
-      and only when set: `prev` {cycle, id, dec, opt, basis} (#992), `lane`,
+      `baseline` {dec, opt} (the coordinator's baseline position, §2.2 —
+      rubric.baseline_position, on every card, proposals or not; inside the
+      digest like every card key), and only when set: `prev` {cycle, id,
+      dec, opt, basis} (#992), `lane`,
       `agreed: true`, `positions` [{dec, opt, by: [labels], coordinator}]
       (whenever proposals is not null), `orig` {S|O|E: the reviewer's
       value}, `verified` [{result, text, evidence, by, date, changed: {S|O|E:
@@ -3235,12 +3302,13 @@ def export_triage(
     verified: [{result, text, evidence}]}]}.
 
     Refused (ValueError): an OPEN cycle holding a proposal an older client
-    wrote (refuse_legacy_writes, §9 — the blind projection, which shows no
-    proposal, is not refused); a cycle an older client opened that the next
-    bootstrap has not taken over yet."""
+    wrote (refuse_legacy_writes, §9), and an OPEN cycle an older client
+    opened that no bootstrap has taken over yet (the refusal names `dct db
+    upgrade`) — neither for the blind projection, which shows no proposal. A
+    closed cycle is never refused."""
     if not isinstance(blind, bool):
         raise ValueError(f"export_triage: blind must be true or false, got {blind!r}")  # noqa: TRY004 — every refusal is a ValueError
-    snapshot = _read_snapshot(engine, cycle, project, "export_triage")
+    snapshot = _read_snapshot(engine, cycle, project, "export_triage", blind=blind)
     if blind:
         return _blind_export(snapshot)
     refuse_legacy_writes(snapshot, "export_triage")
@@ -3261,13 +3329,13 @@ def export_triage_pair(engine: sa.Engine, cycle: int | str, *,
 
 
 def _read_snapshot(engine: sa.Engine, cycle: int | str, project: str | None,
-                   where: str) -> dict:
+                   where: str, *, blind: bool = False) -> dict:
     """cycle_snapshot of the cycle `cycle` (id, or code with `project`) in
     ONE read transaction (project_transaction: REPEATABLE READ on
-    PostgreSQL, an explicit BEGIN on SQLite)."""
+    PostgreSQL, an explicit BEGIN on SQLite); `blind` as cycle_snapshot."""
     with engine.connect() as conn:
         cycle_id, project_id = _resolve_cycle(conn, project, cycle)
         slug = conn.execute(
             sa.select(projects.c.slug).where(projects.c.id == project_id)).scalar_one()
     with project_transaction(engine, slug) as (conn, _project_id):
-        return cycle_snapshot(conn, cycle_id, where=where)
+        return cycle_snapshot(conn, cycle_id, where=where, blind=blind)

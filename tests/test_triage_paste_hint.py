@@ -3,7 +3,10 @@
 A dialog's free-text field joins the lines of the page's decision text, so
 the whole text arrives as one line and is refused. The refusal must name the
 likely cause (paste it as an ordinary chat message), write nothing and never
-repair the text; a text that parses keeps parsing exactly as before.
+repair the text. A text of several lines parses exactly as before; so does a
+one-line text, except one whose note holds the 'K-<n>:' of another card of
+the cycle — refused by the owner's decision, as a joined text whose first
+note swallowed the other cards.
 """
 from __future__ import annotations
 
@@ -74,8 +77,8 @@ def test_a_refusal_without_further_markers_on_the_first_line_gets_no_hint(text):
 
 
 def test_a_marker_inside_a_note_of_a_valid_first_line_is_not_refused():
-    """The hint never invents a refusal: a text that parses is read as before,
-    the note verbatim."""
+    """A text of several lines whose first note holds another card's marker
+    parses as before, the note verbatim."""
     text = "K-1: fix · uwagi: same fix as K-2: share it\nK-2: note"
     out = parse_decision_batch(text, cards=CARDS)
     assert out["decisions"]["K-1"]["note"] == "same fix as K-2: share it"
@@ -156,11 +159,20 @@ def test_a_version_2_text_whose_note_names_another_card_parses():
     assert out["annotations"] == {"K-1": {"line": 2, "accepted": True}}
 
 
-def test_a_one_line_text_with_an_automatic_note_parses():
-    """An automatic note names its sources as 'K-<n> (<k>)' in a bracket, not
-    as a card line's start — only the note is read for swallowed cards."""
+def test_a_version_1_one_line_text_keeps_a_bracket_as_display_text():
+    """Without a page line the bracket is not read: a version 1 text."""
     out = parse_decision_batch("K-3: note [auto K-2 (b)] · notes: rests on K-2", cards=CARDS)
     assert out["decisions"]["K-3"] == {"dec": "note", "opt": None, "note": "rests on K-2"}
+    assert out["annotations"] == {}
+
+
+def test_a_version_2_text_with_one_card_line_holding_an_automatic_note_parses():
+    """An automatic note names its sources as 'K-<n> (<k>)' in a bracket, not
+    as a card line's start — only the note is read for swallowed cards."""
+    text = f"Page: v2 {DIGEST}\nK-3: note [auto K-2 (b)] · notes: rests on K-2"
+    out = parse_decision_batch(text, cards=CARDS)
+    assert out["decisions"]["K-3"] == {"dec": "note", "opt": None, "note": "rests on K-2"}
+    assert out["annotations"] == {"K-3": {"line": 2, "auto": [{"first": "K-2", "opt": "b"}]}}
 
 
 def test_a_one_line_text_whose_note_swallows_a_card_writes_nothing(triaged):  # noqa: F811

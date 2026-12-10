@@ -14,8 +14,9 @@ Contract under test (spec docs/superpowers/specs/2026-10-21-default-triage-templ
 - the shipped template holds no hard-coded user-visible text (text nodes,
   aria-label / placeholder / title, CSS content — R-2), reads the string
   table (the data block's `strings`) only through tx(), names only keys
-  the table holds (#1145), and every text helper escapes a hostile table
-  value (R-1);
+  the table holds (#1145) — every key literal a tx() / th() / t() call
+  names, read from the script (K-41) —, and every text helper escapes a
+  hostile table value (R-1);
 - the package carries the template and the table (R-6).
 """
 
@@ -402,6 +403,67 @@ def test_every_key_the_template_names_is_in_the_table():
     assert len(named) > 100
     for lang, texts in table.items():
         assert not sorted(named - set(texts)), (lang, sorted(named - set(texts)))
+
+
+_STRING_READERS = re.compile(r"(?<![\w$.])(tx|th|t)\(")
+_KEY_LITERAL = re.compile(r"'([a-z][a-z0-9_]*\.[a-z0-9_.]*)'(\s*\+)?")
+
+
+def _first_argument(script: str, start: int) -> str:
+    """The first argument of the call whose '(' ends at `start`, up to its
+    top-level ',' or ')' (quoted text skipped)."""
+    depth, quote = 0, None
+    for i in range(start, len(script)):
+        ch = script[i]
+        if quote:
+            quote = None if ch == quote and script[i - 1] != "\\" else quote
+        elif ch in "'\"`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth:
+            depth -= 1
+        elif ch in ",)":
+            return script[start:i]
+    raise AssertionError(f"unclosed call at {start}")
+
+
+def _unknown_keys(page: str, texts: dict) -> list[str]:
+    """Every key literal in the first argument of a tx() / th() / t() call
+    of the page's script that the table `texts` lacks — read from the
+    script, never from the table's own key spaces; a literal followed by
+    '+' is a family prefix and must start some key."""
+    script = _script(page)
+    missing = []
+    for call in _STRING_READERS.finditer(script):
+        for m in _KEY_LITERAL.finditer(_first_argument(script, call.end())):
+            key, prefix = m.group(1), m.group(2)
+            if not (any(k.startswith(key) for k in texts) if prefix else key in texts):
+                missing.append(key)
+    return missing
+
+
+def test_every_key_a_text_reader_names_is_in_the_table():
+    """K-41: a misspelled key space (`progres.details`) is found too."""
+    page = _shipped()
+    assert len(_STRING_READERS.findall(_script(page))) > 100
+    for lang, texts in ts.table().items():
+        assert _unknown_keys(page, texts) == [], lang
+    for typo, found in (("tx('progres.details')", "progres.details"),
+                        ("th('lane.' + ln + '_hint')", None), ("th('lanes.' + ln)", "lanes."),
+                        ("tx(on ? 'button.show_done' : 'buton.hide_done')", "buton.hide_done")):
+        mutated = page.replace("applyStrings();", f"applyStrings(); {typo};", 1)
+        assert _unknown_keys(mutated, ts.table()["en"]) == ([found] if found else []), typo
+
+
+@pytest.mark.parametrize(("lang", "missing_answer"), [("en", "has not answered"),
+                                                      ("pl", "nie odpowiedział")])
+def test_the_key_lane_hint_names_both_reasons_a_card_is_there(lang, missing_answer):
+    """K-37: a spec-gap card is in `key` when the voices differ OR an answer
+    is missing (§4.2 item 1), so the hint names both."""
+    hint = ts.strings(lang)["lane.key_hint"]
+    assert missing_answer in hint
+    assert ("different" if lang == "en" else "różne") in hint
 
 
 def test_strings_are_read_only_through_tx_and_never_concatenated_raw_into_html():

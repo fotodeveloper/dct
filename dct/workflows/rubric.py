@@ -82,10 +82,10 @@ def baseline_position(effective_class: str, recommended_opt: str | None) -> tupl
 
     The decision the effective class (override, else class_rec) recommends,
     except that a `decide` finding with a recommended option is a fix of that
-    option (the template's coordDec). opt = the recommended option's key, or
-    None when there is none ('' counts as none). Derived, never stored; the
-    page reads it from the export and never derives it again. Raises
-    ValueError on a class outside CLASSES.
+    option (triage lanes contract §2.2). opt = the recommended option's key,
+    or None when there is none ('' counts as none). Derived, never stored;
+    the export carries it on every card (`baseline`), so no reader derives
+    it again. Raises ValueError on a class outside CLASSES.
     """
     if effective_class not in CLASSES:
         raise ValueError(f"unknown rubric class {effective_class!r}")

@@ -49,15 +49,21 @@ def derive(findings: list[Mapping], participants: list[Mapping],
     participants: the live participants, [{id, label, role, withdrawn}],
     exactly one with role 'coordinator'. proposals: the CURRENT proposal rows
     only (superseded ones left out), [{seq, participant_id, decision, opt,
-    stale}]; a row of a finding or participant that is not given, or of a
-    withdrawn counter, is ignored.
+    stale, id?, note?}] — id and note only feed `holders`; a row of a
+    finding or participant that is not given, or of a withdrawn counter, is
+    ignored.
 
     Returns {"lanes": bool, "findings": {seq: {"baseline": {dec, opt},
-    "positions": [{dec, opt, by: [labels], coordinator: bool}], "complete",
-    "agreed", "lane"}}}. positions are the distinct (decision, opt) pairs of
-    the voices, the coordinator's first, then in order of the first voice
-    holding each (counters by participant id). lanes is False when the cycle
-    has no counter voice; every lane is then None.
+    "positions": [{dec, opt, by: [labels], coordinator: bool, holders:
+    {proposals: [row ids], baseline: {dec, opt} | None, notes: [(label,
+    note)]}}], "complete", "agreed", "lane"}}}. positions are the distinct
+    (decision, opt) pairs of the voices, the coordinator's first, then in
+    order of the first voice holding each (counters by participant id);
+    `holders` names what holds each — the voices' current rows and notes in
+    the order of `by`, and the baseline when the coordinator holds it
+    without a row — and is not exported (the accepted line and
+    accept_suggestions read it). lanes is False when the cycle has no
+    counter voice; every lane is then None.
 
     Raises ValueError when the coordinator is missing or not unique, or a
     voice has two current rows on one finding.
@@ -81,7 +87,7 @@ def derive(findings: list[Mapping], participants: list[Mapping],
         seq = f["seq"]
         dec, opt = rubric.baseline_position(f["cls"], f.get("rec_opt"))
         baseline = {"dec": dec, "opt": opt}
-        held: dict[tuple[str, str | None], list[str]] = {}
+        held: dict[tuple[str, str | None], dict] = {}
         coordinator_pos = None
         answered = 0
         for voice in voices:
@@ -96,9 +102,17 @@ def derive(findings: list[Mapping], participants: list[Mapping],
                 coordinator_pos = pos
             else:
                 answered += 1
-            held.setdefault(pos, []).append(voice["label"])
-        positions = [{"dec": p[0], "opt": p[1], "by": by, "coordinator": p == coordinator_pos}
-                     for p, by in held.items()]
+            holding = held.setdefault(pos, {"by": [], "proposals": [], "baseline": None,
+                                            "notes": []})
+            holding["by"].append(voice["label"])
+            if row is not None and not row["stale"]:
+                holding["proposals"].append(row.get("id"))
+                holding["notes"].append((voice["label"], row.get("note")))
+            else:
+                holding["baseline"] = dict(baseline)
+        positions = [{"dec": p[0], "opt": p[1], "by": h["by"], "coordinator": p == coordinator_pos,
+                      "holders": {k: h[k] for k in ("proposals", "baseline", "notes")}}
+                     for p, h in held.items()]
         complete = lanes and answered == len(counters)
         agreed = complete and len(positions) == 1
         out[seq] = {"baseline": baseline, "positions": positions, "complete": complete,

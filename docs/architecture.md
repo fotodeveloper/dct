@@ -190,11 +190,15 @@ dct/workflows/review_coverage.py — Review coverage proof (#1155, no DB):
                            range (through gitinfo.git_read) and proves from
                            reviewer logs — `codex exec` stderr or a Claude
                            Code transcript — that every file's diff was read
-                           to its end in windows of at most 400 lines. A
-                           window counts only when its command succeeded
-                           and its output CONTAINS the lines git prints for
-                           that window now; a reviewer's own coverage table
-                           is ignored. Exit 0 proven, 1 not proven, 2
+                           to its end in windows of at most 400 lines and,
+                           against the work tree, every untracked file not
+                           ignored was read as a file. A window counts only
+                           when its command succeeded and its output
+                           CONTAINS the lines git prints for that window
+                           now; in a parallel group an output counts only
+                           when its command is unambiguous, and an
+                           incomplete call in a cut log means not proven. A
+                           reviewer's own coverage table is ignored. Exit 0 proven, 1 not proven, 2
                            unusable input. It proves what was read, never
                            that it was understood.
 dct/workflows/triage_page.py — Triage page builder (#930, #931, no DB):
@@ -248,8 +252,9 @@ dct/workflows/release/   — Release workflow (K-72): proof layer, read-only for
                            the ledger records it; schema: docs/release-workflow.md);
                            oplock.py (the per-repository operation lock, K-96 D7)
                            — dct/workflows never imports from dct/integrations
-dct/mcp/server.py        — MCP server, SDK 2.2 MCPServer (76 tools); the MCP
-                           layer is client-neutral (no host names);
+dct/mcp/server.py        — MCP server, SDK 2.2 MCPServer (the tool list:
+                           docs/mcp-tools.md); the MCP layer is
+                           client-neutral (no host names);
                            dct/server.py is a compat shim
 dct/cli.py               — argparse CLI entry point
 dct/export.py            — Keep a Changelog MD export
@@ -329,7 +334,7 @@ SQLAlchemy Core tables (not the ORM) with a `deleted_at` column for soft deletes
 - `finding_verifications` (triage lanes §2.4, #1147) — append-only, several per finding: finding_id, result (`reproduced` \| `not_reproduced` \| `confirmed_by_reading` \| `refuted`), text, evidence (VARCHAR(500), the red test or code reference), verified_by, impact_from / impact_to, reachability_from / reachability_to, evidence_from / evidence_to (S / O / E before and after, each pair both set or both NULL), change_reason. Indexed on finding_id.
 - `finding_dependencies` (triage lanes §2.5, #1148) — one row per pair: cycle_id, first_finding_id, trigger_opt, then_finding_id, effect (`moot` \| `info`), why, text, recorded_by. UNIQUE (first_finding_id, trigger_opt, then_finding_id) among live rows; indexed on cycle_id. A row with a soft-deleted endpoint is not live.
 
-Value domains (rubric enums, decisions, classes, roles, results, effects) are validated by the workflow, not by CHECK constraints; every VARCHAR goes through `ensure_fits`. The eight tables carry the provenance columns and are in `INDEX_HEALED_TABLES`. The four triage-lanes tables have no `updated_at`: a row is superseded, withdrawn, appended to or soft-deleted, never edited in place.
+Value domains (rubric enums, decisions, classes, roles, results, effects) are validated by the workflow, not by CHECK constraints; every VARCHAR goes through `ensure_fits`. The eight tables carry the provenance columns and are in `INDEX_HEALED_TABLES`. The four triage-lanes tables have no `updated_at`: the content of a row (a proposal revision, a verification, a dependency pair, a participant's label and role) is never edited in place; only its lifecycle stamps are set later — `superseded_at` and `stale_since` on a proposal row, `withdrawn_at` / `withdrawn_reason` on a participant, `deleted_at` on any row.
 
 `items.tags` (the old JSON-array-in-TEXT column) is **deprecated and frozen**:
 nothing writes it any more, `_backfill_item_tags` is its only sanctioned reader,
@@ -365,7 +370,7 @@ At runtime, the engine creates every MISSING table with all its indexes (`_creat
 
 Schema updates run on every engine bootstrap — verify destructive changes against a throwaway database and keep each step idempotent.
 
-Read-only commands (`dct pickup --consume never`, the MCP `get_context_snapshot` / `pickup_work(consume="false")` paths including project resolution, `dct release plan` / `status`, `dct clog candidates`, the previews of `dct release reconstruct` / `takeover` / `version-files`) never bootstrap (K-84): they open the database read-only (`core.engine.readonly_engine` — SQLite `mode=ro` without a journal-mode change or file creation, PostgreSQL READ ONLY transactions), check that every table and column of the current schema exists (`db.check_schema_ready`) and otherwise refuse with a message naming `dct db upgrade`, the explicit bootstrap. Caveat: on a SQLite database already in WAL mode SQLite itself may create the `-wal` / `-shm` sidecar files for any reader, also a read-only one — the database file, its schema and its data stay unchanged.
+Read-only commands (`dct pickup --consume never`, the MCP `get_context_snapshot` / `pickup_work(consume="false")` paths including project resolution, `dct release plan` / `status`, `dct clog candidates`, the previews of `dct release reconstruct` / `takeover` / `version-files`, `dct triage export` / `page` and the MCP `export_triage`, the cycle's resolution included) never bootstrap (K-84): they open the database read-only (`core.engine.readonly_engine` — SQLite `mode=ro` without a journal-mode change or file creation, PostgreSQL READ ONLY transactions), check that every table and column of the current schema exists (`db.check_schema_ready`) and otherwise refuse with a message naming `dct db upgrade`, the explicit bootstrap. Caveat: on a SQLite database already in WAL mode SQLite itself may create the `-wal` / `-shm` sidecar files for any reader, also a read-only one — the database file, its schema and its data stay unchanged.
 
 SQLite URLs are built and parsed in ONE place (K-99): `dct.paths.sqlite_url(path)` renders through SQLAlchemy's own URL object and `dct.paths.sqlite_database_path(url)` parses with `make_url` — never by concatenating or slicing `sqlite:///`. SQLAlchemy 2.1 percent-decodes the database part of a URL and 2.0 does not, so a hand-built URL names another file on 2.1 as soon as the path holds a `%`; the helpers behave the same on both (the supported floor stays `sqlalchemy>=2.0.52`). A path the installed SQLAlchemy cannot express (a `?` on the 2.0 line) is refused instead of silently opening another file. A URL you write by hand into `dct.toml` follows the rules of the SQLAlchemy you run.
 

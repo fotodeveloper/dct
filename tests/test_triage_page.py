@@ -27,10 +27,22 @@ Contract under test (spec #930 §2, triage-lanes data contract §4.3, §6.1,
   [auto …] naming every acting moot source of an automatic note;
 - the page's actingDependencies and triage_derive.acting_dependencies give
   the same result on one table of cases (§4.3, D2, D3, a dependent holding
-  its own decision judged by it), and the page orders cards by lane (D4);
+  its own decision judged by it), and the page orders cards by lane (D4),
+  a chain of sources included;
 - "hide decided" (owner decision 2026-12-10): a card that becomes decided
   stays visible for a 4 s grace, an interaction inside it holds it until one
   lands outside, the toggle cancels or holds (the page's nextGrace in node);
+- the page's state rules in node: the bulk action takes only untouched
+  agreed cards (D8, K-28), a stored draft of every shape is read back
+  (K-32), an acceptance outlives no change of what it accepted (K-29), an
+  accepted baseline quotes no stale note (K-30), a label or note never
+  splits a line of the text (K-18);
+- the whole page in node over a stand-in DOM (STUB_DOM): the coordinator's
+  baseline marks the decision (K-21), a ledger decision counts as decided
+  (K-38), no bulk button without a counter voice (K-31), no working tally on
+  a closed page (K-34), a lane heading counts what it shows and a dependent
+  links to its source (K-39), the plain summary is the card's own (K-35);
+- the shared strict JSON reader refuses NaN and ±Infinity (K-52);
 - deterministic defaults (topic, project, context, date, lede).
 The template here is a minimal skeleton of a page (the owner's page is
 private and not shipped): the block, the placeholders and a script that
@@ -44,14 +56,16 @@ import json
 import re
 import shutil
 import subprocess
+from html.parser import HTMLParser
 
 import pytest
 import sqlalchemy as sa
 
 from dct.core.projects import create_project
-from dct.db import findings
+from dct.db import create_tables, findings, get_engine
 from dct.workflows import triage_derive
 from dct.workflows.triage import (
+    accept_suggestions,
     close_triage,
     decide_findings,
     decide_findings_from_text,
@@ -69,6 +83,7 @@ from dct.workflows.triage_page import (
     default_lede,
     no_duplicate_keys,
     storage_key_parts,
+    strict_json_loads,
     validate_plain_layer,
 )
 from dct.workflows.triage_strings import fmt, strings
@@ -550,30 +565,53 @@ def _shipped_page(export: dict, *, preview: bool = False) -> str:
                              preview=preview)
 
 
-def _decision_text(export: dict, answers: dict, tmp_path, *, stamp="2026-10-21 10:00",
-                   preview: bool = False) -> str:
-    """The decision text the shipped page (its layout preview with
-    `preview`) writes for the form `answers` ({"K-n": {dec, opt, note,
-    acc}}) of `export`, run in node."""
-    page = _shipped_page(export, preview=preview)
+def _input(page: str, answers: dict, stamp: str = "2026-10-21 10:00") -> dict:
+    """buildDecisionText's input as the page's generate() passes it, from the
+    page's own block and the form `answers`."""
     block = _data(page)
     proposers = ", ".join(p["label"] for p in block["participants"] or []
                           if p["role"] == "counter" and not p["withdrawn"])
-    data = {"cards": block["cards"], "answers": answers, "proposals": block["proposals"],
+    return {"cards": block["cards"], "answers": answers, "proposals": block["proposals"] or {},
             "participants": block["participants"] or [],
             "dependencies": block["dependencies"] or [], "decided": block["decided"] or {},
             "lanes": block["lanes"], "digest": block["digest"] or "", "proposers": proposers,
             "strings": block["strings"], "rubric": block["rubric"], "stamp": stamp,
             "topic": block["meta"]["topic"], "project": block["meta"]["project"],
             "preview": block["preview"]}
-    return _node(page, f"const INPUT = {json.dumps(data)};\n"
+
+
+# JS after the region, given INPUT: an answer whose `acc` is a position (see
+# _sig) gets the signature the page's own positionSig stores for it.
+_SIGN_ACCEPTANCES = """
+function signed(input) {
+  Object.keys(input.answers).forEach(function (id) {
+    const st = input.answers[id]; if (!isMap(st.acc)) return;
+    const c = input.cards.find(function (x) { return x.id === id; });
+    const p = positions(c).find(function (q) {
+      return q.dec === st.acc.dec && (q.opt || '') === (st.acc.opt || '') && JSON.stringify(q.by) === JSON.stringify(st.acc.by);
+    });
+    st.acc = p ? positionSig(id, p, input.proposals, input.participants) : 'no such position';
+  });
+  return input;
+}
+"""
+
+
+def _decision_text(export: dict, answers: dict, tmp_path, *, stamp="2026-10-21 10:00",
+                   preview: bool = False) -> str:
+    """The decision text the shipped page (its layout preview with
+    `preview`) writes for the form `answers` ({"K-n": {dec, opt, note,
+    acc}}, acc as _sig gives it) of `export`, run in node."""
+    page = _shipped_page(export, preview=preview)
+    data = _input(page, answers, stamp)
+    return _node(page, _SIGN_ACCEPTANCES + f"const INPUT = signed({json.dumps(data)});\n"
                  "process.stdout.write(buildDecisionText(INPUT));\n", tmp_path)
 
 
-def _sig(position: dict) -> str:
-    """The acceptance signature the page stores (positionSig: JSON.stringify)."""
-    return json.dumps([position["dec"], position["opt"] or "", position["by"]],
-                      separators=(",", ":"), ensure_ascii=False)
+def _sig(position: dict) -> dict:
+    """The acceptance of `position` in a form answer: _decision_text and the
+    region runs below turn it into the page's own positionSig of it."""
+    return {"dec": position["dec"], "opt": position["opt"], "by": position["by"]}
 
 
 def _position(export: dict, key: str, by: str) -> dict:
@@ -995,3 +1033,606 @@ def test_the_shipped_page_carries_the_export_in_its_block():
     page = build_triage_page(export, SHIPPED_TEMPLATE.read_text(encoding="utf-8"))
     assert _data(page)["cards"] == export["cards"]
     assert "<" not in _block(page)
+
+
+# ── strict JSON (K-52) ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_the_strict_reader_refuses_the_non_json_constants_at_any_depth(constant):
+    for text in (constant, f'{{"a": {constant}}}', f'{{"a": [1, {{"b": {constant}}}]}}'):
+        with pytest.raises(ValueError, match=rf"{re.escape(constant)} is not JSON"):
+            strict_json_loads(text)
+
+
+def test_the_strict_reader_keeps_the_duplicate_key_refusal_and_reads_plain_json():
+    with pytest.raises(ValueError, match="duplicate key 'a'"):
+        strict_json_loads('{"a": 1, "a": 2}')
+    with pytest.raises(json.JSONDecodeError):
+        strict_json_loads("{")
+    assert strict_json_loads('{"a": [1.5, -2e3, "NaN"], "b": null}') == \
+        {"a": [1.5, -2e3, "NaN"], "b": None}
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_a_plain_layer_with_a_non_json_constant_is_refused(constant):
+    """The author's own top-level keys are kept, so nothing else would
+    refuse the file."""
+    with pytest.raises(ValueError, match=rf"^plain: {re.escape(constant)} is not JSON"):
+        validate_plain_layer(f'{{"by": "x", "n": {constant}, "cards": {{"K-1": {{}}}}}}', _export())
+
+
+# ── labels and notes the parser would split (K-18) ───────────────────────────
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("label", ["Codex\nGPT-5", "Codex GPT-5", "Codex\x85GPT-5",
+                                   "Codex\x1eGPT-5"])
+def test_a_participant_label_with_a_line_break_keeps_the_text_one_line_per_card(
+        engine, tmp_path, label):
+    """The prefill line and the accepted note name the label on one line;
+    the ledger keeps the label as written."""
+    cycle_id = _ledger_cycle(engine)
+    suggest_findings(engine, cycle_id, label, {"K-1": {"dec": "note", "opt": "a", "note": "c1"}})
+    export = export_triage(engine, cycle_id)
+    assert label in [p["label"] for p in export["participants"]]
+    text = _decision_text(export, {
+        "K-1": {"dec": "note", "opt": "a", "note": "", "acc": _sig(_position(export, "K-1", label))},
+        "K-2": {"dec": "backlog", "opt": "", "note": ""}}, tmp_path)
+    assert "Codex GPT-5" in text.splitlines()[1]
+
+    out = decide_findings_from_text(engine, cycle_id, text, **OWNER)
+
+    assert out["decided"] == 2
+    assert "me, Codex GPT-5] Codex GPT-5: c1" in _stored(engine, cycle_id)["K-1"][2]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("ch", ["\x85", "\x1c", "\x1d", "\x1e", " "])
+@pytest.mark.parametrize("whose", ["owner", "proposer"])
+def test_a_note_with_a_line_separator_of_the_parser_stays_on_its_line(
+        engine, tmp_path, ch, whose):
+    cycle_id = _ledger_cycle(engine)
+    suggest_findings(engine, cycle_id, "Codex", {
+        "K-1": {"dec": "note", "opt": "a", "note": f"x{ch}y" if whose == "proposer" else "c"}})
+    export = export_triage(engine, cycle_id)
+    form = {"K-1": {"dec": "note", "opt": "a", "note": f"tak{ch}potem" if whose == "owner" else "",
+                    "acc": _sig(_position(export, "K-1", "Codex"))}}
+    text = _decision_text(export, form, tmp_path)
+    assert ch not in text
+
+    out = decide_findings_from_text(engine, cycle_id, text, **OWNER)
+
+    assert out["decided"] == 1
+    assert ("tak potem" if whose == "owner" else "Codex: x y") in _stored(engine, cycle_id)["K-1"][2]
+
+
+# ── the page's state rules in node (K-40) ────────────────────────────────────
+
+
+def _region_run(page: str, js: str, tmp_path):
+    """Run the page's pure decision-text region, then `js`, which leaves its
+    result in `result` → that result."""
+    return json.loads(_node(page, _SIGN_ACCEPTANCES + js +
+                            "\nprocess.stdout.write(JSON.stringify(result));\n", tmp_path))
+
+
+AGREED = {"S": 1, "O": 1, "E": 1, "K": "S", "origin": "diff", "type": "correctness",
+          "src": "codex", "fp": "f", "ctx": [], "lane": "agreed_other", "agreed": True,
+          "opts": [{"k": "a", "t": "a", "rec": True, "root": True, "why": ""},
+                   {"k": "b", "t": "b", "why": ""}],
+          "positions": [{"dec": "note", "opt": "a", "by": ["me", "Codex"], "coordinator": True}]}
+
+# (name, card over AGREED, form, ledger decision, automatic note, taken).
+BULK_CASES = [
+    ("an untouched agreed card", {}, {}, None, False, True),
+    ("a blank form and a whitespace comment", {}, {"opt": "", "dec": "", "note": " \n "}, None,
+     False, True),
+    ("a variant chosen without a decision", {}, {"opt": "b"}, None, False, False),
+    ("the agreed variant chosen without a decision", {}, {"opt": "a"}, None, False, False),
+    ("a comment typed without a decision", {}, {"note": "draft q"}, None, False, False),
+    ("a decision of the owner's", {}, {"dec": "fix"}, None, False, False),
+    ("an acceptance", {}, {"dec": "note", "opt": "a", "acc": "x"}, None, False, False),
+    ("a decision in the ledger", {}, {}, {"dec": "fix", "opt": "a", "basis": "own"}, False,
+     False),
+    ("an automatic note", {}, {}, None, True, False),
+    ("a card not agreed", {"agreed": False}, {}, None, False, False),
+    ("a card of another lane", {"lane": "agreed_fix"}, {}, None, False, False),
+    ("a card without a position", {"positions": []}, {}, None, False, False),
+]
+
+
+@pytest.mark.slow
+def test_the_bulk_action_takes_only_untouched_agreed_cards_of_its_lane(tmp_path):
+    """D8: one table, the page's own laneTargets."""
+    cards = [{**AGREED, **card, "id": f"K-{i}", "title": name}
+             for i, (name, card, *_rest) in enumerate(BULK_CASES, 1)]
+    answers = {f"K-{i}": {"opt": "", "dec": "", "note": "", "acc": "", **form}
+               for i, (_n, _c, form, *_rest) in enumerate(BULK_CASES, 1)}
+    decided = {f"K-{i}": d for i, (*_a, d, _auto, _t) in enumerate(BULK_CASES, 1) if d}
+    auto = {f"K-{i}": [1] for i, (*_a, a, _t) in enumerate(BULK_CASES, 1) if a}
+    taken = _region_run(_shipped_page(_export()), (
+        f"const result = laneTargets({json.dumps(cards)}, 'agreed_other', {json.dumps(answers)}, "
+        f"{json.dumps(decided)}, {json.dumps(auto)}).map(function (c) {{ return c.title; }});"),
+        tmp_path)
+    assert taken == [name for name, *_rest, take in BULK_CASES if take]
+
+
+def _agreed_cycle(engine, typ: str) -> int:
+    """K-1 (options a, b) agreed between the coordinator `me` and Codex."""
+    create_project(engine, "proj-a", "A")
+    cycle_id = open_triage(engine, "proj-a", "rev-1", "review", "me", language="pl")["cycle_id"]
+    record_findings(engine, cycle_id, [{
+        "S": 1, "O": 1, "E": 1, "K": "S", "origin": "diff", "type": typ, "src": "codex",
+        "title": "one", "fp": "f1",
+        "opts": [{"k": "a", "t": "a", "rec": True, "root": True}, {"k": "b", "t": "b"}]}])
+    baseline = export_triage(engine, cycle_id)["cards"][0]["baseline"]
+    suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": baseline["dec"], "opt": "a"}})
+    return cycle_id
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("typ", "lane"), [("correctness", "agreed_other"),
+                                           ("spec-gap", "key_agreed")])
+@pytest.mark.parametrize("form", [{"opt": "b"}, {"note": "draft q"}], ids=["variant", "comment"])
+def test_a_lanes_bulk_action_leaves_a_card_with_the_owners_variant_or_comment(
+        engine, tmp_path, typ, lane, form):
+    """K-28, producer → parser: the page's bulk rule, then its text, then
+    the ledger — the owner's choice stays in the form and nothing is
+    recorded as accepted."""
+    cycle_id = _agreed_cycle(engine, typ)
+    export = export_triage(engine, cycle_id)
+    assert (export["cards"][0]["lane"], export["cards"][0]["agreed"]) == (lane, True)
+    page = _shipped_page(export)
+    answers = {"K-1": {"opt": "", "dec": "", "note": "", "acc": "", **form}}
+    out = _region_run(page, (
+        f"const INPUT = {json.dumps(_input(page, answers))};\n"
+        f"laneTargets(INPUT.cards, {json.dumps(lane)}, INPUT.answers, INPUT.decided, {{}})"
+        ".forEach(function (c) { const p = positions(c)[0]; const st = INPUT.answers[c.id];"
+        " st.acc = positionSig(c.id, p, INPUT.proposals, INPUT.participants); st.dec = p.dec;"
+        " st.opt = p.opt || ''; });\n"
+        "const result = { form: INPUT.answers['K-1'], text: buildDecisionText(INPUT) };"),
+        tmp_path)
+    assert out["form"] == answers["K-1"]
+    if "note" in form:
+        with pytest.raises(ValueError, match="K-1 has a note but no"):
+            decide_findings_from_text(engine, cycle_id, out["text"], **OWNER)
+    else:
+        decide_findings_from_text(engine, cycle_id, out["text"], **OWNER)
+    assert _stored(engine, cycle_id)["K-1"][0] is None
+
+
+def _read(page: str, raw, tmp_path) -> dict:
+    """The page's readState of the stored draft `raw` over the page's block."""
+    return _region_run(page, (
+        f"const INPUT = {json.dumps(_input(page, {}))};\n"
+        f"const result = readState({json.dumps(raw)}, INPUT.cards, INPUT.proposals,"
+        " INPUT.participants);"), tmp_path)
+
+
+@pytest.mark.slow
+def test_a_draft_of_every_stored_shape_is_read_back(engine, tmp_path):
+    """K-32: v4, and the older pages' bare map and v3 — opt, dec and note
+    kept, an invalid value dropped; a v3 'accept' reaction gives up its
+    decision and variant (a new acceptance is needed), any other reaction
+    keeps them; an unknown shape reads as no draft."""
+    cycle_id = _ledger_cycle(engine)
+    suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": "note", "opt": "a", "note": "c1"}})
+    page = _shipped_page(export_triage(engine, cycle_id))
+    blank = {"opt": "", "dec": "", "note": "", "acc": ""}
+    bare = {"K-1": {"opt": "b", "dec": "fix", "note": "mine"},
+            "K-2": {"opt": "z", "dec": "nope", "note": 5}, "K-9": {"dec": "fix"}}
+    expected = {"K-1": {**blank, "opt": "b", "dec": "fix", "note": "mine"}, "K-2": blank}
+    assert _read(page, bare, tmp_path) == {"state": expected, "revised": {}}
+    assert _read(page, {"v": 3, "state": bare}, tmp_path) == {"state": expected, "revised": {}}
+    v3 = {"v": 3, "state": {
+        "K-1": {"opt": "a", "dec": "note", "note": "ok", "resp": "accept", "seen": "s"},
+        "K-2": {"opt": "", "dec": "fix", "note": "", "resp": "amend", "seen": "s"},
+        "K-3": {"opt": "", "dec": "discuss", "note": "?", "resp": "ask", "seen": "s"}}}
+    assert _read(page, v3, tmp_path) == {
+        "state": {"K-1": {**blank, "note": "ok"}, "K-2": {**blank, "dec": "fix"},
+                  "K-3": {**blank, "dec": "discuss", "note": "?"}},
+        "revised": {"K-1": True}}
+    for unknown in (None, [], "x", {"v": 2, "state": bare}, {"v": 5, "state": bare}):
+        assert _read(page, unknown, tmp_path) == {"state": {}, "revised": {}}, unknown
+
+
+@pytest.mark.slow
+def test_a_stored_acceptance_survives_only_an_unchanged_position_and_notes(engine, tmp_path):
+    """K-29: an acceptance stored on one page; the page rebuilt after a
+    change elsewhere keeps it; rebuilt after the proposer revised only the
+    note of the accepted position, it is dropped and the card says so."""
+    cycle_id = _ledger_cycle(engine)
+    suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": "note", "opt": "a", "note": "c1"}})
+    first = _shipped_page(export_triage(engine, cycle_id))
+    position = _position(export_triage(engine, cycle_id), "K-1", "Codex")
+    stored = _region_run(first, (
+        f"const INPUT = signed({json.dumps(_input(first, {'K-1': {'dec': 'note', 'opt': 'a', 'note': '', 'acc': _sig(position)}}))});\n"
+        "const result = { v: 4, state: INPUT.answers };"), tmp_path)
+
+    decide_findings(engine, cycle_id, {"K-2": {"dec": "backlog"}}, **OWNER)
+    kept = _read(_shipped_page(export_triage(engine, cycle_id)), stored, tmp_path)
+    assert kept == {"state": stored["state"], "revised": {}}
+
+    suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": "note", "opt": "a", "note": "c2"}})
+    assert _position(export_triage(engine, cycle_id), "K-1", "Codex") == position
+    dropped = _read(_shipped_page(export_triage(engine, cycle_id)), stored, tmp_path)
+    assert dropped == {"state": {"K-1": {"opt": "", "dec": "", "note": "", "acc": ""}},
+                       "revised": {"K-1": True}}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("lang", ["en", "pl"])
+def test_an_accepted_baseline_quotes_no_stale_note_of_the_coordinator(engine, tmp_path, lang):
+    """K-30: the coordinator revised to backlog with a note, a verification
+    made every row stale, Codex confirmed fix (a) again; the coordinator
+    holds fix (a) through its baseline. Accepting it on the page records the
+    note accept_suggestions records — Codex's words only."""
+    def scenario(eng):
+        create_project(eng, "proj-a", "A")
+        cid = open_triage(eng, "proj-a", "rev-1", "review", "me", language=lang)["cycle_id"]
+        record_findings(eng, cid, [{
+            "title": "one", "fp": "f1", "S": 2, "O": 2, "E": 2, "K": "S", "origin": "diff",
+            "type": "correctness", "src": "codex",
+            "opts": [{"k": "a", "t": "a", "rec": True, "root": True}, {"k": "b", "t": "b"}]}])
+        suggest_findings(eng, cid, "me", {"K-1": {"dec": "backlog", "note": "defer it, too costly",
+                                                  "reason": "cost"}}, role="coordinator")
+        suggest_findings(eng, cid, "Codex", {"K-1": {"dec": "fix", "opt": "a", "note": "do it"}})
+        verify_finding(eng, cid, "K-1", "confirmed_by_reading", "checked", "verifier")
+        suggest_findings(eng, cid, "Codex", {"K-1": {"dec": "fix", "opt": "a", "note": "do it"}})
+        return cid
+
+    cycle_id = scenario(engine)
+    export = export_triage(engine, cycle_id)
+    position = next(p for p in export["cards"][0]["positions"] if p["dec"] == "fix")
+    text = _decision_text(export, {"K-1": {"dec": "fix", "opt": "a", "note": "",
+                                           "acc": _sig(position)}}, tmp_path)
+    decide_findings_from_text(engine, cycle_id, text, **OWNER)
+
+    other = get_engine("sqlite://")
+    create_tables(other)
+    other_cycle = scenario(other)
+    accept_suggestions(other, other_cycle, expected_digest=export_triage(other, other_cycle)["digest"],
+                       **OWNER)
+    assert _basis(engine, cycle_id)["K-1"] == "accepted"
+    page_note = _stored(engine, cycle_id)["K-1"][2]
+    assert "defer it, too costly" not in page_note
+    assert page_note == _stored(other, other_cycle)["K-1"][2]
+
+
+@pytest.mark.slow
+def test_a_chain_of_dependencies_pulls_each_source_in_front_of_its_dependent(tmp_path):
+    """D4 with a chain K-7 → K-5 → K-4 in the export's order (by source):
+    each source stands before its dependent, shown in the lane of the card
+    at the head of the chain, counted in its own."""
+    def card(seq, lane):
+        return {**_export()["cards"][0], "id": f"K-{seq}", "lane": lane}
+    cards = [card(4, "key"), card(5, "agreed_other"), card(6, "dispute"), card(7, "agreed_fix")]
+    deps = [{"first": "K-5", "opt": "a", "then": "K-4", "effect": "moot", "why": "", "text": ""},
+            {"first": "K-7", "opt": "a", "then": "K-5", "effect": "moot", "why": "", "text": ""}]
+    out = _region_run(_shipped_page(_export()), (
+        f"const o = ordered({json.dumps(cards)}, true, {json.dumps(deps)});\n"
+        "const result = [o.list.map(function (c) { return c.id + ':' + c.lane; }), o.shown];"),
+        tmp_path)
+    assert out == [["K-7:agreed_fix", "K-5:agreed_other", "K-4:key", "K-6:dispute"],
+                   {"K-5": "key", "K-7": "key"}]
+
+
+# ── the whole page in node: a recording stand-in for the DOM ────────────────
+
+# Enough of a browser to run the shipped page's whole script in node: the
+# template's elements by id (with their `hidden`), the elements the script
+# creates (ALL, in creation order), each one's innerHTML, classes,
+# attributes, listeners and scrollIntoView call. A querySelector finds an
+# element only when its innerHTML names the selector's last tag, classes and
+# attributes, and returns a stand-in holding that same innerHTML;
+# querySelectorAll finds nothing. Timers never fire.
+STUB_DOM = r"""
+'use strict';
+const ALL = []; const BY_ID = {}; const DOC_LISTENERS = {};
+function inert() {
+  const cache = {};
+  return new Proxy(function () {}, {
+    get: function (t, k) {
+      if (k === Symbol.toPrimitive) return function () { return ''; };
+      if (k === 'then') return undefined;
+      if (!(k in cache)) cache[k] = inert();
+      return cache[k];
+    },
+    set: function (t, k, v) { cache[k] = v; return true; },
+    apply: function () { return inert(); },
+  });
+}
+function mentions(html, selector) {
+  const last = selector.trim().split(/\s+/).pop();
+  const tag = (last.match(/^[a-z][a-z0-9]*/) || [])[0];
+  const lists = []; String(html).replace(/class="([^"]*)"/g, function (m, v) { lists.push(v.split(/\s+/)); return m; });
+  return (!tag || html.indexOf('<' + tag) >= 0)
+    && (last.match(/\.[\w-]+/g) || []).every(function (c) { return lists.some(function (l) { return l.indexOf(c.slice(1)) >= 0; }); })
+    && (last.match(/\[[\w-]+/g) || []).every(function (a) { return html.indexOf(a.slice(1)) >= 0; });
+}
+function element(tag, id, hidden) {
+  const o = { tagName: String(tag).toUpperCase(), id: '', children: [], attributes: {}, listeners: {}, style: {}, found: {},
+              textContent: '', innerHTML: '', value: '', hidden: !!hidden, disabled: false, readOnly: false,
+              checked: false, scrolled: null };
+  const classes = new Set();
+  const classList = {
+    add: function () { Array.from(arguments).forEach(function (n) { classes.add(n); }); },
+    remove: function () { Array.from(arguments).forEach(function (n) { classes.delete(n); }); },
+    toggle: function (n, on) { on = on === undefined ? !classes.has(n) : !!on; if (on) classes.add(n); else classes.delete(n); return on; },
+    contains: function (n) { return classes.has(n); },
+  };
+  const methods = {
+    setAttribute: function (n, v) { o.attributes[n] = String(v); },
+    getAttribute: function (n) { return n in o.attributes ? o.attributes[n] : null; },
+    removeAttribute: function (n) { delete o.attributes[n]; },
+    addEventListener: function (type, fn) { (o.listeners[type] = o.listeners[type] || []).push(fn); },
+    appendChild: function (c) { o.children.push(c); return c; },
+    insertAdjacentElement: function (where, c) { o.children.push(c); return c; },
+    querySelector: function (sel) {
+      if (!mentions(o.innerHTML, sel)) return null;
+      if (!o.found[sel]) { o.found[sel] = element('span'); o.found[sel].innerHTML = o.innerHTML; }
+      return o.found[sel];
+    },
+    querySelectorAll: function () { return []; },
+    contains: function () { return false; },
+    closest: function () { return null; },
+    focus: function () {}, select: function () {},
+    scrollIntoView: function (opts) { o.scrolled = opts; },
+    getBoundingClientRect: function () { return { top: 0, bottom: 0 }; },
+  };
+  const el = new Proxy(o, {
+    get: function (t, k) {
+      if (k === 'className') return Array.from(classes).join(' ');
+      if (k === 'classList') return classList;
+      if (k in methods) return methods[k];
+      if (k in t) return t[k];
+      if (k === Symbol.toPrimitive) return function () { return ''; };
+      if (k === 'then') return undefined;
+      return (t[k] = inert());
+    },
+    set: function (t, k, v) {
+      if (k === 'className') { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach(function (n) { classes.add(n); }); return true; }
+      t[k] = v; if (k === 'id') BY_ID[v] = el; return true;
+    },
+  });
+  ALL.push(el);
+  if (id) { o.id = id; BY_ID[id] = el; }
+  return el;
+}
+const STORE = Object.assign({}, STUB.storage);
+const SIDE = element('aside');
+STUB.markup.forEach(function (m) { element(m[0], m[1], m[2]); });
+BY_ID['triage-data'].textContent = STUB.block;
+globalThis.window = { addEventListener: function () {}, scrollBy: function () {},
+  matchMedia: function (q) { return { matches: STUB.reducedMotion && q.indexOf('reduce') >= 0 }; } };
+globalThis.document = {
+  body: element('body'), activeElement: null, fonts: undefined,
+  getElementById: function (id) { return BY_ID[id] || null; },
+  querySelector: function (sel) { return sel === '.side' ? SIDE : null; },
+  querySelectorAll: function () { return []; },
+  createElement: function (tag) { return element(tag); },
+  addEventListener: function (type, fn) { (DOC_LISTENERS[type] = DOC_LISTENERS[type] || []).push(fn); },
+};
+globalThis.localStorage = {
+  getItem: function (k) { return k in STORE ? STORE[k] : null; },
+  setItem: function (k, v) { STORE[k] = String(v); },
+  removeItem: function (k) { delete STORE[k]; },
+};
+globalThis.setTimeout = function () { return 0; };
+globalThis.clearTimeout = function () {};
+globalThis.fetch = STUB.plain === null ? undefined : function () {
+  return Promise.resolve({ ok: true, json: function () { return Promise.resolve(STUB.plain); } });
+};
+function report(fn) { setImmediate(function () { process.stdout.write(JSON.stringify(fn())); }); }
+function view(el) { return el && { tag: el.tagName, id: el.id, cls: el.className, html: el.innerHTML,
+  text: el.textContent, hidden: el.hidden, attrs: el.attributes, scrolled: el.scrolled }; }
+"""
+
+
+class _Markup(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.elements: list[list] = []
+
+    def handle_starttag(self, tag, attrs):
+        names = dict(attrs)
+        if "id" in names:
+            self.elements.append([tag, names["id"], "hidden" in names])
+
+
+def _run_page(page: str, tail: str, tmp_path, *, storage: dict | None = None,
+              plain: dict | None = None, reduced_motion: bool = False):
+    """Run the built page's whole script in node over STUB_DOM, then `tail`,
+    which hands its result to report(() => value) → that value (after the
+    page's promises settle). storage seeds localStorage; plain is what
+    fetching plain.json gives (none: no fetch)."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    markup = _Markup()
+    markup.feed(re.sub(r"<!--.*?-->", "", page, flags=re.DOTALL))
+    stub = {"markup": markup.elements, "block": _block(page), "storage": storage or {},
+            "plain": plain, "reducedMotion": reduced_motion}
+    script = tmp_path / "page.js"
+    script.write_text(f"const STUB = {json.dumps(stub)};\n" + STUB_DOM + _script(page) + "\n" + tail,
+                      encoding="utf-8")
+    run = subprocess.run([node, str(script)], capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def _cards_shown(page: str, tmp_path, **kw) -> list[dict]:
+    """What the page put under #cards, in order: group titles, cards, lane ends."""
+    return _run_page(page, "report(function () { return BY_ID.cards.children.map(view); });",
+                     tmp_path, **kw)
+
+
+@pytest.mark.slow
+def test_the_whole_shipped_page_runs_under_the_stand_in(tmp_path):
+    shown = _cards_shown(_shipped_page(_export()), tmp_path)
+    assert [x["id"] for x in shown if x["tag"] == "ARTICLE"] == ["card-K-1"]
+
+
+@pytest.mark.slow
+def test_without_proposals_the_coordinators_baseline_is_the_marked_decision(engine, tmp_path):
+    """K-21: a decide finding (spec-gap) with a recommended option; its
+    class would say discuss, the coordinator's baseline (§2.2) is fix (a)."""
+    create_project(engine, "proj-a", "A")
+    cycle_id = open_triage(engine, "proj-a", "rev-1", "review", "me")["cycle_id"]
+    record_findings(engine, cycle_id, [{
+        "S": 1, "O": 1, "E": 1, "K": "S", "origin": "diff", "type": "spec-gap", "src": "codex",
+        "title": "one", "fp": "f1",
+        "opts": [{"k": "a", "t": "a", "rec": True, "root": True}, {"k": "b", "t": "b"}]}])
+    export = export_triage(engine, cycle_id)
+    assert export["cards"][0]["baseline"] == {"dec": "fix", "opt": "a"}
+    article = next(x for x in _cards_shown(_shipped_page(export), tmp_path)
+                   if x["id"] == "card-K-1")
+    marked = re.findall(r'<label class="rec"[^>]*><input type="radio" name="dec-K-1" value="(\w+)"',
+                        article["html"])
+    assert marked == ["fix"]
+
+
+def _decided_export(**over) -> dict:
+    """Three cards without lanes; K-2 decided in the ledger."""
+    cards = [{**_export()["cards"][0], "id": f"K-{n}", "title": f"t{n}"} for n in (1, 2, 3)]
+    return _export(cards=cards, version=2, digest="ab" * 32,
+                   decided={"K-2": {"dec": "backlog", "opt": None, "basis": "own"}}, **over)
+
+
+@pytest.mark.slow
+def test_a_decision_in_the_ledger_counts_as_decided(tmp_path):
+    """K-38: one decision in the form, one in the ledger → 2 of 3, and both
+    cards carry the decided mark "hide decided" reads."""
+    page = _shipped_page(_decided_export())
+    key = _data(page)["storageKey"]
+    out = _run_page(page, (
+        "report(function () { return { progress: BY_ID['progress-text'].textContent,"
+        " groups: BY_ID['progress-groups'].innerHTML,"
+        " decided: ['K-1', 'K-2', 'K-3'].filter(function (k) {"
+        " return BY_ID['card-' + k].classList.contains('decided'); }) }; });"),
+        tmp_path, storage={key: json.dumps({"v": 4, "state": {
+            "K-1": {"opt": "a", "dec": "fix", "note": "", "acc": ""}}})})
+    assert out["progress"] == fmt(strings("pl")["progress.text"], n=2, total=3)
+    assert "<b>2 / 3</b>" in out["groups"]
+    assert out["decided"] == ["K-1", "K-2"]
+
+
+def test_no_page_offers_a_bulk_decision_without_a_counter_voice():
+    """K-31 (b): "Mark recommendations" and "Note informational cards" are
+    gone; the only bulk action is an agreed lane's (lanes come with a
+    counter voice)."""
+    page = _shipped_page(_export())
+    for gone in ("btn-rec", "btn-note-all", "rec-hint"):
+        assert gone not in page, gone
+    assert _data(page)["lanes"] is False
+
+
+@pytest.mark.slow
+def test_a_page_without_lanes_has_no_lane_end(tmp_path):
+    shown = _cards_shown(_shipped_page(_decided_export()), tmp_path)
+    assert not [x for x in shown if "lane-end" in x["cls"].split()]
+
+
+def _closed_export() -> dict:
+    card = {**_export()["cards"][0], "lane": "key_agreed", "agreed": True,
+            "positions": [{"dec": "fix", "opt": "a", "by": ["me", "Codex"], "coordinator": True}]}
+    return _export(
+        cards=[card], version=2, digest="ab" * 32, cycle={"lanes": True},
+        participants=[{"id": 1, "label": "me", "role": "coordinator", "withdrawn": False},
+                      {"id": 2, "label": "Codex", "role": "counter", "withdrawn": False}],
+        proposals={"K-1": [{"by": "me", "role": "coordinator", "baseline": {"dec": "fix", "opt": "a"}},
+                           {"by": "Codex", "role": "counter", "dec": "fix", "opt": "a", "rev": 1,
+                            "stale": False, "note": "do it"}]},
+        closed={"date": "2026-12-10", "source": "chat", "rubric": 2, "notes": [],
+                "answers": {"K-1": {"dec": "fix", "opt": "a", "note": "", "basis": "accepted",
+                                    "accepted": ["me", "Codex"]}}})
+
+
+@pytest.mark.slow
+def test_a_closed_page_shows_no_working_tally_of_reactions(tmp_path):
+    """K-34 (b): the closed panel keeps the recorded tally; the counter of
+    the form's reactions is off."""
+    out = _run_page(_shipped_page(_closed_export()), (
+        "report(function () { return { counts: BY_ID['sugg-counts'].hidden,"
+        " panel: BY_ID['closed-panel'].hidden, body: BY_ID['closed-body'].innerHTML }; });"),
+        tmp_path)
+    assert out["counts"] is True
+    assert out["panel"] is False and "<b>1 × " in out["body"]
+
+
+def _pulled_export() -> dict:
+    """K-5 (agreed_other) is the source of K-6 (dispute): pulled in front."""
+    def card(seq, lane):
+        return {**_export()["cards"][0], "id": f"K-{seq}", "title": f"t{seq}", "lane": lane}
+    return _export(cards=[card(4, "key"), card(5, "agreed_other"), card(6, "dispute")],
+                   cycle={"lanes": True}, version=2, digest="ab" * 32,
+                   dependencies=[{"first": "K-5", "opt": "a", "then": "K-6", "effect": "moot",
+                                  "why": "w", "text": "t"}])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("lang", ["en", "pl"])
+def test_a_lane_heading_counts_the_cards_shown_under_it(tmp_path, lang):
+    """K-39 (c): K-5 stands under the dispute heading, which counts it; its
+    own lane counts it on the progress bars."""
+    page = _shipped_page(_pulled_export() | {"cycle": {**_pulled_export()["cycle"],
+                                                       "language": lang}})
+    words = strings(lang)
+    shown = _cards_shown(page, tmp_path)
+    order = [re.sub(r"<span class=\"group-hint\">.*", "", x["html"]) if x["tag"] == "DIV"
+             else x["id"] for x in shown]
+    assert order == [f"<span>{words['lane.key']} · 1</span>", "card-K-4",
+                     f"<span>{words['lane.dispute']} · 2</span>", "card-K-5", "card-K-6"]
+    groups = _run_page(page, "report(function () { return BY_ID['progress-groups'].innerHTML; });",
+                       tmp_path)
+    assert f"{words['lane.agreed_other_short']}: <b>0 / 1</b>" in groups
+    assert f"{words['lane.dispute_short']}: <b>0 / 1</b>" in groups
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("reduced", [False, True])
+def test_a_dependent_links_to_its_source_card(tmp_path, reduced):
+    """K-39, the owner's comment: the dependent's chip is a link to its
+    source; following it scrolls the source card into view (smoothly unless
+    reduced motion is asked for), focuses and marks it."""
+    page = _shipped_page(_pulled_export())
+    shown = _cards_shown(page, tmp_path)
+    dependent = next(x for x in shown if x["id"] == "card-K-6")
+    link = re.search(r'<a href="#card-K-5" class="chip owner jump" data-jump="K-5" '
+                     r'aria-label="([^"]+)">([^<]+)</a>', dependent["html"])
+    assert link and link.groups() == (fmt(strings("pl")["dep.jump"], first="K-5"),
+                                      fmt(strings("pl")["dep.target_chip"], first="K-5"))
+    out = _run_page(page, (
+        "const link = { getAttribute: function (n) { return n === 'data-jump' ? 'K-5' : null; } };\n"
+        "let prevented = false;\n"
+        "DOC_LISTENERS.click.forEach(function (fn) { fn({ target: { closest: function (s) {"
+        " return s === 'a[data-jump]' ? link : null; } }, preventDefault: function () { prevented = true; } }); });\n"
+        "report(function () { const a = BY_ID['card-K-5']; return { prevented: prevented,"
+        " scrolled: a.scrolled, marked: a.classList.contains('jump-hit'), tabindex: a.getAttribute('tabindex') }; });"),
+        tmp_path, reduced_motion=reduced)
+    assert out == {"prevented": True, "scrolled": {"behavior": "auto" if reduced else "smooth",
+                                                   "block": "start"},
+                   "marked": True, "tabindex": "-1"}
+
+
+@pytest.mark.slow
+def test_the_plain_proposal_summary_is_the_cards_own_line(tmp_path):
+    """K-35: plain.json's `codex` sums up the proposals without saying whose
+    words; it is one line of the card's plain block (shown in plain and
+    both), never set under one voice's label."""
+    card = {**_export()["cards"][0], "opts": [
+        {"k": "a", "rec": True, "root": True, "t": "a", "why": ""}, {"k": "b", "t": "b", "why": ""}],
+        "positions": [{"dec": "fix", "opt": "a", "by": ["Codex"]},
+                      {"dec": "fix", "opt": "b", "by": ["Gemini"]}]}
+    export = _export(cards=[card], version=2, digest="ab" * 32, proposals={"K-1": [
+        {"by": "Codex", "role": "counter", "dec": "fix", "opt": "a", "rev": 1, "stale": False,
+         "note": "first words"},
+        {"by": "Gemini", "role": "counter", "dec": "fix", "opt": "b", "rev": 1, "stale": False,
+         "note": "second words"}]})
+    out = _run_page(_shipped_page(export), (
+        "report(function () { return ALL.filter(function (e) {"
+        " return String(e.innerHTML).indexOf('SUMMARY-X') >= 0; }).map(view); });"),
+        tmp_path, plain={"cards": {"K-1": {"codex": "SUMMARY-X"}}})
+    assert [x["cls"] for x in out] == ["plain-block p-plain"]
+    assert re.search(r'<p><b>[^<]+</b> SUMMARY-X</p>', out[0]["html"])

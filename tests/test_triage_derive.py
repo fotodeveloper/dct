@@ -30,9 +30,9 @@ def finding(seq=1, cls="fix", rec_opt="a", ftype="correctness", conflict=False):
     return {"seq": seq, "type": ftype, "conflict": conflict, "cls": cls, "rec_opt": rec_opt}
 
 
-def prop(participant, decision, opt=None, seq=1, stale=False):
+def prop(participant, decision, opt=None, seq=1, stale=False, row_id=None, note=None):
     return {"seq": seq, "participant_id": participant["id"], "decision": decision,
-            "opt": opt, "stale": stale}
+            "opt": opt, "stale": stale, "id": row_id, "note": note}
 
 
 def one(findings, participants, proposals, seq=1):
@@ -135,6 +135,27 @@ def test_positions_list_the_coordinator_first_then_voices_by_participant_id():
                             ("reject", None, ["Codex (b)", "Gemini"], False)]
 
 
+def test_each_position_names_the_rows_notes_and_baseline_holding_it():
+    """§4: the one implementation of the voices also says who holds each
+    position — the current rows (with their notes) and the coordinator's
+    baseline when the coordinator holds it without a row of its own — so an
+    accepted line and a bulk acceptance never count the voices again."""
+    c = {**A, "id": 9, "label": "Gemini"}
+    f = one([finding()], [COORD, A, B, c],
+            [prop(A, "fix", "a", row_id=11, note="agreed"), prop(B, "verify", row_id=12),
+             prop(c, "fix", "a", row_id=13), prop(COORD, "verify", stale=True, row_id=10)])
+    assert [p["holders"] for p in f["positions"]] == [
+        {"proposals": [11, 13], "baseline": {"dec": "fix", "opt": "a"},
+         "notes": [("Codex (a)", "agreed"), ("Gemini", None)]},
+        {"proposals": [12], "baseline": None, "notes": [("Codex (b)", None)]},
+    ]
+    revised = one([finding()], [COORD, A], [prop(COORD, "backlog", row_id=20, note="later"),
+                                            prop(A, "backlog", row_id=21)])
+    assert [p["holders"] for p in revised["positions"]] == [
+        {"proposals": [20, 21], "baseline": None,
+         "notes": [("Claude Code", "later"), ("Codex (a)", None)]}]
+
+
 def test_a_coordinator_revision_replaces_its_baseline():
     f = one([finding()], [COORD, A], [prop(COORD, "backlog"), prop(A, "backlog")])
     assert f["baseline"] == {"dec": "fix", "opt": "a"}
@@ -205,6 +226,11 @@ def test_derive_does_not_mutate_its_inputs():
      [prop(A, "fix", "b"), prop(B, "fix", "a")], "key", False),
     ("decide by override, same variant", finding(cls="decide", rec_opt="b"),
      [prop(A, "fix", "b"), prop(B, "fix", "b")], "key_agreed", True),
+    ("spec-gap overridden to backlog, no conflict",
+     finding(cls="backlog", ftype="spec-gap", rec_opt=None),
+     [prop(A, "backlog"), prop(B, "backlog")], "key", True),
+    ("conflict overridden to fix", finding(cls="fix", conflict=True, rec_opt="a"),
+     [prop(A, "fix", "a"), prop(B, "fix", "a")], "key_agreed", True),
     ("key, shared variant but different decisions",
      finding(cls="decide", ftype="spec-gap", rec_opt="a"),
      [prop(A, "verify", "a"), prop(B, "fix", "a")], "key_agreed", False),
@@ -265,19 +291,16 @@ def test_e1_incomplete_agreement_of_three_voices():
     k1, k2 = finding(1, cls="fix", rec_opt="a"), finding(2, cls="backlog", rec_opt=None)
     voices = [COORD, A, B]
 
-    # A agrees with the baseline on K-1, B only answered K-2
-    rows = [prop(A, "fix", "a", seq=1), prop(B, "backlog", seq=2)]
-    f = one([k1, k2], voices, rows)
+    a_agrees_b_elsewhere = [prop(A, "fix", "a", seq=1), prop(B, "backlog", seq=2)]
+    f = one([k1, k2], voices, a_agrees_b_elsewhere)
     assert len(f["positions"]) == 1
     assert (f["complete"], f["agreed"], f["lane"]) == (False, False, "incomplete")
 
-    # B submits fix (a) on K-1
-    rows.append(prop(B, "fix", "a", seq=1))
-    f = one([k1, k2], voices, rows)
+    both_agree = [*a_agrees_b_elsewhere, prop(B, "fix", "a", seq=1)]
+    f = one([k1, k2], voices, both_agree)
     assert (f["complete"], f["agreed"], f["lane"]) == (True, True, "agreed_fix")
 
-    # a verification on K-1 marks both rows stale
-    rows = [{**r, "stale": r["seq"] == 1} for r in rows]
+    rows = [{**r, "stale": r["seq"] == 1} for r in both_agree]
     f = one([k1, k2], voices, rows)
     assert (f["complete"], f["agreed"], f["lane"]) == (False, False, "incomplete")
     assert one([k1, k2], voices, rows, seq=2)["agreed"] is False  # A still silent on K-2
@@ -410,8 +433,10 @@ def export_parts():
                              "coordinator": True}],
               "orig": {"S": 3},
               "verified": [{"result": "reproduced", "text": "red test", "evidence": "t.py",
-                            "by": "Claude Code", "date": "2026-12-09", "changed": ["S"],
+                            "by": "Claude Code", "date": "2026-12-09",
+                            "changed": {"S": {"from": 3, "to": 2}},
                             "reason": "only staff reach it"}],
+              "baseline": {"dec": "fix", "opt": "a"},
               "diff": {"text": "the variant", "by": "Claude Code"}, "exchange": "agreed",
               "same_fix": "as K-2", "spot": True}]
     participants = [{"id": 1, "label": "Claude Code", "role": "coordinator", "withdrawn": False},

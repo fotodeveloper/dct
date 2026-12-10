@@ -37,7 +37,6 @@ from dct.db import (
     triage_participants,
 )
 from dct.workflows.triage import (
-    UNDECIDED_VALUES,
     accept_suggestions,
     close_triage,
     decide_findings,
@@ -135,9 +134,19 @@ def proposal_id(eng, seq, by):
                    finding_proposals.c.superseded_at.is_(None))).scalar_one()
 
 
+# Every decision column an undecided finding leaves empty, the stamp and the
+# basis included — listed here, independent of the code under test.
+DECISION_COLUMNS = (
+    "decision", "decision_opt", "decision_note", "decided_at", "decided_by",
+    "decision_source", "decision_actor_type", "decision_actor_client",
+    "decision_session_id", "decision_actor_source", "decision_text_origin",
+    "decision_basis", "decision_basis_ref", "decision_basis_at",
+)
+
+
 def undecided(eng, seq):
     r = row(eng, seq)
-    return all(r[c] is None for c in UNDECIDED_VALUES)
+    return all(r[c] is None for c in DECISION_COLUMNS)
 
 
 # ── the page line and the annotations (parse_decision_batch, pure) ───────────
@@ -301,7 +310,7 @@ class TestAcceptedLine:
         out = from_text(eng, cycle_id, page(
             eng, cycle_id, f"K-1: Fix now · variant (a) [accepted] · notes: {note}"))
         assert out["decided"] == 1
-        assert row(eng, 1)["decision_note"] == note  # verbatim
+        assert row(eng, 1)["decision_note"] == note
         assert basis(eng, 1) == ("accepted", {"proposals": [proposal_id(eng, 1, "Codex")],
                                               "baseline": {"dec": "fix", "opt": "a"}})
 
@@ -405,6 +414,28 @@ class TestAutomaticNote:
                                             "K-2: Note [auto K-1 (a)]", "K-3: Note"))
         assert (out["decided"], out["parsed"], out["auto_skipped"]) == (1, 2, ["K-2"])
         assert row(eng, 2) == before
+
+    def test_a_skipped_automatic_note_keeps_the_ledger_answer_in_the_effective_state(self,
+                                                                                    cycle):
+        """§6.1 item 3 and E5: K-2 holds the owner's fix (a), so its line
+        noting it automatically is skipped — and what the text checks K-3's
+        note against is that stored fix (a), which keeps K-2 → K-3 acting,
+        not the note the skipped line carried."""
+        eng, cycle_id = cycle
+        set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"]), dep("K-2", ["K-3"]),
+                                         dep("K-4", ["K-3"])], "me")
+        decide_findings(eng, cycle_id, {"K-2": {"dec": "fix", "opt": "a"}}, **OWNER)
+        before = row(eng, 2)
+        out = from_text(eng, cycle_id, page(eng, cycle_id, f"K-1: {NONE} · variant (a)",
+                                            "K-2: Note · variant (b) [auto K-1 (a)]",
+                                            "K-3: Note [auto K-2 (a), K-4 (a)]",
+                                            f"K-4: {NONE} · variant (a)"))
+        assert (out["decided"], out["auto_skipped"], out["auto_reverted"]) == (1, ["K-2"], [])
+        assert row(eng, 2) == before
+        ids = dependency_ids(eng)
+        assert basis(eng, 3) == ("auto", {"dependencies": [
+            {"id": ids[(2, "a", 3)], "opt": "a", "decision": "fix"},
+            {"id": ids[(4, "a", 3)], "opt": "a", "decision": None}]})
 
     def test_an_answer_of_unknown_basis_is_never_replaced_either(self, cycle):
         eng, cycle_id = cycle
@@ -541,6 +572,36 @@ class TestAutomaticNoteEnds:
         assert (out["decided"], out["auto_reverted"]) == (1, ["K-2"])
         assert undecided(eng, 2)
 
+    def test_a_version_2_line_without_a_decision_on_the_noted_finding_ends_the_note(
+        self, noted,
+    ):
+        """§6.1, a later text addressing the finding itself: the page writes a
+        line for every card, so a re-paste whose K-2 line carries no decision
+        is the page no longer noting K-2 — the note ends though the text
+        decides nothing."""
+        eng, cycle_id = noted
+        out = from_text(eng, cycle_id, page(eng, cycle_id, f"K-1: {NONE} · variant (b)",
+                                            f"K-2: {NONE}", f"K-3: {NONE}", f"K-4: {NONE}"))
+        assert (out["decided"], out["skipped"], out["auto_reverted"]) == (
+            0, ["K-1", "K-2", "K-3", "K-4"], ["K-2"])
+        assert out["undecided"] == [1, 2, 3, 4]
+        assert undecided(eng, 2)
+        assert export_triage(eng, cycle_id)["decided"] is None
+
+    def test_the_note_ends_beside_the_decisions_of_the_same_text(self, noted):
+        eng, cycle_id = noted
+        out = from_text(eng, cycle_id, page(eng, cycle_id, f"K-2: {NONE}", "K-3: Fix now"))
+        assert (out["decided"], out["auto_reverted"]) == (1, ["K-2"])
+        assert undecided(eng, 2) and row(eng, 3)["decision"] == "fix"
+
+    def test_a_version_1_line_without_a_decision_keeps_the_note(self, noted):
+        """A version 1 text keeps its exact meaning (§6.1): a no-decision line
+        is not addressed."""
+        eng, cycle_id = noted
+        out = from_text(eng, cycle_id, lines(HEADER, f"K-2: {NONE}", "K-3: Fix now"))
+        assert (out["decided"], out["skipped"], out["auto_reverted"]) == (1, ["K-2"], [])
+        assert basis(eng, 2)[0] == "auto"
+
     def test_the_close_ends_no_automatic_note(self, noted):
         """The close's left-open writes are not the owner's decisions: K-1
         becomes discuss, K-2 stays noted (§7)."""
@@ -602,7 +663,8 @@ class TestAcceptanceExamples:
             accept_suggestions(engine, one, expected_digest=digest, overwrite=True, **OWNER)
 
         suggest_findings(engine, one, "Gemini", {"K-1": {"dec": "fix"}})
-        # the older write is cleared; K-1 is not agreed while Codex holds fix (a)
+        # the older write is cleared; Gemini's fix without a variant is not the
+        # fix (a) the coordinator's baseline and Codex hold
         with pytest.raises(ValueError, match="no finding of triage cycle rev-one is agreed"):
             accept(engine, one, overwrite=True)
         assert row(engine, 1, one)["decision_note"] == "agreed"  # the decision v1.7.0 recorded
@@ -612,13 +674,12 @@ class TestAcceptanceExamples:
         seeded = _seed_v170(engine)
         create_tables(engine)
         one = seeded["cycles"]["one"]
-        suggest_findings(engine, one, "Gemini", {"K-1": {"dec": "fix"}})
-        suggest_findings(engine, one, "Codex", {"K-1": {"dec": "fix", "reason": "no variant"}})
+        suggest_findings(engine, one, "Gemini", {"K-1": {"dec": "fix", "opt": "a"}})
         out = accept(engine, one, overwrite=True)
         assert (out["decided"], out["already_decided"]) == (1, ["K-1"])
         r = row(engine, 1, one)
         assert (r["decision"], r["decision_opt"], r["decision_note"]) == (
-            "fix", None, "[zaakceptowana propozycja Claude Code, Codex, Gemini]")  # a v1.7.0 cycle is Polish
+            "fix", "a", "[zaakceptowana propozycja Claude Code, Codex, Gemini] Codex: root cause")
 
 
 # ── a version 1 text in an upgraded ledger ───────────────────────────────────
@@ -669,7 +730,7 @@ class TestClose:
         from_text(eng, cycle_id, page(eng, cycle_id, f"K-1: {NONE} · variant (a)",
                                       "K-2: Note [auto K-1 (a)]"))
         with pytest.raises(ValueError, match="no finding holds an owner answer"):
-            close_triage(eng, cycle_id, source="chat")  # an automatic note is no answer
+            close_triage(eng, cycle_id, source="chat")
         assert export_triage(eng, cycle_id)["closed"] is None
 
     def test_a_decision_of_unknown_basis_counts_as_an_answer(self, cycle):

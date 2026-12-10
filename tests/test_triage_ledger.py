@@ -928,8 +928,11 @@ class TestReads:
 
 # ── export ───────────────────────────────────────────────────────────────────
 
-# Frozen from the template's CARDS example and comments (spec §3: names EXACT).
-CARD_KEYS = {"id", "title", "area", "src", "S", "O", "E", "K", "origin", "type", "fp", "ctx", "opts"}
+# Frozen from the template's CARDS example and comments (spec §3: names EXACT),
+# plus dct's `baseline` (triage lanes §2.2: the coordinator's baseline, on
+# every card).
+CARD_KEYS = {"id", "title", "area", "src", "S", "O", "E", "K", "origin", "type", "fp", "ctx", "opts",
+             "baseline"}
 CARD_OPTIONAL = {"conflict", "violation", "dispute", "openDesign", "cls", "clsWhy"}
 OPT_KEYS = {"k", "rec", "root", "t", "why"}
 
@@ -952,6 +955,7 @@ class TestExport:
                 {"k": "a", "rec": True, "root": True, "t": "Filter by owner", "why": "removes the cause"},
                 {"k": "b", "rec": False, "root": False, "t": "Hide the URL", "why": "obscurity"},
             ],
+            "baseline": {"dec": "fix", "opt": "a"},
         }
         assert out["cycle"]["code"] == "rev-1" and out["cycle"]["project"] == "proj-a"
         json.dumps(out)
@@ -2312,7 +2316,7 @@ class TestAcceptSuggestions:
         eng, cycle_id = triaged
         suggest_findings(eng, cycle_id, "Codex", {
             "K-1": {"dec": "fix", "opt": "a", "note": "bo [b] · prościej"},
-            "K-2": {"dec": "fix"},  # no note
+            "K-2": {"dec": "fix"},
         })
         out = accept(eng, cycle_id)
         assert out == {"decided": 2, "undecided": [], "incomplete": [], "not_agreed": [],
@@ -2393,7 +2397,7 @@ class TestAcceptSuggestions:
         eng, cycle_id = triaged
         suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
         with pytest.raises(ValueError, match="expected the proposals of 'codex' alone.*'Codex'"):
-            accept(eng, cycle_id, expected_by="codex")  # exact comparison
+            accept(eng, cycle_id, expected_by="codex")
         suggest_findings(eng, cycle_id, "Gemini", {"K-2": {"dec": "fix"}})
         with pytest.raises(ValueError, match="counter voices of triage cycle rev-1 are "
                                              "'Codex', 'Gemini'"):

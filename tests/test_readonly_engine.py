@@ -2,7 +2,8 @@
 
 `dct release plan`, `dct clog candidates`, `dct release status` /
 `dct clog release-status`, the `dct release reconstruct` preview and
-`dct triage export` / `dct triage page` (#930) open the
+`dct triage export` / `dct triage page` (#930) and the MCP tool
+`export_triage` open the
 database through ONE genuinely read-only engine path (db.get_readonly_engine +
 db.check_schema_ready): no database file or directory is created, no table or
 index, no journal-mode change, no row. A missing or older schema is a clear
@@ -10,7 +11,9 @@ refusal naming the explicit upgrade command.
 
 The CLI tests run the REAL entry point in a subprocess (no `_get_engine`
 substitution) against a throwaway SQLite file and compare the file's bytes,
-mtime, schema dump and journal mode before and after.
+mtime, schema dump and journal mode before and after; the MCP tests call the
+tool in-process with the server's engine caches emptied, so it opens the
+configured file itself.
 """
 
 import hashlib
@@ -173,6 +176,96 @@ def test_triage_page_builds_from_a_current_schema_and_changes_nothing(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir() if p.suffix == ".json") == [
         "cards-blind.json", "cards.json"]
     assert _state(db_path) == before
+
+
+# ── MCP export_triage: a read never migrates ─────────────────────────────────
+
+
+@pytest.fixture
+def mcp_db(monkeypatch, tmp_path):
+    """The MCP server pointed at a throwaway SQLite file, both engine caches
+    empty — the tool opens whatever engine it asks for, as a fresh server
+    process would."""
+    from dct.mcp import server
+
+    db_path = tmp_path / "mcp.db"
+    monkeypatch.setenv("DCT_DATABASE_URL", paths.sqlite_url(db_path))
+    monkeypatch.setattr(server, "_engine", None)
+    monkeypatch.setattr(server, "_readonly_engine", None)
+    yield server, db_path
+    for name in ("_engine", "_readonly_engine"):
+        engine = getattr(server, name)
+        if engine is not None:
+            engine.dispose()
+
+
+def _triage_db(db_path: Path) -> None:
+    """A current-schema database (rollback-journal mode) with cycle rev-1,
+    taken over, and cycle rev-old an older client opened: no participant,
+    proposals_imported_at NULL — a bootstrap would take it over, a write."""
+    _rollback_journal_db(db_path)
+    eng = get_engine(paths.sqlite_url(db_path))
+    finding = {"title": "T", "fp": "fp", "src": "codex", "S": 1, "O": 1, "E": 1, "K": "S",
+               "origin": "diff", "type": "correctness"}
+    for code in ("rev-1", "rev-old"):
+        cycle_id = open_triage(eng, "proj-a", code, "review", "me")["cycle_id"]
+        record_findings(eng, cycle_id, [finding])
+    eng.dispose()
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DELETE FROM triage_participants WHERE cycle_id = "
+                     "(SELECT id FROM triage_cycles WHERE code = 'rev-old')")
+        conn.execute("UPDATE triage_cycles SET proposals_imported_at = NULL "
+                     "WHERE code = 'rev-old'")
+    conn.close()
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    conn.close()
+
+
+@pytest.mark.parametrize(("code", "blind"), [("rev-1", False), ("rev-1", True),
+                                             ("rev-old", True)],
+                         ids=["full", "blind", "blind-not-taken-over"])
+def test_mcp_export_reads_a_current_schema_and_changes_nothing(mcp_db, code, blind):
+    server, db_path = mcp_db
+    _triage_db(db_path)
+    before = _state(db_path)
+    out = server.export_triage(cycle=code, project="proj-a", blind=blind)
+    assert "error" not in out, out
+    assert [c["id"] for c in out["cards"]] == ["K-1"]
+    assert out["cycle"]["code"] == code
+    assert _state(db_path) == before
+
+
+def test_mcp_export_of_a_cycle_not_taken_over_names_the_upgrade_and_writes_nothing(mcp_db):
+    server, db_path = mcp_db
+    _triage_db(db_path)
+    before = _state(db_path)
+    out = server.export_triage(cycle="rev-old", project="proj-a")
+    assert set(out) == {"error"} and UPGRADE_COMMAND in out["error"], out
+    assert _state(db_path) == before
+
+
+def test_mcp_export_refuses_an_older_schema_and_leaves_it_unchanged(mcp_db):
+    server, db_path = mcp_db
+    _triage_db(db_path)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("ALTER TABLE releases DROP COLUMN proof")
+    conn.close()
+    before = _state(db_path)
+    for blind in (False, True):
+        out = server.export_triage(cycle="rev-1", project="proj-a", blind=blind)
+        assert set(out) == {"error"} and UPGRADE_COMMAND in out["error"], out
+        assert "releases.proof" in out["error"]
+    assert _state(db_path) == before
+    assert not Path(f"{db_path}-journal").exists()
+
+
+def test_mcp_export_of_a_missing_database_creates_nothing(mcp_db):
+    server, db_path = mcp_db
+    out = server.export_triage(cycle_id=1)
+    assert set(out) == {"error"} and UPGRADE_COMMAND in out["error"], out
+    assert "does not exist" in out["error"]
+    assert not db_path.exists()
 
 
 def test_db_upgrade_bootstraps_explicitly(tmp_path):

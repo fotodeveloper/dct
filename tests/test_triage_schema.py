@@ -51,8 +51,9 @@ from dct.db import (
 LEDGER = ("triage_cycles", "findings", "finding_options", "finding_reviewers",
           "triage_participants", "finding_proposals", "finding_verifications",
           "finding_dependencies")
-# The triage-lanes tables (contract 2026-12-09 §2): no updated_at — a row is
-# superseded, withdrawn or soft-deleted, never edited in place.
+# The triage-lanes tables (contract 2026-12-09 §2). They have no updated_at:
+# a row's content is never rewritten, only its lifecycle stamps are set
+# (superseded_at, stale_since, withdrawn_at, deleted_at).
 LANES_TABLES = ("triage_participants", "finding_proposals", "finding_verifications",
                 "finding_dependencies")
 
@@ -120,8 +121,8 @@ def _project(eng, slug="proj-t") -> int:
 
 
 def _cycle(conn, project_id, code="rev-1") -> int:
-    """A cycle as the current open_triage writes it: its proposals are kept
-    in finding_proposals from the start, so no bootstrap imports it."""
+    """A bare cycle row with the import marker set, so no bootstrap takes it
+    over — without the coordinator participant open_triage also creates."""
     return conn.execute(triage_cycles.insert().values(
         project_id=project_id, code=code, topic="review of X", created_by="claude-code",
         proposals_imported_at=datetime.now(UTC),
@@ -192,8 +193,9 @@ def test_a_fresh_bootstrap_creates_the_ledger_with_provenance_and_soft_delete(en
         cols = {c["name"]: c for c in inspector.get_columns(name)}
         for col in (*PROVENANCE_COLUMNS, "created_at", "deleted_at"):
             assert col in cols, f"{name}.{col}"
-        # #930 §2a: a reviewer row is written once and only soft-deleted —
-        # the spec gives it no updated_at; neither does the lanes contract.
+        # #930 §2a: a reviewer row is written once and only soft-deleted, so
+        # the spec gives it no updated_at; the lanes tables have none either
+        # (only their lifecycle stamps change, LANES_TABLES).
         assert ("updated_at" in cols) is (
             name not in ("finding_reviewers", *LANES_TABLES)), name
         assert cols["deleted_at"]["nullable"] is True

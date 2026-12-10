@@ -4,14 +4,17 @@
 set_dependencies replaces the cycle's whole set: each `then` of an entry is
 one pair, a pair names live findings of the cycle and a variant of its
 first, and the moot graph has no loop. An automatic note rests on the
-dependency rows its basis names; a call that removes every one of them
-returns the finding to undecided in the same transaction.
+dependency rows its basis names; a call that removes one of them returns the
+finding to undecided in the same transaction when none of its remaining
+sources still acts (D3). A re-sent pair with the same first, variant, then
+and effect is the same dependency, whatever its why and text.
 Expectations come from the contract, not from reading the code.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import json
+from datetime import timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -19,10 +22,9 @@ import sqlalchemy as sa
 from dct.core.projects import create_project
 from dct.db import finding_dependencies, findings
 from dct.workflows.triage import (
-    UNDECIDED_VALUES,
-    auto_basis_ref,
     close_triage,
     decide_findings,
+    decide_findings_from_text,
     export_triage,
     open_triage,
     record_findings,
@@ -76,25 +78,49 @@ def _dep_ids(eng):
         ).scalars())
 
 
-def _auto_note(eng, seq, dependency_ids, *, basis_at_matches=True):
-    """An automatic note as the decision step records it (§6.1): decision
-    note, basis auto, the dependency rows in its reference, the basis stamp
-    equal to decided_at — or, basis_at_matches False, an older client's
-    overwrite that left the basis stamp behind."""
-    at = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+def _noted(eng, cycle_id, notes, *, variants=None):
+    """Automatic notes recorded the way the owner's page records them: a
+    version 2 text selecting each source's variant without a decision
+    (`variants` {seq: opt}, default: every source's trigger) and noting each
+    finding of `notes` {seq: [(source seq, opt)…]}."""
+    variants = variants or {first: opt for sources in notes.values() for first, opt in sources}
+    lines = [f"K-{first}: — (no decision) · variant ({opt})" for first, opt in variants.items()]
+    lines += [f"K-{seq}: Note [auto " + ", ".join(f"K-{f} ({o})" for f, o in sources) + "]"
+              for seq, sources in notes.items()]
+    digest = export_triage(eng, cycle_id)["digest"]
+    decide_findings_from_text(eng, cycle_id, "\n".join([f"Page: v2 {digest}", *lines]), **OWNER)
+
+
+def _overwritten_by_an_older_client(eng, seq):
+    """An older client rewrites the decision without the basis columns, so
+    decision_basis_at no longer equals decided_at."""
     with eng.begin() as conn:
-        conn.execute(findings.update().where(findings.c.seq == seq).values(
-            decision="note", decided_at=at, decided_by="owner", decision_source="paste",
-            decision_basis="auto",
-            decision_basis_ref=auto_basis_ref(
-                [{"id": i, "opt": "a", "decision": None} for i in dependency_ids]),
-            decision_basis_at=at if basis_at_matches else datetime(2026, 1, 1, tzinfo=UTC)))
+        decided_at = conn.execute(sa.select(findings.c.decided_at)
+                                  .where(findings.c.seq == seq)).scalar_one()
+        conn.execute(findings.update().where(findings.c.seq == seq)
+                     .values(decided_at=decided_at + timedelta(minutes=1)))
+
+
+# Every decision column an undecided finding leaves empty, the stamp and the
+# basis included — listed here, independent of the code under test.
+DECISION_COLUMNS = (
+    "decision", "decision_opt", "decision_note", "decided_at", "decided_by",
+    "decision_source", "decision_actor_type", "decision_actor_client",
+    "decision_session_id", "decision_actor_source", "decision_text_origin",
+    "decision_basis", "decision_basis_ref", "decision_basis_at",
+)
 
 
 def _decision(eng, seq):
     with eng.connect() as conn:
-        return conn.execute(sa.select(*[findings.c[c] for c in UNDECIDED_VALUES])
+        return conn.execute(sa.select(*[findings.c[c] for c in DECISION_COLUMNS])
                             .where(findings.c.seq == seq)).mappings().one()
+
+
+def _basis_ids(eng, seq):
+    """The dependency rows the automatic note on K-<seq> rests on."""
+    ref = json.loads(_decision(eng, seq)["decision_basis_ref"])
+    return [source["id"] for source in ref["dependencies"]]
 
 
 def test_each_then_is_one_pair_and_the_export_lists_them(cycle):
@@ -138,6 +164,31 @@ def test_a_changed_text_replaces_the_row(cycle):
     out = set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"], text="clearer")], "me")
     assert (out["added"], out["removed"]) == (1, 1)
     assert _dep_ids(eng) != before
+
+
+@pytest.mark.parametrize("reworded", [{"why": "only after the rewrite"}, {"text": "clearer"},
+                                      {"why": "w2", "text": "t2"}])
+def test_rewording_a_dependency_keeps_the_automatic_notes_resting_on_it(cycle, reworded):
+    """§2.5: one row per pair — a re-sent pair with the same first, variant,
+    then and effect is the same dependency; the note now rests on its new row."""
+    eng, cycle_id = cycle
+    set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"])], "me")
+    _noted(eng, cycle_id, {2: [(1, "a")]})
+    out = set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"], **reworded)], "me")
+    assert (out["added"], out["removed"], out["auto_reverted"]) == (1, 1, [])
+    assert _decision(eng, 2)["decision_basis"] == "auto"
+    assert _basis_ids(eng, 2) == _dep_ids(eng)
+    assert decide_findings(eng, cycle_id, {"K-1": {"dec": "reject"}},
+                           **OWNER)["auto_reverted"] == ["K-2"]
+
+
+def test_changing_the_effect_of_a_dependency_ends_the_notes_resting_on_it(cycle):
+    eng, cycle_id = cycle
+    set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"])], "me")
+    _noted(eng, cycle_id, {2: [(1, "a")]})
+    out = set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"], effect="info")], "me")
+    assert out["auto_reverted"] == ["K-2"]
+    assert all(v is None for v in _decision(eng, 2).values())
 
 
 @pytest.mark.parametrize(("deps", "match"), [
@@ -208,29 +259,42 @@ def test_a_closed_cycle_refuses_a_new_set(cycle):
 def test_an_automatic_note_resting_only_on_removed_rows_returns_to_undecided(cycle):
     eng, cycle_id = cycle
     set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"]), dep("K-3", ["K-4"])], "me")
-    to_k2, to_k4 = _dep_ids(eng)
-    _auto_note(eng, 2, [to_k2])
-    _auto_note(eng, 4, [to_k4])
+    _noted(eng, cycle_id, {2: [(1, "a")], 4: [(3, "a")]})
     out = set_dependencies(eng, cycle_id, [dep("K-3", ["K-4"])], "me")
     assert out["auto_reverted"] == ["K-2"]
-    assert all(v is None for v in _decision(eng, 2).values())  # undecided, stamp and basis gone
-    assert _decision(eng, 4)["decision_basis"] == "auto"  # its row was kept
+    assert all(v is None for v in _decision(eng, 2).values())
+    assert _decision(eng, 4)["decision_basis"] == "auto"
 
 
-def test_a_note_that_still_rests_on_a_live_row_stays(cycle):
+def test_a_note_that_still_rests_on_a_live_acting_row_stays(cycle):
     eng, cycle_id = cycle
     set_dependencies(eng, cycle_id, [dep("K-1", ["K-3"]), dep("K-2", ["K-3"])], "me")
-    _auto_note(eng, 3, _dep_ids(eng))
+    _noted(eng, cycle_id, {3: [(1, "a"), (2, "a")]})
     out = set_dependencies(eng, cycle_id, [dep("K-2", ["K-3"])], "me")
     assert out["auto_reverted"] == []
     assert _decision(eng, 3)["decision"] == "note"
+
+
+def test_removing_the_last_acting_row_ends_a_note_whose_other_source_stopped_acting(cycle):
+    """D3: K-3 rests on K-1 and K-2; the owner rejects K-1, so only K-2
+    still acts. Removing K-2 → K-3 leaves a live row whose source no longer
+    acts: the note ends, as it would by a decision on K-2."""
+    eng, cycle_id = cycle
+    set_dependencies(eng, cycle_id, [dep("K-1", ["K-3"]), dep("K-2", ["K-3"])], "me")
+    _noted(eng, cycle_id, {3: [(1, "a"), (2, "a")]})
+    assert decide_findings(eng, cycle_id, {"K-1": {"dec": "reject"}},
+                           **OWNER)["auto_reverted"] == []
+    out = set_dependencies(eng, cycle_id, [dep("K-1", ["K-3"])], "me")
+    assert out["auto_reverted"] == ["K-3"]
+    assert all(v is None for v in _decision(eng, 3).values())
 
 
 def test_an_answer_of_the_owner_or_of_unknown_basis_is_never_reverted(cycle):
     eng, cycle_id = cycle
     set_dependencies(eng, cycle_id, [dep("K-1", ["K-2", "K-3"])], "me")
     decide_findings(eng, cycle_id, {"K-2": {"dec": "backlog", "note": "mine"}}, **OWNER)
-    _auto_note(eng, 3, _dep_ids(eng), basis_at_matches=False)  # an older client's overwrite
+    _noted(eng, cycle_id, {3: [(1, "a")]})
+    _overwritten_by_an_older_client(eng, 3)
     out = set_dependencies(eng, cycle_id, [], "me")
     assert out["auto_reverted"] == []
     assert _decision(eng, 2)["decision"] == "backlog"
@@ -240,7 +304,7 @@ def test_an_answer_of_the_owner_or_of_unknown_basis_is_never_reverted(cycle):
 def test_a_note_resting_on_rows_removed_earlier_is_reverted_by_the_call_removing_the_last(cycle):
     eng, cycle_id = cycle
     set_dependencies(eng, cycle_id, [dep("K-1", ["K-3"]), dep("K-2", ["K-3"])], "me")
-    _auto_note(eng, 3, _dep_ids(eng))
+    _noted(eng, cycle_id, {3: [(1, "a"), (2, "a")]})
     set_dependencies(eng, cycle_id, [dep("K-2", ["K-3"])], "me")
     assert set_dependencies(eng, cycle_id, [], "me")["auto_reverted"] == ["K-3"]
 
@@ -248,7 +312,10 @@ def test_a_note_resting_on_rows_removed_earlier_is_reverted_by_the_call_removing
 def test_the_closed_record_names_the_sources_of_an_automatic_note(cycle):
     eng, cycle_id = cycle
     set_dependencies(eng, cycle_id, [dep("K-1", ["K-2"], opt="b")], "me")
-    _auto_note(eng, 2, _dep_ids(eng))
+    _noted(eng, cycle_id, {2: [(1, "b")]})
+    [dependency] = _dep_ids(eng)
+    assert json.loads(_decision(eng, 2)["decision_basis_ref"]) == {
+        "dependencies": [{"id": dependency, "opt": "b", "decision": None}]}
     decide_findings(eng, cycle_id, {"K-1": {"dec": "fix", "opt": "b"}, "K-3": {"dec": "note"},
                                     "K-4": {"dec": "note"}}, **OWNER)
     close_triage(eng, cycle_id, source="chat")

@@ -57,6 +57,10 @@ CARD_OPTIONAL = {"conflict", "violation", "dispute", "openDesign", "cls", "clsWh
 # Not a template key: dct's own (#930 §2a) — the canonical reviewer tokens,
 # exported only when recorded; the template ignores unknown keys.
 CARD_DCT_EXTRA = {"reviewers"}
+# Triage lanes §2.2: the coordinator's baseline position {dec, opt}, on every
+# card whether or not the cycle has proposals; derived, so record_findings
+# drops it on input.
+CARD_BASELINE = {"baseline"}
 # #992: the card's latest earlier occurrence in the project (same fingerprint),
 # exported only when one exists; record_findings ignores it on input. Triage
 # lanes §5: it carries the earlier decision's basis too.
@@ -101,7 +105,7 @@ def cycle(engine):
 def test_a_plain_card_has_exactly_the_required_template_keys(engine, cycle):
     record_findings(engine, cycle, [card_input()])
     (card,) = export_triage(engine, cycle)["cards"]
-    assert set(card) == CARD_REQUIRED
+    assert set(card) == CARD_REQUIRED | CARD_BASELINE
     assert all(set(o) == OPTION_KEYS for o in card["opts"])
 
 
@@ -111,7 +115,7 @@ def test_flags_and_override_use_only_the_template_optional_keys(engine, cycle):
         cls="backlog", clsWhy="owner already scheduled it",
     )])
     (card,) = export_triage(engine, cycle)["cards"]
-    assert set(card) == CARD_REQUIRED | CARD_OPTIONAL
+    assert set(card) == CARD_REQUIRED | CARD_OPTIONAL | CARD_BASELINE
     assert card["violation"] is False and card["conflict"] is True
     assert (card["cls"], card["clsWhy"]) == ("backlog", "owner already scheduled it")
 
@@ -261,9 +265,9 @@ def test_reviewer_tokens_ride_along_only_when_recorded_and_record_back(engine, c
         card_input(fp="fp 2", title="Two"),
     ])
     first = export_triage(engine, cycle)["cards"]
-    assert set(first[0]) == CARD_REQUIRED | CARD_DCT_EXTRA
+    assert set(first[0]) == CARD_REQUIRED | CARD_DCT_EXTRA | CARD_BASELINE
     assert first[0]["reviewers"] == ["codex", "panel:security"]
-    assert set(first[1]) == CARD_REQUIRED
+    assert set(first[1]) == CARD_REQUIRED | CARD_BASELINE
 
     other = open_triage(engine, "proj-a", "rev-2", "re-run", "claude-code")["cycle_id"]
     record_findings(engine, other, first)
@@ -383,8 +387,33 @@ def test_a_cycle_without_counter_voices_exports_version_2_without_lanes(engine, 
                                     "role": "coordinator", "withdrawn": False}]
     assert (out["proposals"], out["dependencies"], out["decided"]) == (None, [], None)
     assert out["cycle"]["lanes"] is False
-    assert all(not set(DERIVED_CARD_KEYS) & set(c) for c in out["cards"])
+    assert all(set(DERIVED_CARD_KEYS) & set(c) == CARD_BASELINE for c in out["cards"])
     assert out["digest"] == _digest_of(out)
+
+
+@pytest.mark.parametrize(("over", "baseline"), [
+    ({}, {"dec": "fix", "opt": "a"}),
+    ({"cls": "decide", "clsWhy": "the owner's call"}, {"dec": "fix", "opt": "a"}),
+    ({"cls": "decide", "clsWhy": "the owner's call", "opts": []}, {"dec": "discuss", "opt": None}),
+    ({"cls": "backlog", "clsWhy": "later"}, {"dec": "backlog", "opt": "a"}),
+])
+def test_every_card_carries_the_coordinators_baseline_without_proposals(engine, cycle, over,
+                                                                        baseline):
+    """§2.2: the baseline is defined once, in the core, and exported — also
+    for a cycle nobody proposed in, so the page never derives it from the
+    class (a decide card with a recommended variant is fix of it)."""
+    record_findings(engine, cycle, [card_input(**over)])
+    out = export_triage(engine, cycle)
+    assert out["proposals"] is None
+    assert out["cards"][0]["baseline"] == baseline
+
+
+def test_the_cards_baseline_is_the_one_in_the_coordinators_proposal_entry(engine, cycle):
+    _two_cards(engine, cycle)
+    suggest_findings(engine, cycle, "Codex", {"K-1": {"dec": "verify"}})
+    out = export_triage(engine, cycle)
+    for card in out["cards"]:
+        assert card["baseline"] == out["proposals"][card["id"]][0]["baseline"]
 
 
 def test_proposals_list_the_coordinators_baseline_first_then_counters_by_id(engine, cycle):
@@ -488,13 +517,16 @@ def test_the_digest_ignores_decisions_and_follows_everything_the_page_shows(engi
 # ── the version 1 `suggested` view ───────────────────────────────────────────
 
 
-def test_the_version_1_view_keeps_one_author_per_card_and_the_version_2_digest(engine, cycle):
+def test_the_version_1_view_keeps_one_author_per_card_and_the_version_2_digest(
+        engine, cycle, monkeypatch):
     _two_cards(engine, cycle)
+    monkeypatch.setattr("dct.workflows.triage._now",
+                        lambda: datetime(2026, 12, 9, 23, 59, 59, tzinfo=UTC))
     suggest_findings(engine, cycle, "Codex", {"K-1": {"dec": "fix", "opt": "a", "note": "x"}})
     suggest_findings(engine, cycle, "Gemini", {"K-2": {"dec": "note"}})
     out = export_triage(engine, cycle)
     assert out["suggested"] == {
-        "by": "Gemini", "date": datetime.now(UTC).strftime("%Y-%m-%d"), "digest": out["digest"],
+        "by": "Gemini", "date": "2026-12-09", "digest": out["digest"],
         "answers": {"K-1": {"dec": "fix", "opt": "a", "note": "x", "by": "Codex"},
                     "K-2": {"dec": "note", "opt": "", "note": "", "by": "Gemini"}}}
 
@@ -530,7 +562,7 @@ def test_annotations_ride_on_the_card_and_an_empty_string_clears_them(engine, cy
     annotate_findings(engine, cycle, {"K-1": {"difference": "", "spot": False}}, "someone")
     k1 = _card_of(export_triage(engine, cycle), "K-1")
     assert not {"diff", "spot"} & set(k1)
-    assert (k1["exchange"], k1["same_fix"]) == ("Codex gave way", "same fix as K-2")  # omitted
+    assert (k1["exchange"], k1["same_fix"]) == ("Codex gave way", "same fix as K-2")
 
 
 def test_one_spot_check_per_cycle(engine, cycle):
@@ -577,7 +609,7 @@ def test_a_card_with_every_derived_key_records_back_unchanged(engine, cycle):
     decide_findings(engine, later, {"K-1": {"dec": "fix", "opt": "a"}}, **OWNER)
     verify_finding(engine, later, "K-1", "reproduced", "red", "claude-code", changes={"E": 3},
                    reason="test")
-    suggest_findings(engine, later, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})  # confirmed
+    suggest_findings(engine, later, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
     annotate_findings(engine, later, {"K-1": {"difference": "d", "exchange": "e",
                                               "same_fix": "s", "spot": True}}, "claude-code")
     [card] = export_triage(engine, later)["cards"]
@@ -707,9 +739,13 @@ def test_the_history_and_prev_carry_the_known_basis(engine, cycle):
 
 def _v1_view(engine, cycle_id):
     """The version 1 `suggested` view as version 1 built it from the
-    suggested_* columns (by / date of the latest, per-card author)."""
+    suggested_* columns (by / date of the latest, per-card author) — read
+    from the v1.7.0 database before the upgrade touches it."""
+    columns = [findings.c[name] for name in (
+        "id", "seq", "suggested_decision", "suggested_opt", "suggested_note", "suggested_by",
+        "suggested_at")]
     with engine.connect() as conn:
-        rows = conn.execute(sa.select(findings).where(
+        rows = conn.execute(sa.select(*columns).where(
             findings.c.cycle_id == cycle_id, findings.c.deleted_at.is_(None),
             findings.c.suggested_decision.is_not(None)).order_by(findings.c.seq)).mappings().all()
     latest = max(rows, key=lambda r: (r["suggested_at"], r["id"]))
@@ -740,11 +776,12 @@ def test_an_upgraded_ledger_exports_the_version_1_view_it_had(engine, name):
     """One author (open), two authors on different findings (closed), the
     cycle's opener also proposing: by, date and answers as version 1 had
     them; the digest is the version 2 digest."""
-    seeded = _upgraded(engine)
-    cycle_id = seeded["cycles"][name]
+    _downgrade_to_v170(engine)
+    cycle_id = _seed_v170(engine)["cycles"][name]
+    before = _v1_view(engine, cycle_id)
+    create_tables(engine)
     out = export_triage(engine, cycle_id)
-    assert {k: v for k, v in out["suggested"].items() if k != "digest"} == _v1_view(
-        engine, cycle_id)
+    assert {k: v for k, v in out["suggested"].items() if k != "digest"} == before
     assert out["suggested"]["digest"] == out["digest"]
 
 
@@ -785,11 +822,11 @@ def test_e3_an_older_clients_overwrite_is_refused_until_its_author_resubmits(eng
     k1 = out["proposals"]["K-1"]
     assert [(e["by"], e.get("dec"), e.get("opt")) for e in k1] == [
         ("Claude Code", None, None), ("Codex", "fix", "a"), ("Gemini", "fix", None)]
-    assert "agreed" not in _card_of(out, "K-1")  # Codex holds another variant
+    assert k1[0]["baseline"] == {"dec": "fix", "opt": "a"}
+    assert "agreed" not in _card_of(out, "K-1")
 
-    suggest_findings(engine, one, "Codex", {"K-1": {"dec": "fix", "reason": "no variant"},
-                                            "K-3": {"dec": "fix"}})
-    suggest_findings(engine, one, "Gemini", {"K-2": {"dec": "fix"}, "K-3": {"dec": "fix"}})
+    suggest_findings(engine, one, "Gemini", {"K-1": {"dec": "fix", "opt": "a",
+                                                     "reason": "the recommended variant"}})
     assert _card_of(export_triage(engine, one), "K-1")["agreed"] is True
 
 
@@ -811,16 +848,51 @@ def test_a_cycle_an_older_client_wrote_to_and_closed_still_exports(engine):
     assert "legacy_writes" not in export_triage(engine, seeded["cycles"]["two"])["cycle"]
 
 
-def test_a_cycle_an_older_client_opened_after_the_last_bootstrap_waits_for_the_next(engine):
+def _opened_by_an_older_client(engine, *, closed=False):
+    """A cycle an older client opened (no coordinator, the marker NULL) with
+    K-1 carrying its suggestion; `closed` — it decided and closed it too."""
     create_project(engine, "proj-a", "A")
     cycle_id = open_triage(engine, "proj-a", "rev-1", "review", "claude-code")["cycle_id"]
-    with engine.begin() as conn:  # as if an older client had opened it
+    record_findings(engine, cycle_id, [card_input(), card_input(fp="two", title="Two")])
+    with engine.begin() as conn:
         conn.execute(triage_participants.delete().where(
             triage_participants.c.cycle_id == cycle_id))
         conn.execute(triage_cycles.update().values(proposals_imported_at=None))
+        conn.execute(findings.update().where(findings.c.seq == 1).values(
+            suggested_decision="fix", suggested_opt="a", suggested_by="Codex", suggested_at=T0))
+        if closed:
+            conn.execute(findings.update().values(
+                decision="fix", decided_at=T0 + timedelta(hours=1), decided_by="owner",
+                decision_source="paste"))
+            conn.execute(triage_cycles.update().values(
+                closed_at=T0 + timedelta(hours=2), closed_source="owner paste"))
+    return cycle_id
+
+
+def test_an_open_cycle_an_older_client_opened_waits_for_the_next_bootstrap(engine):
+    """§9: until a bootstrap takes the cycle over, its full export and the
+    writers refuse, naming a remedy that bootstraps; the blind projection,
+    which shows no proposal, is not refused."""
+    cycle_id = _opened_by_an_older_client(engine)
     for call in (lambda: export_triage(engine, cycle_id),
                  lambda: suggest_findings(engine, cycle_id, "Codex", {"K-1": {"dec": "fix"}})):
-        with pytest.raises(ValueError, match="opened by an older dct client.*start dct again"):
+        with pytest.raises(ValueError, match="opened by an older dct client.*`dct db upgrade`"):
             call()
+    blind = export_triage(engine, cycle_id, blind=True)
+    assert [c["id"] for c in blind["cards"]] == ["K-1", "K-2"]
     create_tables(engine)
-    assert export_triage(engine, cycle_id)["participants"][0]["role"] == "coordinator"
+    out = export_triage(engine, cycle_id)
+    assert [(p["role"], p["label"]) for p in out["participants"]] == [
+        ("coordinator", "claude-code"), ("counter", "Codex")]
+
+
+def test_a_cycle_an_older_client_opened_and_closed_exports_before_the_next_bootstrap(engine):
+    """§9: a closed cycle is never refused — its export shows the recorded
+    decisions and names the older client's proposal as not taken over."""
+    cycle_id = _opened_by_an_older_client(engine, closed=True)
+    out = export_triage(engine, cycle_id)
+    assert out["cycle"]["legacy_writes"] == ["K-1"]
+    assert set(out["closed"]["answers"]) == {"K-1", "K-2"}
+    assert (out["participants"], out["proposals"]) == ([], None)
+    assert out["cards"][0]["baseline"] == {"dec": "fix", "opt": "a"}
+    assert export_triage(engine, cycle_id, blind=True)["cards"]

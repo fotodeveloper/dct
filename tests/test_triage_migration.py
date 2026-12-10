@@ -17,6 +17,7 @@ interrupted.
 from __future__ import annotations
 
 import re
+import threading
 from datetime import datetime, timedelta
 
 import pytest
@@ -29,6 +30,7 @@ from dct.core.projects import create_project
 from dct.db import (
     check_schema_ready,
     create_tables,
+    finding_options,
     finding_proposals,
     findings,
     metadata,
@@ -61,7 +63,10 @@ T0 = datetime(2026, 11, 2, 9, 0)  # noqa: DTZ001
 
 
 def _downgrade_to_v170(engine) -> None:
-    """Turn the current schema into the one v1.7.0 created."""
+    """Reconstruct the v1.7.0 schema from the current one by dropping what
+    this change added (NEW_TABLES, NEW_FINDING_COLUMNS, the cycle marker).
+    It follows the current schema; V170_TRIAGE_DDL below is the schema
+    v1.7.0 itself created."""
     for name in reversed(NEW_TABLES):  # FK order
         with engine.begin() as conn:
             conn.execute(sa.text(f"DROP TABLE {name}"))
@@ -83,8 +88,10 @@ def _v170_cycle(conn, project_id, code, *, by="Claude Code", closed=False, delet
 
 
 def _v170_finding(conn, cycle_id, seq, *, suggested=None, decided=None, deleted=False) -> int:
-    """A finding as v1.7.0 stored it. `suggested` = (dec, opt, note, by,
-    minutes after T0); `decided` = (dec, opt, note)."""
+    """A finding as v1.7.0 stored it, with its options (a) recommended and
+    (b), as every v1.7.0 card carried them — v1.7.0 refused a variant the
+    card did not have. `suggested` = (dec, opt, note, by, minutes after T0);
+    `decided` = (dec, opt, note)."""
     values = {
         "cycle_id": cycle_id, "seq": seq, "fingerprint": f"Inv {seq} violated at B by T.",
         "fingerprint_norm": f"inv {seq} violated at b by t", "title": f"Finding {seq}",
@@ -103,7 +110,14 @@ def _v170_finding(conn, cycle_id, seq, *, suggested=None, decided=None, deleted=
                       decision_source="owner paste")
     if deleted:
         values["deleted_at"] = T0 + timedelta(hours=1)
-    return conn.execute(findings.insert().values(**values)).inserted_primary_key[0]
+    finding_id = conn.execute(findings.insert().values(**values)).inserted_primary_key[0]
+    conn.execute(finding_options.insert(), [
+        {"finding_id": finding_id, "key": "a", "text": "root fix", "is_root": True,
+         "is_recommended": True, "created_at": T0, "updated_at": T0},
+        {"finding_id": finding_id, "key": "b", "text": "workaround", "is_root": False,
+         "is_recommended": False, "created_at": T0, "updated_at": T0},
+    ])
+    return finding_id
 
 
 def _seed_v170(engine) -> dict:
@@ -350,8 +364,9 @@ def _first_new_table() -> str:
 def test_two_bootstraps_started_together_upgrade_a_v170_ledger_once(two_engines, capsys):
     """Both bootstraps pass their existence checks and meet right before the
     first CREATE TABLE of the new schema, and again right before each reads
-    the cycles still to take over — so both try to import the same cycles.
-    The cycle row lock serialises them; the second finds the marker set."""
+    the cycles still to take over; the run checks the outcome only (one
+    import, quiet bootstraps after it). That both then try to take over the
+    same cycle is forced and observed by the next test."""
     first, _ = two_engines
     _downgrade_to_v170(first)
     seeded = _seed_v170(first)
@@ -363,6 +378,185 @@ def test_two_bootstraps_started_together_upgrade_a_v170_ledger_once(two_engines,
     errors = guarantees._bootstrap_concurrently(two_engines)
 
     assert errors == [None, None], errors
+    _assert_imported(first, seeded)
+    capsys.readouterr()
+    for eng in two_engines:
+        _assert_quiet_bootstraps(eng, capsys)
+
+
+# ── the triage tables v1.7.0 created ─────────────────────────────────────────
+
+# sqlite_master of a database bootstrapped and seeded by the released v1.7.0
+# (statements in creation order), frozen: unlike _downgrade_to_v170 it does
+# not follow the current schema. SQLite only.
+V170_TRIAGE_DDL = (
+    """CREATE TABLE triage_cycles (
+    id INTEGER NOT NULL,
+    project_id INTEGER NOT NULL,
+    code VARCHAR(100) NOT NULL,
+    topic VARCHAR(200) NOT NULL,
+    scope TEXT,
+    base_commit VARCHAR(64),
+    rubric_version SMALLINT DEFAULT 2 NOT NULL,
+    language VARCHAR(8) DEFAULT 'pl' NOT NULL,
+    artifact_url VARCHAR(500),
+    created_by VARCHAR(200) NOT NULL,
+    opened_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    closed_at DATETIME,
+    closed_source VARCHAR(200),
+    closed_notes TEXT,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    deleted_at DATETIME,
+    actor_type VARCHAR(16),
+    actor_client VARCHAR(64),
+    session_id VARCHAR(128),
+    source VARCHAR(16),
+    PRIMARY KEY (id),
+    FOREIGN KEY(project_id) REFERENCES projects (id)
+)""",
+    ("CREATE UNIQUE INDEX ix_triage_cycles_project_code_live ON triage_cycles (project_id, code) "
+     "WHERE deleted_at IS NULL"),
+    """CREATE TABLE findings (
+    id INTEGER NOT NULL,
+    cycle_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    fingerprint VARCHAR(500) NOT NULL,
+    fingerprint_norm VARCHAR(500) NOT NULL,
+    title VARCHAR(500) NOT NULL,
+    impact SMALLINT NOT NULL,
+    reachability VARCHAR(1) NOT NULL,
+    evidence SMALLINT NOT NULL,
+    fix_cost VARCHAR(1) NOT NULL,
+    origin VARCHAR(8) NOT NULL,
+    finding_type VARCHAR(16) NOT NULL,
+    suggested_decision VARCHAR(16),
+    suggested_opt VARCHAR(4),
+    suggested_note TEXT,
+    suggested_by VARCHAR(100),
+    suggested_at DATETIME,
+    "conflict" BOOLEAN DEFAULT 0 NOT NULL,
+    violation BOOLEAN DEFAULT 1 NOT NULL,
+    dispute BOOLEAN DEFAULT 0 NOT NULL,
+    open_design BOOLEAN DEFAULT 0 NOT NULL,
+    area VARCHAR(500),
+    reviewer VARCHAR(100) NOT NULL,
+    context TEXT,
+    class_rec VARCHAR(16) NOT NULL,
+    class_override VARCHAR(16),
+    class_reason TEXT,
+    decision VARCHAR(16),
+    decision_opt VARCHAR(4),
+    decision_note TEXT,
+    decided_at DATETIME,
+    decided_by VARCHAR(200),
+    decision_source VARCHAR(200),
+    decision_actor_type VARCHAR(16),
+    decision_actor_client VARCHAR(64),
+    decision_session_id VARCHAR(128),
+    decision_actor_source VARCHAR(16),
+    decision_text_origin TEXT,
+    item_id INTEGER,
+    first_seen_id INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    deleted_at DATETIME,
+    actor_type VARCHAR(16),
+    actor_client VARCHAR(64),
+    session_id VARCHAR(128),
+    source VARCHAR(16),
+    PRIMARY KEY (id),
+    FOREIGN KEY(cycle_id) REFERENCES triage_cycles (id),
+    FOREIGN KEY(item_id) REFERENCES items (id),
+    FOREIGN KEY(first_seen_id) REFERENCES findings (id)
+)""",
+    'CREATE INDEX ix_findings_cycle ON findings (cycle_id)',
+    ("CREATE UNIQUE INDEX ix_findings_cycle_seq_live ON findings (cycle_id, seq) "
+     "WHERE deleted_at IS NULL"),
+    'CREATE INDEX ix_findings_fingerprint_norm ON findings (fingerprint_norm)',
+    """CREATE TABLE finding_options (
+    id INTEGER NOT NULL,
+    finding_id INTEGER NOT NULL,
+    "key" VARCHAR(4) NOT NULL,
+    text TEXT NOT NULL,
+    why TEXT,
+    is_root BOOLEAN DEFAULT 0 NOT NULL,
+    is_recommended BOOLEAN DEFAULT 0 NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    deleted_at DATETIME,
+    actor_type VARCHAR(16),
+    actor_client VARCHAR(64),
+    session_id VARCHAR(128),
+    source VARCHAR(16),
+    PRIMARY KEY (id),
+    FOREIGN KEY(finding_id) REFERENCES findings (id)
+)""",
+    ('CREATE UNIQUE INDEX ix_finding_options_finding_key_live ON finding_options (finding_id, "key") '
+     "WHERE deleted_at IS NULL"),
+    """CREATE TABLE finding_reviewers (
+    id INTEGER NOT NULL,
+    finding_id INTEGER NOT NULL,
+    reviewer VARCHAR(50) NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    deleted_at DATETIME,
+    actor_type VARCHAR(16),
+    actor_client VARCHAR(64),
+    session_id VARCHAR(128),
+    source VARCHAR(16),
+    PRIMARY KEY (id),
+    FOREIGN KEY(finding_id) REFERENCES findings (id)
+)""",
+    ("CREATE UNIQUE INDEX ix_finding_reviewers_finding_reviewer_live ON finding_reviewers "
+     "(finding_id, reviewer) WHERE deleted_at IS NULL"),
+)
+# Dropped child first; the triage tables of a current bootstrap.
+_CURRENT_TRIAGE_TABLES = (*reversed(NEW_TABLES), "finding_reviewers", "finding_options",
+                          "findings", "triage_cycles")
+
+
+def _install_v170_triage_tables(engine) -> None:
+    """Replace the triage tables of a current SQLite bootstrap by the ones
+    v1.7.0 created (V170_TRIAGE_DDL); every other table stays current."""
+    with engine.begin() as conn:
+        for name in _CURRENT_TRIAGE_TABLES:
+            conn.execute(sa.text(f"DROP TABLE {name}"))
+        for statement in V170_TRIAGE_DDL:
+            conn.execute(sa.text(statement))
+
+
+def test_two_bootstraps_both_try_to_take_over_every_cycle_of_the_v170_tables(
+        two_engines, monkeypatch, capsys):
+    """§9 acceptance, two bootstraps started in parallel on the triage tables
+    v1.7.0 created: each is held right before its first takeover until the
+    other has read the same cycles still to take over, so both attempt every
+    cycle. The cycle row lock lets one import it; the other finds the marker
+    set and writes nothing."""
+    first, _ = two_engines
+    if first.dialect.name != "sqlite":
+        pytest.skip("V170_TRIAGE_DDL is the schema v1.7.0 created on SQLite")
+    _install_v170_triage_tables(first)
+    seeded = _seed_v170(first)
+    take_over = db._import_cycle_suggestions
+    both_read = threading.Barrier(2, timeout=15)
+    attempts: dict[int, list[int]] = {}
+    guard = threading.Lock()
+
+    def observed(conn, cycle_id):
+        with guard:
+            mine = attempts.setdefault(threading.get_ident(), [])
+            mine.append(cycle_id)
+        if len(mine) == 1:
+            both_read.wait()
+        return take_over(conn, cycle_id)
+
+    monkeypatch.setattr(db, "_import_cycle_suggestions", observed)
+    errors = guarantees._bootstrap_concurrently(two_engines)
+    monkeypatch.setattr(db, "_import_cycle_suggestions", take_over)
+
+    assert errors == [None, None], errors
+    pending = sorted(seeded["cycles"][name] for name in ("one", "two", "own", "none"))
+    assert sorted(attempts.values()) == [pending, pending]
     _assert_imported(first, seeded)
     capsys.readouterr()
     for eng in two_engines:

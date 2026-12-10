@@ -184,11 +184,16 @@ def test_a_changed_position_needs_a_reason_and_records_what_it_replaced(cycle):
     assert second.superseded_at is None
 
 
-def test_a_blank_reason_does_not_count_as_one(cycle):
+@pytest.mark.parametrize("blank", ["", " ", "\t", " \n "])
+def test_a_blank_reason_does_not_count_as_one(cycle, blank):
     eng, cycle_id = cycle
     suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "fix", "opt": "a"}})
-    with pytest.raises(ValueError, match="reason is required"):
-        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "reject", "reason": ""}})
+    with pytest.raises(ValueError, match="reason is required — the position changes"):
+        suggest_findings(eng, cycle_id, "Codex", {"K-1": {"dec": "reject", "reason": blank}})
+    with pytest.raises(ValueError, match="reason is required — the coordinator's first"):
+        suggest_findings(eng, cycle_id, COORDINATOR, {"K-2": {"dec": "note", "reason": blank}},
+                         role="coordinator")
+    assert len(_rows(eng, cycle_id, 1)) == 1 and _rows(eng, cycle_id, 2) == []
 
 
 def test_only_the_note_changing_is_a_revision_without_a_reason(cycle):
@@ -289,7 +294,7 @@ def test_the_coordinators_first_row_needs_a_reason_and_keeps_its_baseline(cycle)
     [row] = _rows(eng, cycle_id, 1)
     assert (row.role, row.decision, row.opt, row.revision) == ("coordinator", "fix", "b", 1)
     assert (row.was_decision, row.was_opt) == ("fix", "a")  # the baseline it replaced
-    assert len(_participants(eng, cycle_id)) == 1  # no new participant
+    assert len(_participants(eng, cycle_id)) == 1
 
 
 def test_the_coordinator_role_is_bound_to_the_coordinators_label(cycle):
@@ -327,7 +332,7 @@ def test_a_withdrawn_participant_keeps_its_rows_and_its_label_is_refused(cycle):
     out = withdraw_participant(eng, cycle_id, "Codex", "proposed against the wrong diff")
     assert out["participant"]["label"] == "Codex" and out["withdrawn_at"]
     assert _participants(eng, cycle_id)[-1] == ("counter", "Codex", True)
-    assert len(_rows(eng, cycle_id, 1)) == 1  # history stays
+    assert len(_rows(eng, cycle_id, 1)) == 1
 
     with pytest.raises(ValueError, match=r"'Codex' withdrew from triage cycle rev-1 on "
                                          r"\d{4}-\d{2}-\d{2} \(proposed against the wrong diff\)"):

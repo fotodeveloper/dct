@@ -32,6 +32,7 @@ from test_triage_page import (
     _decision_text,
     _export,
     _ledger_cycle,
+    _run_page,
     _shipped_page,
     _stored,
 )
@@ -135,16 +136,23 @@ def test_preview_must_be_true_or_false(value):
         build_triage_page(_export(), SKELETON, preview=value)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("lang", triage_strings.languages())
-def test_the_status_line_comes_from_the_table_of_the_cycles_language(lang):
-    """The block carries the cycle's language table; the shipped page shows
-    page.status_preview when the block says preview (checked in a browser
-    for the layout)."""
-    page = _shipped_page(_export(cycle={"language": lang}), preview=True)
-    status = _data(page)["strings"]["page.status_preview"]
-    assert status == strings(lang)["page.status_preview"] and status.strip()
-    assert "tx('page.status_preview')" in page
-    assert re.search(r"if \(PREVIEW\) \{[^}]*tx\('page\.status_preview'\)", page)
+@pytest.mark.parametrize("proposals", [False, True], ids=["alone", "with-proposals"])
+def test_the_status_line_says_preview_in_the_cycles_language(tmp_path, lang, proposals):
+    """K-42: the shipped page, run whole (test_triage_page._run_page), ends
+    its start-up with page.status_preview of the cycle's language in the
+    status element — also when the proposals' status line came first."""
+    over = {"participants": [{"id": 1, "label": "me", "role": "coordinator", "withdrawn": False},
+                             {"id": 2, "label": "Codex", "role": "counter", "withdrawn": False}]
+            } if proposals else {}
+    page = _shipped_page(_export(cycle={"language": lang}, **over), preview=True)
+    status = _run_page(page, "report(function () { return view(BY_ID.status); });", tmp_path)
+    assert status["text"] == strings(lang)["page.status_preview"] != ""
+    assert status["cls"] == "status preview"
+    real = _run_page(_shipped_page(_export(cycle={"language": lang}, **over)),
+                     "report(function () { return view(BY_ID.status); });", tmp_path)
+    assert real["text"] != status["text"] and "preview" not in real["cls"]
 
 
 def test_the_status_line_differs_per_language():
