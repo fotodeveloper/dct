@@ -391,6 +391,12 @@ def test_cut_off_and_summary_forms_never_count(command):
     ("git diff 1111111..2222222 -- src/app.py | cut -c1-80", "cut"),
     ("rg -n main src/app.py | head -n 3", "head"),
     ("tail -n 5 src/app.py", "tail"),
+    ("sed -n '1,400p' src/app.py | head", "head"),
+    ("cat src/app.py | cut -c1-20", "cut"),
+    ("nl -ba src/app.py | tail -n 5", "tail"),
+    ("git show HEAD:src/app.py | head", "head"),
+    ("git show HEAD -- src/app.py | head", "head"),
+    ("git -C /tmp/proj-a log -p -- src/app.py | head -n 20", "head"),
 ])
 def test_cutting_the_output_of_a_file_under_review_voids_it_even_when_fully_read(command, cut):
     app = diff_target("src/app.py", 30)
@@ -405,6 +411,7 @@ def test_cutting_the_output_of_a_file_under_review_voids_it_even_when_fully_read
     "git diff --stat 1111111..2222222 -- src/app.py",
     "git diff --stat 1111111..2222222 | head -n 20",
     "git log --oneline -- src/app.py | head -n 5",
+    "git show --stat HEAD -- src/app.py | head -n 5",
     "git diff 1111111..2222222 -- src/app.py | wc -l",
 ])
 def test_an_overview_that_prints_no_content_does_not_void(command):
@@ -450,24 +457,83 @@ def test_a_failed_parallel_read_stays_unread_while_its_neighbour_counts():
     assert row(result, "src/app.py")["missing"] == [[1, 400]]
 
 
-def test_one_output_proves_at_most_one_parallel_command():
+NOT_ASSIGNABLE = "not assignable"
+
+
+def test_an_output_longer_than_every_parallel_window_counts_for_none():
     doc = file_target("docs/guide.md", 60)
     result = verdict(codex_log(
         start("sed -n '1,30p' docs/guide.md"),
         start("sed -n '31,60p' docs/guide.md"),
         finish(list(doc.lines)),
         finish(["sed: docs/guide.md: Permission denied"], exit_code=1)), [doc])
-    assert row(result, "docs/guide.md", "file")["read"] == [[1, 30]]
+    assert row(result, "docs/guide.md", "file")["read"] == []
+    assert all(r.startswith(NOT_ASSIGNABLE) for r in reasons(result, "docs/guide.md", "file"))
+    assert result["proven"] is False
 
 
-def test_one_output_proves_at_most_one_command_when_the_log_ends_mid_group():
+def test_an_output_longer_than_every_window_counts_for_none_when_the_log_ends_mid_group():
     doc = file_target("docs/guide.md", 60)
     result = verdict(codex_log(
         start("sed -n '1,30p' docs/guide.md"),
         start("sed -n '31,60p' docs/guide.md"),
         finish(list(doc.lines)),
         start("sed -n '31,60p' docs/guide.md")), [doc])
-    assert row(result, "docs/guide.md", "file")["read"] == [[1, 30]]
+    assert row(result, "docs/guide.md", "file")["read"] == []
+
+
+def test_a_failed_window_is_not_credited_with_a_parallel_whole_diff():
+    app = diff_target("src/app.py", 800)
+    result = verdict(codex_log(
+        start(f"git diff {RANGE} -- src/app.py | sed -n '1,400p'"),
+        start(f"git diff {RANGE} -- src/app.py"),
+        finish(list(app.lines)),
+        finish(["fatal: bad revision"], exit_code=128),
+        sed_diff(app, 401, 800)), [app])
+    assert row(result, "src/app.py")["missing"] == [[1, 400]]
+    assert NOT_ASSIGNABLE in " ".join(reasons(result, "src/app.py"))
+
+
+def test_a_window_without_a_result_is_not_credited_with_a_later_floating_output():
+    app = diff_target("src/app.py", 800)
+    result = verdict(codex_log(
+        start(f"git diff {RANGE} -- src/app.py | sed -n '1,400p'"),
+        start(f"git diff {RANGE} -- src/app.py"),
+        finish(list(app.lines)),
+        sed_diff(app, 401, 800)), [app])
+    assert row(result, "src/app.py")["read"] == [[401, 800]]
+    assert row(result, "src/app.py")["missing"] == [[1, 400]]
+
+
+def test_a_window_beside_a_command_that_may_print_anything_is_not_assignable():
+    app = diff_target("src/app.py", 30)
+    result = verdict(codex_log(
+        start(f"git diff {RANGE} -- src/app.py | sed -n '1,30p'"),
+        start("python3 tools/dump.py"),
+        finish(["done"]),
+        finish(list(app.lines))), [app])
+    assert result["proven"] is False
+    assert reasons(result, "src/app.py")[0].startswith(NOT_ASSIGNABLE)
+
+
+def test_a_window_beside_a_line_count_or_another_window_counts():
+    app = diff_target("src/app.py", 30)
+    other = diff_target("src/other.py", 20)
+    result = verdict(codex_log(
+        start(f"set -o pipefail; git diff {RANGE} -- src/app.py | sed -n '1,30p'"),
+        start(f"git diff {RANGE} -- src/app.py | wc -l"),
+        start(f"git diff {RANGE} -- src/other.py | sed -n '1,20p'"),
+        finish(["30"]), finish(list(other.lines)), finish(list(app.lines))), [app, other])
+    assert result["proven"] is True, reasons(result, "src/app.py")
+
+
+def test_two_parallel_reads_of_the_same_window_are_not_assignable():
+    app = diff_target("src/app.py", 30)
+    result = verdict(codex_log(
+        start(f"git diff {RANGE} -- src/app.py | sed -n '1,30p'"),
+        start(f"git diff {RANGE} -- src/app.py | sed -n '1,30p'"),
+        finish(list(app.lines)), finish(list(app.lines))), [app])
+    assert result["proven"] is False
 
 
 def test_a_sequential_command_after_a_parallel_group_is_paired_again():
@@ -578,6 +644,22 @@ def test_unsupported_codex_jsonl_logs_are_refused(first_line):
         parse_log(json.dumps(first_line) + "\n", "x.jsonl")
 
 
+@pytest.mark.parametrize("tail", [
+    ["exec"],
+    ["exec", "/bin/zsh -lc 'git diff 1111111..2222222 -- src/app.py | sed -n 1,30p"],
+])
+def test_a_log_cut_inside_a_command_is_not_proven_and_names_the_place(tail):
+    app = diff_target("src/app.py", 30)
+    lines = codex_log(sed_diff(app, 1, 30)).split("\ncodex\n")[0].split("\n") + tail
+    where = f"review.log:{len(lines) - len(tail) + 1}"
+    result = verdict("\n".join(lines), [app])
+    assert row(result, "src/app.py")["covered"] is True
+    assert result["proven"] is False
+    assert result["incomplete"] == [where]
+    rendered = rc.render_table(result)
+    assert where in rendered and "RESULT: NOT PROVEN" in rendered
+
+
 def test_render_table_lists_every_file_and_the_reasons_for_the_uncovered():
     app = diff_target("src/app.py", 30)
     other = diff_target("src/other.py", 10)
@@ -679,6 +761,80 @@ def test_run_single_base_against_the_work_tree(repo, tmp_path):
     assert code == rc.EXIT_PROVEN
     payload = json.loads(text)
     assert payload["proven"] is True and payload["range"] == {"base": head, "head": None}
+
+
+def file_read_log(target: Target, wd: str) -> list[list[str]]:
+    return [run_cmd(f"sed -n '{first},{first + WINDOW_MAX_LINES - 1}p' {target.path}",
+                    window(target, first, first + WINDOW_MAX_LINES - 1), wd=wd)
+            for first in range(1, max(target.total, 1) + 1, WINDOW_MAX_LINES)]
+
+
+@pytest.mark.slow
+def test_an_untracked_file_in_the_work_tree_must_be_read_to_its_end(repo, tmp_path):
+    root, _base, head = repo
+    (root / "src" / "added.py").write_text("print('edited')\n")
+    (root / "src" / "new_module.py").write_text("".join(f"module {i}\n" for i in range(1, 451)))
+    (root / ".git" / "info" / "exclude").write_text("*.tmp\n")
+    (root / "scratch.tmp").write_text("ignored\n")
+    targets = rc.derive_targets(str(root), head)
+    assert [(t.path, t.kind) for t in targets] == [("src/added.py", "diff"),
+                                                   ("src/new_module.py", "file")]
+    module = targets[1]
+    assert module.lines == tuple(f"module {i}" for i in range(1, 451))
+
+    diff_only = tmp_path / "diff-only.log"
+    diff_only.write_text(full_read_log(targets[:1], head, str(root)))
+    code, text = rc.run(logs=[str(diff_only)], base=head, root=str(root))
+    assert code == rc.EXIT_NOT_PROVEN
+    assert "re-run the review for: src/new_module.py" in text
+
+    both = tmp_path / "both.log"
+    blocks = [run_cmd(f"git diff {head} -- src/added.py | sed -n '1,400p'",
+                      list(targets[0].lines), wd=str(root)), *file_read_log(module, str(root))]
+    both.write_text(codex_log(*blocks))
+    code, text = rc.run(logs=[str(both)], base=head, root=str(root))
+    assert code == rc.EXIT_PROVEN, text
+
+
+@pytest.mark.slow
+def test_untracked_files_narrow_with_files_and_never_join_a_committed_range(repo):
+    root, base, head = repo
+    (root / "src" / "new_module.py").write_text("x = 1\n")
+    (root / "notes.txt").write_text("draft\n")
+    (root / "icon.bin").write_bytes(b"\x89PNG\x00\x01")
+    make_git_repo(root / "vendored")
+    every = {t.path: t for t in rc.derive_targets(str(root), head)}
+    assert set(every) == {"icon.bin", "notes.txt", "src/new_module.py"}
+    assert every["icon.bin"].binary is True and every["icon.bin"].total == 0
+    narrowed = rc.derive_targets(str(root), head, files=["src/new_module.py"])
+    assert [(t.path, t.kind) for t in narrowed] == [("src/new_module.py", "file")]
+    by_dir = rc.derive_targets(str(root / "src"), head, files=["."])
+    assert [t.path for t in by_dir] == ["src/new_module.py"]
+    committed = {t.path for t in rc.derive_targets(str(root), base, head)}
+    assert "src/new_module.py" not in committed and "notes.txt" not in committed
+
+
+@pytest.mark.slow
+def test_a_symlink_in_files_names_the_link_not_its_target(tmp_path):
+    root = Path(make_git_repo(tmp_path / "proj-a"))
+    (root / "target.py").write_text("old target\n")
+    (root / "other.py").write_text("other\n")
+    (root / "link.py").symlink_to("target.py")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "base")
+    base = git(root, "rev-parse", "HEAD")
+    (root / "target.py").write_text("new target\n")
+    (root / "link.py").unlink()
+    (root / "link.py").symlink_to("other.py")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "head")
+    targets = rc.derive_targets(str(root), base, "HEAD", files=["link.py"])
+    assert [t.path for t in targets] == ["link.py"]
+    assert "+other.py" in targets[0].lines
+    through_a_linked_checkout = tmp_path / "checkout-link"
+    through_a_linked_checkout.symlink_to(root)
+    linked = rc.derive_targets(str(through_a_linked_checkout), base, "HEAD", files=["link.py"])
+    assert [t.path for t in linked] == ["link.py"]
 
 
 @pytest.mark.slow

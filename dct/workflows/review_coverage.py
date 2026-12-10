@@ -1,9 +1,10 @@
 """Review coverage: prove from a reviewer's log that every changed line was read (#1155).
 
 The coverage contract of a review: the reviewer reads the diff of every
-changed file to its end, in windows of at most WINDOW_MAX_LINES lines, and
-never cuts output. Only the log counts: a command quoted in the reviewer's
-prose or in its own coverage table is not a read. A window counts only when
+changed file (of an untracked file of the work tree: the file itself) to its
+end, in windows of at most WINDOW_MAX_LINES lines, and never cuts output.
+Only the log counts: a command quoted in the reviewer's prose or in its own
+coverage table is not a read. A window counts only when
 
   - an EXECUTED command printed it: an `exec` block of a `codex exec` stderr
     log, or a Bash / Read tool call of a Claude Code transcript (JSONL);
@@ -21,8 +22,11 @@ A target whose content a command cut (`head`, `tail`, `cut`) is not covered,
 however much of it was read: the contract forbids cutting output.
 
 Commands a Codex session runs in parallel print their results in completion
-order without naming the command: such an output is attributed by its
-content, each output to at most one command.
+order without naming the command: such an output counts for a window only
+when the window's command can have printed it and no other command of the
+group can (judged by what each prints: its windows' lines, at most its
+windows' size). Any other output is not assignable to a window: re-read it
+in a command of its own.
 
 Coverage proves what was read, not that it was understood.
 """
@@ -77,12 +81,15 @@ class Target:
 
 @dataclass(eq=False)
 class Output:
-    """What one executed command printed, as the log shows it."""
+    """What one executed command printed, as the log shows it. `candidates`:
+    the executions that can have printed it — one when the log pairs them,
+    the commands of its parallel group started before it otherwise."""
 
     exit_code: int
     lines: list[str]
     source: str
     position: int
+    candidates: list[Execution] = field(default_factory=list)
 
 
 @dataclass(eq=False)
@@ -90,7 +97,8 @@ class Execution:
     """One executed tool call — a shell `command` or a Read tool call
     (`read_tool`: path, offset, limit) — with the outputs that can be its
     own: one when the log pairs them, several for a command that ran in
-    parallel with others."""
+    parallel with others. Neither `command` nor `read_tool` is set when the
+    log holds no complete call (a log cut inside it)."""
 
     source: str
     position: int
@@ -98,6 +106,10 @@ class Execution:
     command: str | None = None
     read_tool: dict | None = None
     outputs: list[Output] = field(default_factory=list)
+
+    @property
+    def incomplete(self) -> bool:
+        return self.command is None and self.read_tool is None
 
 
 # ── log parsing ──────────────────────────────────────────────────────────────
@@ -214,7 +226,7 @@ def _attach(output: Output, waiting: list[Execution], floating: list[Output]) ->
     running; otherwise the output floats among the running commands until as
     many outputs as commands arrived (a closed parallel group)."""
     if len(waiting) == 1:
-        waiting.pop().outputs.append(output)
+        _pair(waiting.pop(), output)
         return
     if not waiting:
         return
@@ -223,7 +235,14 @@ def _attach(output: Output, waiting: list[Execution], floating: list[Output]) ->
         _close_group(waiting, floating)
 
 
+def _pair(execution: Execution, output: Output) -> None:
+    output.candidates = [execution]
+    execution.outputs.append(output)
+
+
 def _close_group(waiting: list[Execution], floating: list[Output]) -> None:
+    for output in floating:
+        output.candidates = [e for e in waiting if e.position < output.position]
     for execution in waiting:
         execution.outputs = [o for o in floating if o.position > execution.position]
     waiting.clear()
@@ -267,8 +286,7 @@ def _parse_claude(text: str, name: str) -> list[Execution]:
                 if block.get("is_error"):
                     match = _CLAUDE_EXIT_RE.match(body)
                     exit_code = int(match.group(1)) if match else 1
-                execution.outputs.append(
-                    Output(exit_code, body.split("\n"), f"{name}:{number}", number))
+                _pair(execution, Output(exit_code, body.split("\n"), f"{name}:{number}", number))
     return executions
 
 
@@ -631,9 +649,9 @@ def _reader(stage: _Stage) -> _Reader | None:
     return None
 
 
-def _git_diff_args(argv: list[str], cwd: str | None) -> tuple[str | None, list[str]] | None:
-    """(the directory git runs in, the arguments after `diff`) for a `git …
-    diff …` command, else None."""
+def _git_args(argv: list[str], cwd: str | None) -> tuple[str | None, str, list[str]] | None:
+    """(the directory git runs in, the subcommand, its arguments) of a `git
+    …` command, else None."""
     i, gitcwd = 1, cwd
     while i < len(argv):
         arg = argv[i]
@@ -645,9 +663,25 @@ def _git_diff_args(argv: list[str], cwd: str | None) -> tuple[str | None, list[s
             i += 1
         else:
             break
-    if i >= len(argv) or argv[i] != "diff":
+    if i >= len(argv):
         return None
-    return gitcwd, argv[i + 1:]
+    return gitcwd, argv[i], argv[i + 1:]
+
+
+def _git_prints_content(subcommand: str, args: list[str]) -> bool:
+    """Whether `git show` / `git log` prints file content or a diff (so that
+    cutting its output cuts the file) rather than only a summary."""
+    patch = any(a in ("-p", "-u", "--patch") or a.startswith("-L") for a in args)
+    summary = any(a.startswith(_DIFF_SUMMARIES) or a == "-s" for a in args)
+    if subcommand == "show":
+        return patch or not summary
+    return subcommand == "log" and patch
+
+
+def _revision_path(arg: str) -> str:
+    """The path of a `<revision>:<path>` argument (`HEAD:src/app.py`)."""
+    _revision, colon, path = arg.partition(":")
+    return path if colon and path and not arg.startswith(":(") else arg
 
 
 # ── targets and paths ────────────────────────────────────────────────────────
@@ -703,25 +737,86 @@ class _Attempt:
     voids: bool = False
 
 
-def _attempts(execution: Execution, index: _TargetIndex) -> list[_Attempt]:
+@dataclass
+class _Shape:
+    """What a command can print, which tells the commands of a parallel group
+    apart: at most `bound` non-blank lines (None: no bound known), each
+    `known` window's lines (attempt, first, last) whenever it succeeds, and
+    no file content at all unless `prints_content`."""
+
+    bound: int | None
+    known: list[tuple[_Attempt, int, int]]
+    prints_content: bool
+
+
+_ANY_OUTPUT = _Shape(None, [], True)
+# Single commands that print nothing; `set` / `export` without arguments
+# print every variable.
+_SILENT_COMMANDS = frozenset({"cd", "true", ":"})
+_SILENT_WITH_ARGUMENTS = frozenset({"set", "export"})
+# With these a command's output no longer follows from its pipelines in
+# order: a branch, a background job or a subshell may run instead.
+_BRANCHING_OPERATORS = frozenset({"||", "&", "(", ")"})
+_BRANCHING_WORDS = frozenset({"if", "elif", "while", "until", "case", "for", "select"})
+
+
+def _attempts(execution: Execution, index: _TargetIndex) -> tuple[list[_Attempt], _Shape]:
     if execution.read_tool is not None:
-        return _read_tool_attempts(execution, index)
+        return _read_tool_attempts(execution, index), _ANY_OUTPUT
     if not execution.command:
-        return []
+        return [], _ANY_OUTPUT
     try:
-        pipelines = _pipelines(_tokenize(execution.command))
+        tokens = _tokenize(execution.command)
     except ValueError:
-        return []
+        return [], _ANY_OUTPUT
+    pipelines = _pipelines(tokens)
     cwd = execution.workdir
     attempts: list[_Attempt] = []
+    bound: int | None = 0
+    known: list[tuple[_Attempt, int, int]] = []
+    prints_content = False
     for stages in pipelines:
-        first = stages[0].argv
-        if len(stages) == 1 and first and first[0] in ("cd", "pushd"):
-            target = first[1] if len(first) > 1 else "~"
+        argv = stages[0].argv
+        if len(stages) == 1 and argv and argv[0] in ("cd", "pushd"):
+            target = argv[1] if len(argv) > 1 else "~"
             cwd = None if target == "-" else _resolve(target, cwd)
+            if argv[0] == "pushd":
+                bound = None
             continue
-        attempts.extend(_pipeline_attempts(stages, cwd, index))
-    return attempts
+        found = _pipeline_attempts(stages, cwd, index)
+        attempts.extend(found)
+        most, content = _pipeline_output(stages)
+        bound = None if bound is None or most is None else bound + most
+        prints_content = prints_content or content
+        known += [(a, first, last) for a in found if a.reason is None
+                  for first, last in _printed_windows(a)]
+    branching = (any(t[0] == "op" and t[1] in _BRANCHING_OPERATORS for t in tokens)
+                 or any(s.name in _BRANCHING_WORDS for stages in pipelines for s in stages))
+    return attempts, (_ANY_OUTPUT if branching else _Shape(bound, known, prints_content))
+
+
+def _pipeline_output(stages: list[_Stage]) -> tuple[int | None, bool]:
+    """(the most non-blank lines the pipeline prints, None when unknown;
+    whether it can print file content)."""
+    last = stages[-1]
+    if len(stages) == 1 and (last.name in _SILENT_COMMANDS or (
+            last.name in _SILENT_WITH_ARGUMENTS and len(last.argv) > 1)):
+        return 0, False
+    if last.name == "wc":
+        files = [a for a in last.argv[1:] if not a.startswith("-")]
+        return max(1, len(files) + (len(files) > 1)), False
+    reader = _reader(last) if last.name in ("sed", "awk") else None
+    if reader is not None and all(end is not None for _first, end in reader.windows):
+        return sum(end - first + 1 for first, end in reader.windows), True
+    return None, True
+
+
+def _printed_windows(attempt: _Attempt) -> list[tuple[int, int]]:
+    """The windows of a read as the target's lines they print."""
+    total = attempt.target.total
+    spans = [(max(first, 1), total if last is None else min(last, total))
+             for first, last in attempt.windows]
+    return [(first, last) for first, last in spans if first <= last]
 
 
 def _read_tool_attempts(execution: Execution, index: _TargetIndex) -> list[_Attempt]:
@@ -748,8 +843,9 @@ def _pipeline_attempts(stages: list[_Stage], cwd: str | None,
     others: list[_Attempt] = []
     reason: str | None = None
     summary: str | None = None
-    if source.name == "git" and (diff := _git_diff_args(source.argv, cwd)) is not None:
-        gitcwd, args = diff
+    git = _git_args(source.argv, cwd) if source.name == "git" else None
+    if git is not None and git[1] == "diff":
+        gitcwd, _subcommand, args = git
         windows: list[Window] = [(1, None)]
         numbered = False
         if "--" in args:
@@ -778,6 +874,10 @@ def _pipeline_attempts(stages: list[_Stage], cwd: str | None,
                                        f"`{source.name}` reads the file, not its diff"))
     else:
         return _mentions(stages, cwd, index)
+    cut = next((s.name for s in stages[1:] if s.name in _CUT_TOOLS), None)
+    voids = cut is not None and summary is None
+    if voids:
+        others = [_Attempt(a.target, [], False, f"output cut by `{cut}`", True) for a in others]
     if not targets:
         return others
     window_stage = None
@@ -800,8 +900,6 @@ def _pipeline_attempts(stages: list[_Stage], cwd: str | None,
         if windows != [(1, None)] and reason is None:
             reason = "a window piped into another window"
         windows = window_stage.windows
-    cut = next((s.name for s in stages[1:] if s.name in _CUT_TOOLS), None)
-    voids = cut is not None and summary is None
     if voids:
         reason = f"output cut by `{cut}`"
     return [_Attempt(t, windows, numbered, reason, voids) for t in targets] + others
@@ -810,18 +908,26 @@ def _pipeline_attempts(stages: list[_Stage], cwd: str | None,
 def _mentions(stages: list[_Stage], cwd: str | None, index: _TargetIndex) -> list[_Attempt]:
     """A pipeline that is no read form but names a target: recorded so the
     report can show why it did not count, and whether it cut the target's
-    content (a content tool naming it, a cut tool at or after that stage)."""
+    content (a stage printing it — a content tool, `git show`, `git log -p`
+    — with a cut tool at or after that stage)."""
     found: list[_Attempt] = []
     for position, stage in enumerate(stages):
-        for arg in stage.argv[1:]:
+        args, argcwd, content = stage.argv[1:], cwd, stage.name in _CONTENT_TOOLS
+        git = _git_args(stage.argv, cwd) if stage.name == "git" else None
+        if git is not None:
+            argcwd, subcommand, args = git
+            content = _git_prints_content(subcommand, args)
+            if subcommand == "show":
+                args = [_revision_path(a) for a in args]
+        for arg in args:
             if arg.startswith("-"):
                 continue
-            path = _resolve(arg, cwd)
+            path = _resolve(arg, argcwd)
             target = index.match(path, "file") or index.match(path, "diff")
             if target is None or any(a.target is target for a in found):
                 continue
             cut = next((s.name for s in stages[position:] if s.name in _CUT_TOOLS), None)
-            if cut is not None and stage.name in _CONTENT_TOOLS:
+            if cut is not None and content:
                 found.append(_Attempt(target, [], False, f"output cut by `{cut}`", True))
             else:
                 found.append(_Attempt(target, [], False, f"`{stage.name}` is not a window read"))
@@ -923,9 +1029,29 @@ def _checks(attempt: _Attempt) -> list[_Check]:
     return checks
 
 
-def _prove(execution: Execution, checks: list[_Check], consumed: set[int]) -> None:
-    """Settle the open checks of one execution against its output(s). An
-    output that proved a window is `consumed`: it proves no other command."""
+_NOT_ASSIGNABLE = ("not assignable: an output of the commands run in parallel with it holds "
+                   "the window's lines, but it is not certainly this command's (another of "
+                   "them can have printed it, or it does not fit this command's windows); "
+                   "re-read the window in a command of its own")
+
+
+def _could_print(shape: _Shape, output: Output, shown) -> bool:
+    """Whether a command of this shape can have printed the successful
+    `output` that holds a window's lines."""
+    if not shape.prints_content:
+        return False
+    if shape.bound is not None and sum(1 for line in output.lines if line.strip()) > shape.bound:
+        return False
+    return all(_contains(shown(output, attempt.numbered), _expected(attempt.target, first, last))
+               for attempt, first, last in shape.known)
+
+
+def _prove(execution: Execution, checks: list[_Check], shapes: dict[int, _Shape]) -> None:
+    """Settle the open checks of one execution against its output. The
+    output the log pairs with it is its own. An output of its parallel group
+    counts only when this command can have printed it and no other command
+    of the group can (`shapes`: each execution's _Shape by id); a window
+    whose lines only an ambiguous output holds is not assignable."""
     open_checks = [c for c in checks if c.reason is None]
     if not open_checks:
         return
@@ -942,29 +1068,26 @@ def _prove(execution: Execution, checks: list[_Check], consumed: set[int]) -> No
             shown_cache[key] = _shown(output, numbered)
         return shown_cache[key]
 
-    if len(execution.outputs) == 1 and id(execution.outputs[0]) not in consumed:
-        output = execution.outputs[0]
+    paired = next((o for o in execution.outputs if o.candidates == [execution]), None)
+    if paired is not None:
         for check, lines in zip(open_checks, expected):
-            text = shown(output, check.attempt.numbered)
-            if output.exit_code != 0 or not _contains(text, lines):
-                check.reason = _failure(output, text, lines)
-        if any(check.reason is None for check in open_checks):
-            consumed.add(id(output))
+            text = shown(paired, check.attempt.numbered)
+            if paired.exit_code != 0 or not _contains(text, lines):
+                check.reason = _failure(paired, text, lines)
         return
-    best, best_hits = None, set()
-    for output in execution.outputs:
-        if output.exit_code != 0 or id(output) in consumed:
+    successful = [o for o in execution.outputs if o.exit_code == 0]
+    own = next((o for o in successful
+                if all(_could_print(shapes[id(c)], o, shown) == (c is execution)
+                       for c in o.candidates)), None)
+    for check, lines in zip(open_checks, expected):
+        numbered = check.attempt.numbered
+        if own is not None and _contains(shown(own, numbered), lines):
             continue
-        hits = {k for k, (check, lines) in enumerate(zip(open_checks, expected))
-                if _contains(shown(output, check.attempt.numbered), lines)}
-        if len(hits) > len(best_hits):
-            best, best_hits = output, hits
-    if best is not None:
-        consumed.add(id(best))
-    for k, check in enumerate(open_checks):
-        if k not in best_hits:
-            check.reason = ("no successful output of the commands run in parallel with it, "
-                            "not already claimed by another command, contains the window's lines")
+        if any(_contains(shown(o, numbered), lines) for o in successful):
+            check.reason = _NOT_ASSIGNABLE
+        else:
+            check.reason = ("no successful output of the commands run in parallel with it "
+                            "contains the window's lines")
 
 
 def _merge(ranges: list[tuple[int, int]]) -> list[list[int]]:
@@ -994,18 +1117,25 @@ def check_coverage(logs: Sequence[dict], targets: Sequence[Target]) -> dict:
     Returns {"proven", "window_max", "logs": [{name, format, commands}],
     "targets": [{path, kind, total, binary, read, missing, cut, covered,
     attempts: [{window, counted, reason, voids, source, command}]}],
-    "not_covered": [path]}. `read` / `missing` are merged [first, last] line
-    ranges; `cut` is true when a command cut the target's output, which
-    leaves it not covered however much was read; a target with 0 lines and
-    no cut is covered; `proven` needs at least one target, all covered.
-    Reads from several logs add up."""
+    "not_covered": [path], "incomplete": [source]}. `read` / `missing` are
+    merged [first, last] line ranges; `cut` is true when a command cut the
+    target's output, which leaves it not covered however much was read; a
+    target with 0 lines and no cut is covered. `incomplete` lists where a
+    log holds a call that is not complete (a log cut inside it): it counts
+    for nothing. `proven` needs at least one target, all covered, and no
+    incomplete call. Reads from several logs add up."""
     index = _TargetIndex(targets)
     per_target: dict[int, list[_Check]] = defaultdict(list)
+    incomplete: list[str] = []
     for log in logs:
-        consumed: set[int] = set()
-        for execution in log["executions"]:
-            checks = [c for a in _attempts(execution, index) for c in _checks(a)]
-            _prove(execution, checks, consumed)
+        analysed = [(execution, *_attempts(execution, index)) for execution in log["executions"]]
+        shapes = {id(execution): shape for execution, _found, shape in analysed}
+        for execution, found, _shape in analysed:
+            if execution.incomplete:
+                incomplete.append(execution.source)
+                continue
+            checks = [c for a in found for c in _checks(a)]
+            _prove(execution, checks, shapes)
             label = execution.command if execution.command is not None else (
                 f"Read {execution.read_tool['path']}")
             for check in checks:
@@ -1030,12 +1160,13 @@ def check_coverage(logs: Sequence[dict], targets: Sequence[Target]) -> dict:
         })
     not_covered = [row["path"] for row in rows if not row["covered"]]
     return {
-        "proven": bool(rows) and not not_covered,
+        "proven": bool(rows) and not not_covered and not incomplete,
         "window_max": WINDOW_MAX_LINES,
         "logs": [{"name": log["name"], "format": log["format"],
                   "commands": len(log["executions"])} for log in logs],
         "targets": rows,
         "not_covered": not_covered,
+        "incomplete": incomplete,
     }
 
 
@@ -1048,7 +1179,8 @@ def _ranges(ranges: list[list[int]]) -> str:
 
 def render_table(result: dict) -> str:
     """The per-file table the coverage contract requires (markdown), the
-    reasons reads of a NOT COVERED file did not count, and the verdict."""
+    reasons reads of a NOT COVERED file did not count, the incomplete calls
+    of the logs, and the verdict."""
     out = []
     span = result.get("range")
     if span:
@@ -1074,14 +1206,21 @@ def render_table(result: dict) -> str:
             window = f" lines {attempt['window'][0]}-{attempt['window'][1]}" if attempt["window"] else ""
             out.append(f"- `{path}`{window}, {attempt['source']}: {attempt['reason']} "
                        f"— `{attempt['command']}`")
+    incomplete = result["incomplete"]
+    if incomplete:
+        out += ["", ("Incomplete calls (no complete call at that place, e.g. a log cut "
+                     "inside it; they count for nothing):")]
+        out += [f"- {source}" for source in incomplete]
     out.append("")
     if result["proven"]:
         out.append("RESULT: PROVEN: every line of every file was read in the log.")
     elif not result["targets"]:
         out.append("RESULT: NOT PROVEN: no file to check.")
     else:
-        out.append("RESULT: NOT PROVEN: re-run the review for: "
-                   + ", ".join(result["not_covered"]))
+        problems = ([f"re-run the review for: {', '.join(result['not_covered'])}"]
+                    if result["not_covered"] else []) + (
+            [f"the log holds an incomplete call at {', '.join(incomplete)}"] if incomplete else [])
+        out.append("RESULT: NOT PROVEN: " + "; ".join(problems))
     out.append(NOTE)
     return "\n".join(out)
 
@@ -1099,10 +1238,13 @@ def derive_targets(root: str, base: str, head: str | None = None,
     tree when `head` is None), with the lines `git diff <base> [<head>] --
     <path>` prints — what a reviewer's per-file read shows. Renames are not
     paired (a per-path diff never pairs them): a renamed file is its deleted
-    old path and its added new path. `files` (relative to `root`, or
-    absolute) narrows the range; a file or directory in `files` with no
-    change in it is a CoverageInputError, as are an empty range, a revision
-    that is not one and any git failure."""
+    old path and its added new path. Against the work tree, each untracked
+    file git does not ignore is a "file" Target too (`git diff` cannot show
+    it), with the file's own lines; a binary one has none to read. `files`
+    (relative to `root`, or absolute) narrows the targets; a file or
+    directory in `files` with no change in it is a CoverageInputError, as
+    are an empty range, a revision that is not one, an untracked file that
+    cannot be read and any git failure."""
     for revision in (base, head):
         if revision is not None and (not revision or revision.startswith("-")):
             raise CoverageInputError(f"not a revision: {revision!r}")
@@ -1121,25 +1263,57 @@ def derive_targets(root: str, base: str, head: str | None = None,
             if len(fields) != 3:
                 raise CoverageInputError(f"unexpected `git diff --numstat` record {record!r}")
             changed.append((fields[2], fields[0] == "-"))
+        untracked: list[str] = []
+        if head is None:
+            _, listing = gitinfo.git_read(top, "ls-files", "--others", "--exclude-standard",
+                                          "-z", "--", *map(_literal, wanted))
+            # A trailing slash marks a nested repository, not a file of this one.
+            untracked = [p for p in listing.split("\0") if p and not p.endswith("/")]
+        paths = [c for c, _ in changed] + untracked
         for path in wanted:
-            if not any(c == path or c.startswith(path.rstrip("/") + "/") for c, _ in changed):
+            if not any(c == path or c.startswith(path.rstrip("/") + "/") for c in paths):
                 raise CoverageInputError(f"{path} has no change in {'..'.join(revisions)}")
-        if not changed:
+        if not paths:
             raise CoverageInputError(f"no changed file in {'..'.join(revisions)}")
         targets = []
         for path, binary in changed:
             _, text = gitinfo.git_read(top, "diff", *revisions, "--", _literal(path))
-            lines = text.split("\n")
-            if lines and lines[-1] == "":
-                lines.pop()
-            targets.append(Target(path, "diff", tuple(lines), binary))
-        return targets
+            targets.append(Target(path, "diff", _lines(text), binary))
+        return targets + [_untracked_target(top, path) for path in untracked]
     except gitinfo.CheckoutVerificationError as exc:
         raise CoverageInputError(str(exc)) from exc
 
 
+# git's own test for a binary file: a NUL byte among the first 8000 bytes.
+_BINARY_PROBE_BYTES = 8000
+
+
+def _untracked_target(top: str, path: str) -> Target:
+    try:
+        with open(os.path.join(top, path), "rb") as handle:
+            data = handle.read()
+    except OSError as exc:
+        raise CoverageInputError(f"cannot read the untracked file {path}: {exc}") from exc
+    if b"\0" in data[:_BINARY_PROBE_BYTES]:
+        return Target(path, "file", (), binary=True)
+    return Target(path, "file", _lines(data.decode("utf-8", errors="replace")))
+
+
+def _lines(text: str) -> tuple[str, ...]:
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return tuple(lines)
+
+
 def _repo_path(top: str, root: str, path: str) -> str:
-    absolute = os.path.realpath(os.path.join(root, path))
+    """`path` (relative to `root`, or absolute) as a path of the repository at
+    `top`. Only the directories are resolved: a symlink the path ends in is
+    the git entry named, never the file it points to."""
+    joined = os.path.join(root, path)
+    parent, name = os.path.split(joined.rstrip(os.sep) or os.sep)
+    absolute = (os.path.realpath(joined) if name in ("", ".", "..")
+                else os.path.join(os.path.realpath(parent), name))
     relative = os.path.relpath(absolute, top)
     if relative == ".." or relative.startswith(".." + os.sep):
         raise CoverageInputError(f"{path} is outside the repository {top}")
