@@ -160,8 +160,9 @@ expects fails the run and is printed as `UNEXPECTED SKIP`; locally a skip stays
 a skip. Every lane runs with `-rs`.
 
 An entry expected on one lane is covered by the other lane. An entry expected
-on every lane must name in `gap` where the test still runs: today that is the
-four macOS-only tests (the `xcrun` git shim, a case-insensitive file system),
-which no CI lane runs. A new skip therefore needs an entry in the same change,
+on every lane must name in `gap` where the test still runs: today those are
+the macOS-only tests (the `xcrun` git shim, a case-insensitive file system),
+which no CI lane runs, and the floor-lane sentinel, which runs only in
+`tests-sqlite-floor`. A new skip therefore needs an entry in the same change,
 and `tests/test_skip_policy.py` fails an entry whose file or reason no longer
 exists.

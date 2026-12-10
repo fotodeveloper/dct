@@ -1613,13 +1613,18 @@ preview of that check, never a substitute for it.
    --recurse-submodules=no <url> <commit>:refs/heads/<branch>
    <commit>:refs/tags/v<V>` — the approved URL itself and only the
    refspecs the destination still lacks, nothing git configuration would
-   add (K-126, K-134; the local `pre-push` and the remote's hooks run; `GIT_TERMINAL_PROMPT=0`, the caller's SSH / credential
+   add to what is sent (K-126, K-134; the local `pre-push` and the remote's hooks run; `GIT_TERMINAL_PROMPT=0`, the caller's SSH / credential
    variables kept) — and `git ls-remote <url>` again must show both; then
    `pushed` — recorded
    WITH what that address showed (`push_proof`: the consented target, the
-   commit its tag resolved to, its branch tip; K-115 G4). K-35: git does
-   not record a push by URL, so dct then refreshes the remote-tracking ref
-   of the pushed branch itself — set to the branch tip the destination
+   commit its tag resolved to, its branch tip; K-115 G4). K-35: dct
+   refreshes the remote-tracking ref of the pushed branch itself. Up to
+   git 2.55 git does not record a push by URL; since 2.56 it would update
+   the tracking refs of the one remote that pushes to that URL, without
+   the checks below, so the push runs with a second remote of the same
+   URL configured for that one command (`GIT_CONFIG_*` in its
+   environment, `_url_push_env`): the match is ambiguous and git leaves
+   the refs alone. The ref is — set to the branch tip the destination
    SHOWED in that read (the push proof's `branch_tip`; never the release
    SHA — the branch may have moved on), by ONE ref transaction
    (`gitinfo.git_update_ref_cas`: compare-and-swap, never forced past a
@@ -1745,7 +1750,8 @@ in the push, in its verification, in the `push_proof` and in every resume.
   → refused); addresses ADDED since receive nothing.
 - Consequences of pushing by URL: the `pre-push` hook receives the URL as
   the remote's name, and git does not move `refs/remotes/<remote>/<branch>`
-  — dct refreshes it after the verified push when the remote's fetch
+  (git 2.56 and later would; dct's one-command duplicate remote keeps it
+  from doing so, step 7) — dct refreshes it after the verified push when the remote's fetch
   configuration confirms the mapping (K-35, `details.tracking_ref`, step 7
   of [Order of effects](#order-of-effects-apply)); otherwise the next `git
   fetch` does.

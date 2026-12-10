@@ -7,7 +7,7 @@ where supported, hooks. A working MCP connection does not establish all three.
 
 ## Release availability
 
-DCT **1.6.0** includes the common CLI/MCP tools, Claude Code and Codex
+Since **1.6.0** DCT includes the common CLI/MCP tools, Claude Code and Codex
 integration installers, `dct integrate`, `dct doctor`, and packaged workflow
 skills for both clients. Native Codex hooks remain experimental and require
 the host capabilities and explicit trust described below.
@@ -35,7 +35,7 @@ MCP, skills, hooks and managed instructions.
 
 ### Shared reference and managed pointers
 
-DCT 1.6.0 installs `dct/assets/dct-reference.md` at the canonical
+Since 1.6.0 DCT installs `dct/assets/dct-reference.md` at the canonical
 `paths.config_dir() / "dct-reference.md"`: on POSIX this is normally
 `~/.config/dctools/dct-reference.md`, honoring `XDG_CONFIG_HOME`; Windows uses
 the existing platform directory policy. `DCT_CONFIG_PATH` selects the database
@@ -94,7 +94,7 @@ A nonempty `AGENTS.override.md` takes precedence over `AGENTS.md`; doctor
 reports this as an error. Merge needed override instructions manually before
 removing or emptying the override. Repair does not modify that user-owned file.
 
-The 14 packaged skills (`clog`, `commit`, `dct-import`, `dct-init`, `handoff`, `pickup`, `plan-resolve-uncertain`, `plan-status`, `release`, `track`, `track-list`, `track-resolve`, `track-update`, `triage`) are the shared workflow inventory in DCT 1.6.0.
+The 14 packaged skills (`clog`, `commit`, `dct-import`, `dct-init`, `handoff`, `pickup`, `plan-resolve-uncertain`, `plan-status`, `release`, `track`, `track-list`, `track-resolve`, `track-update`, `triage`) are the shared workflow inventory since DCT 1.6.0.
 Each contains its complete contract, with native `agents/openai.yaml` metadata.
 `dct-init`, `dct-import` and `plan-resolve-uncertain` are explicit-only. Both
 adapters derive their inventory from the canonical manifest; renderer and build
@@ -166,7 +166,7 @@ upgrades, model calls or network requests.
 
 ## Capability matrix
 
-This matrix describes DCT 1.6.0. **Established** is the existing
+This matrix describes DCT 1.6.0 and later. **Established** is the existing
 Claude integration; **packaged** denotes the shared Codex workflow inventory;
 **experimental** requires the stated native-host conditions; **generic** denotes
 manual protocol integration, without a claim of client-specific acceptance.

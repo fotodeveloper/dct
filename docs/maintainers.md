@@ -76,9 +76,11 @@ The release flow (stamp changelog → append section to changelog.md → version
 sync → `release: vX.Y.Z` commit → tag) is documented step by step in
 [docs/assistant-fallbacks.md](assistant-fallbacks.md#release-fallback); the
 `/release` skill automates it. Pushing a `v*` tag triggers
-`.github/workflows/publish.yml` (PyPI trusted publishing), whose test matrix
-must stay identical to `ci.yml`'s — a release gate weaker than the branch
-gate published 1.2.0 while CI was red on 3.11.
+`.github/workflows/publish.yml` (PyPI trusted publishing), whose lint job and
+Python test matrix must stay identical to `ci.yml`'s `lint` and `test` jobs —
+a narrower matrix published 1.2.0 while CI was red on 3.11. The PostgreSQL
+and SQLite floor lanes run in `ci.yml` only: wait for a green CI run on
+`main` before pushing the tag.
 
 ### Integration verification
 

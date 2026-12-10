@@ -4,7 +4,7 @@ Complete catalogue of the **80 MCP tools** the dct server exposes to MCP clients
 
 The dct MCP server is registered at **user scope** in the supported client configuration (Claude: `~/.claude.json`; Codex adapter: `$CODEX_HOME/config.toml`). Claude Code exposes tools as `mcp__dct__<name>`; other hosts control their namespaces and discovery. Most list/create tools accept an empty `project=""` and auto-detect the project from the session's working directory (longest-prefix match); pass `project=<slug>` to override.
 
-New tools become callable only after the client reconnects or the session restarts (the MCP server is a per-session subprocess). Run `dct server` in a shell to print the authoritative tool list at any time.
+New tools become callable only after the client reconnects or the session restarts (the MCP server is a per-session subprocess). The smoke command in the [README](../README.md#testing) prints the number of tools the server registers.
 
 **Response shapes** (see the server's own instructions for the full legend):
 
@@ -45,7 +45,7 @@ Project registration, rename, version, and changelog-location changes are **CLI-
 | `reopen_checkpoint` | Revert a checkpoint back to pending, typically from done; a reopened gate blocks closing the item again. |
 | `list_checkpoints` | List checkpoints for an item in sort order. |
 
-## Changelog (9)
+## Changelog (11)
 
 Entries carry the git `branch` / `worktree` they were written on (`branch_source`
 = `client` when the caller supplied them, `server` when the MCP server detected
@@ -231,7 +231,7 @@ again with the current client). All triage tools are deferred.
 `suggest_findings`, `withdraw_participant`, `verify_finding`,
 `set_dependencies`, `annotate_findings`, `decide_findings`,
 `decide_findings_from_text`, `accept_suggestions`, `close_triage`,
-`update_triage`, `export_triage`, `list_findings`) takes `cycle_id` (the global
+`update_triage`, `export_triage`) takes `cycle_id` (the global
 id) OR `cycle` (its code, unique only within a project, so it needs
 `project`); both or neither is an error, and a numeric code is never read as
 an id. An optional `project` on the cycle writes is the EXPECTED project: a
@@ -422,4 +422,4 @@ Write ops return a minimal ack, not the full record. `get_item` / `get_handoff` 
 
 ---
 
-**Total: 80 tools.** This list is generated from `dct/mcp/server.py`; if it drifts, `dct server` prints the live set.
+**Total: 80 tools.** The list is written by hand from `dct/mcp/server.py`; nothing generates it.

@@ -16,7 +16,7 @@ dct is a **cross-project tool** — every surface is user-scoped, not per-projec
 | Codex hooks | `$CODEX_HOME/hooks.json` | Native definitions calling the packaged Python bridge; explicit client trust is required |
 | dct reference | `paths.config_dir() / "dct-reference.md"` | Shared generated catalog; client instruction blocks name the resolved path; Claude retains its owned legacy alias |
 
-Register dct once per client and it is available across that client's sessions. Opening a new project directory needs zero integration setup. DCT 1.6.0 includes these shared-reference and Codex adapters; native Codex hooks remain experimental and require explicit client trust. See [client availability](integrations.md#release-availability).
+Register dct once per client and it is available across that client's sessions. Opening a new project directory needs zero integration setup. The shared-reference and Codex adapters ship since DCT 1.6.0; native Codex hooks remain experimental and require explicit client trust. See [client availability](integrations.md#release-availability).
 
 ## Module map
 
@@ -176,6 +176,10 @@ dct/workflows/triage_derive.py — [one impl] Derived values of a triage cycle
                            export without its decision data. The
                            coordinator's baseline is
                            rubric.baseline_position()
+dct/workflows/rubric.py  — [one impl] The rubric v2 class rule in Python (the
+                           port of the page's classify()), a finding's
+                           priority and baseline_position() — the
+                           coordinator's starting position on a card
 dct/workflows/triage_strings.py — The triage string table (#991, no DB):
                            loads and validates dct/assets/triage-strings.json
                            (same keys per language, no empty text, no
@@ -359,6 +363,12 @@ Full DDL lives in:
 - `migrations/014_triage_findings.sql`
 - `migrations/015_finding_reviewers.sql` (also `findings.decision_text_origin`, healed at runtime through `TRIAGE_LEDGER_COLUMNS`)
 - `migrations/016_plan_classification.sql` (classification provenance and revision token)
+
+The triage lanes schema of 1.8.0 has no SQL file: its tables
+(`triage_participants`, `finding_proposals`, `finding_verifications`,
+`finding_dependencies`) are created at bootstrap from the metadata in
+`dct/db.py`, and its new `findings` / `triage_cycles` columns are healed
+through `TRIAGE_LEDGER_COLUMNS`.
 
 At runtime, the engine creates every MISSING table with all its indexes (`_create_missing_tables` — race-safe against a concurrent bootstrap: a duplicate table / index / relation error rolls the attempt back, the whole schema of those tables is re-checked and finished, at most `SCHEMA_CREATE_ATTEMPTS` tries, any other error propagates; tables that already exist are left to the explicit blocks below — except the release-ledger and triage-ledger tables (`INDEX_HEALED_TABLES`, K-93 A2 / #909), whose missing required indexes every bootstrap completes, warning once instead of failing when existing rows violate a unique index) plus an idempotent `_apply_schema_updates()` that:
 - adds later columns in place (e.g. `item_checkpoints.kind` for gate checkpoints; new columns go through the duplicate-safe `_add_column_if_missing` — `ADD COLUMN IF NOT EXISTS` under a 5 s `lock_timeout` on PostgreSQL, a re-checked "duplicate column" error on SQLite),
