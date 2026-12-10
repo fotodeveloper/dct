@@ -1,6 +1,12 @@
 # Changelog
 
 
+## [1.8.1] - 2026-12-10
+
+### Fixed
+
+- Two dct processes that start together on a database from 1.7.0 no longer make one of them fail with "table … already exists" during the upgrade: the retry after a lost creation race is counted per table and covers each of its indexes, so the number of new tables no longer uses up the attempts (db)
+
 ## [1.8.0] - 2026-12-10
 
 ### Added
