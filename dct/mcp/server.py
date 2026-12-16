@@ -26,6 +26,8 @@ from dct.core.engine import bootstrap_engine, readonly_engine
 # ceiling everywhere — 200 chars INCLUDING the trailing ellipsis. CLEAR is the
 # one free-text clear sentinel ('__clear__', K-48).
 from dct.core.text import CLEAR, preview
+from dct.integrations.install_measurement import installation_middleware
+from dct.integrations.stats_consent import migration_notice_middleware
 
 _INSTRUCTIONS = (
         "Deterministic Context Tracker — cross-project work tracking.\n\n"
@@ -117,7 +119,8 @@ with contextlib.suppress(Exception):
     if _update_notice:
         _INSTRUCTIONS += f"\n\nUPDATE: {_update_notice}"
 
-mcp = MCPServer("dct", instructions=_INSTRUCTIONS)
+mcp = MCPServer("dct", instructions=_INSTRUCTIONS,
+                middleware=[migration_notice_middleware, installation_middleware()])
 
 # ── Frugal MCP deferral exemption (#241) ──────────────────────────────────────
 # Claude Code defers ALL MCP tools by default (ENABLE_TOOL_SEARCH unset), so even
@@ -3358,39 +3361,68 @@ def supersede_decision(old_decision_id: int, new_decision_id: int) -> dict:
 
 # ══ v0.2.0 — plan ingest ═════════════════════════════════════════════════════
 
+@mcp.tool(structured_output=False, annotations=ToolAnnotations(readOnlyHint=True))
+def preview_plan_file(
+    file_path: str,
+    project: str = "",
+    auto_resolve_uncertain: bool = True,
+) -> dict:
+    """Preview a plan import on the server without writing anchors, data or invoking a provider.
+
+    Args:
+        file_path: Absolute or CWD-relative markdown path resolved on the server.
+        project: Project slug. Empty = auto-detect from CWD.
+        auto_resolve_uncertain: True (default) previews configured enrichment;
+            False skips optional enrichment. Manual decisions stay protected.
+
+    Returns: dict with preview_digest, resolved file_path, project and plan identity,
+        kind, first-import flag, provider, anchor changes, plan_anchor_insert_line
+        (1-based, null if present), sections and checkpoints
+        with actions, retained row IDs and warnings. New parents use line references.
+        {"error": ...} on inaccessible file, database, project or invalid input.
+    """
+    from dct.core.plans.ingest import preview_file
+
+    try:
+        reader = _get_readonly_engine()
+        slug = _resolve_project(project, engine=reader)
+        return preview_file(reader, file_path, slug, auto_resolve_uncertain)
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 @mcp.tool(structured_output=False)
 def ingest_plan_file(
     file_path: str,
     project: str = "",
     auto_resolve_uncertain: bool = True,
+    preview_digest: str | None = None,
 ) -> dict:
-    """Ingest a markdown plan/spec/roadmap/ADR file into dct.
+    """Import an approved markdown file, writing missing anchors before the database upsert.
 
-    Runs the full pipeline: parse → ensure ULIDs → atomic write-back → DB
-    upsert. On first import reads `[x]` as `status='done'` (historical
-    truth, one-time). Subsequent re-ingests ignore MD checkbox state.
+    First import honors checked boxes. Subsequent scans preserve stored checkpoint state.
 
     Args:
         file_path: Absolute or CWD-relative path to the file.
         project: Project slug. Empty = auto-detect from CWD.
-        auto_resolve_uncertain: When True, uncertain sections go through
-            configured rules/command classification. Disabled/missing/failed
-            commands stay uncertain. False skips optional enrichment, never
-            enables a provider or overrides a manual decision.
+        auto_resolve_uncertain: True (default) uses configured rules or command
+            classification. False skips optional enrichment. Manual types persist.
+        preview_digest: Digest returned by preview_plan_file for the approved inputs.
+            Omit for legacy unguarded imports. Stale digests refuse before anchor writes.
 
     Returns: IngestReport dict {plan_id, plan_ulid, is_first_import,
         source_hash, sections_created, sections_updated, checkpoints_created,
         uncertain_resolved, uncertain_remaining, ulids_injected, warnings}.
+        {"error": ...} on stale approval, invalid input or import failure.
     """
-    from dct.core.plans.ingest import ingest_file as _ingest
+    from dct.core.plans.ingest import ingest_file
+
     try:
-        return _ingest(
-            _get_engine(), file_path,
-            project_slug=_resolve_project(project),
-            auto_resolve_uncertain=auto_resolve_uncertain,
-        )
-    except Exception as e:
-        return {"error": str(e)}
+        engine = _get_engine()
+        return ingest_file(engine, file_path, _resolve_project(project, engine=engine),
+                           auto_resolve_uncertain, preview_digest=preview_digest)
+    except Exception as exc:
+        return {"error": str(exc)}
 
 
 # ── Triage findings ledger (#909) ─────────────────────────────────────────────
@@ -3725,8 +3757,9 @@ def suggest_findings(
     note on a current row that is not stale → unchanged (an idempotent
     retry); the same position on a row a verification made stale → a new
     revision confirming it; a different dec / opt → a new revision, `reason`
-    required in the entry (also on the coordinator's first revision); only
-    the note differs → a new revision. The owner's decision is never
+    required. Compare the coordinator's first proposal with the card's
+    baseline. A note-only edit creates a revision without a change of
+    position. The owner's decision is never
     touched. One transaction under the cycle lock.
 
     Args:
@@ -3735,10 +3768,11 @@ def suggest_findings(
         suggestions: Non-empty JSON object keyed by "K-<n>" (or seq), each
             {dec, opt, note, reason} and no other key — dec (required) fix |
             verify | backlog | reject | note | discuss; opt an option key of
-            that finding ("" / omitted = none); note the proposed comment;
-            reason why the position changed (required when dec / opt differ
-            from the participant's current row, and on the coordinator's
-            first row; a blank or whitespace-only reason is none). Example:
+            that finding ("" / omitted = none). Put the card-specific
+            argument in note. Include a nonblank reason only when dec or
+            opt changes from the previous position (the baseline for the
+            first coordinator proposal). Omit reason for a first counter
+            proposal, confirmation or note-only edit. Example:
             {"K-1": {"dec": "fix", "opt": "a"},
             "K-2": {"dec": "backlog", "reason": "the verification lowered E"}}
         cycle_id: The cycle's global id (from open_triage); 0 = not given.
@@ -3757,7 +3791,7 @@ def suggest_findings(
         {"error": "..."} — nothing written — on an unknown key (in an entry
         or a K-n with no live finding), a K-n addressed twice, an invalid
         dec, an opt that is not an option of that finding, a changed
-        position (or the coordinator's first row) without a reason, an
+        position (including a departure from the baseline) without a reason, an
         empty / over-long `by`, an unknown role, role 'coordinator' under
         another label, a new counter under the coordinator's label, a
         withdrawn label, tool-call markup, or a missing / closed / other

@@ -34,7 +34,7 @@ short_description = "Import approved plans and historical tracking data"
 description = "[dct] Explicit import of approved markdown tracking files, plan anchors and historical changelog rows."
 explicit_only = true
 body = "workflows/dct-import.md"
-entry_tool = "ingest_plan_file / import_released_changelog"
+entry_tool = "preview_plan_file / ingest_plan_file / import_released_changelog"
 
 [[skills]]
 name = "dct-init"
@@ -71,7 +71,7 @@ entry_tool = "set_plan_section_type / resolve_uncertain_sections"
 [[skills]]
 name = "plan-status"
 short_description = "Inspect progress across indexed project plans"
-description = "[dct] Cross-plan progress dashboard — per-plan done/total checkpoints, uncertain sections, last scan. Use when: \"plan status\", \"plan progress\", \"how far along is the plan\", \"what’s left in the plans\", or the user asks about overall progress of planned work — in any language."
+description = "[dct] Show active plans, checkpoint progress and uncertain sections. Use when the user asks about plan status, progress or remaining work, including a plan overview at session start, during handoff or while planning the next steps."
 explicit_only = false
 body = "workflows/plan-status.md"
 entry_tool = "list_plans / get_plan"

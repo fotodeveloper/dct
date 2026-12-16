@@ -557,17 +557,17 @@ Typical patterns (file name heuristic):
 - **Changelog** (→ `add_changelog`):
   - `CHANGELOG.md`, `changelog.md`, `changelog_unreleased.md`
 
-##### Step 2: Classify each file by format
+##### Step 2: Choose one import path per file
 
-For each candidate, read the first ~60 lines and classify by content.
-The Pattern Catalog below lists 10 known formats. A file may match multiple
-(e.g. a plan with embedded checkboxes) — pick the dominant one, flag as
-composite in Step 4.
+Use the filename and content to distinguish plan structure, independent issues and changelog entries. A roadmap, sprint plan or backlog stays on the plan path even if it contains checkboxes or loose bullets. If a TODO or ideas file could represent either a plan or independent items, ask which it represents before preparing its preview.
 
-##### Step 3: Parse per-format
+##### Step 3: Prepare the preview without writes
 
-Apply the mapping rules from the Pattern Catalog. Build a draft table of
-proposed imports BEFORE any DB write.
+**Plan-like file.** Request `mcp__dct__preview_plan_file(file_path, project, auto_resolve_uncertain=false)` on the same server as the import. For proposed enrichment, preview again with `auto_resolve_uncertain=true` before approval. Preview reads the complete file and existing rows without writing anchors or running a provider. If the tool is missing, returns an error or cannot read the intended project, stop this file before approval.
+
+Show the returned project, resolved absolute path, title, kind, existing plan ID if present, first-import status and whether the file will be rewritten. Use the returned sections and checkpoints in source order. Explain structural updates with their previous values, manual types, retained rows, orphan skips, missing anchors with line numbers (including `plan_anchor_insert_line` after any YAML front matter), warnings and which classifications remain pending. A line reference denotes a new parent. Show the effective provider and the possible external command cost before asking permission. Never invent future identifiers or classification outcomes. Keep the exact `preview_digest` with that proposal.
+
+**Issue-like or changelog file.** Use the applicable Pattern Catalog mapping to preview the proposed rows, duplicates and ambiguities.
 
 ##### Step 4: Present review — decision interaction pipeline
 
@@ -577,7 +577,15 @@ First decision interaction:
   plus `"All detected files"`, `"Pick subset (I'll list)"`, `"Cancel"`.
 - On subset: follow-up multi-select decision interaction.
 
-For each selected file, ONE decision interaction with the proposed table inside
+For a selected plan-like file, collect approval for exactly one `ingest_plan_file` call. Use the complete Step 3 preview with its exact `preview_digest`. Size the presentation by displayed lines after wrapping, including headings and explanations. These plan-specific rules take precedence over the general dialog layout below.
+
+- Up to 15 displayed lines, put the entire preview inside the approval option.
+- From 16 through 75 displayed lines, use a first page and up to four Details pages of at most 15 displayed lines each. Make every page available before the decision. When a client needs a minimum number of options, use a separate reading step. Reading a page never approves the import.
+- Above 75 displayed lines, or if the whole preview cannot fit, provide the entire readable preview as a private local file outside the repository. Create a fresh file with owner-only access, include the project, path and digest, and give the owner the exact path or link. Ask for explicit approval of that digest only after the owner can read the entire file. If file delivery is unavailable, show the complete preview in successive reading steps before asking. Never approve from a summary or truncated content.
+
+Offer “Import this plan”, “Edit in my own editor”, “Skip this file” and “Cancel import”. For the edit choice, stop without writing and do not edit the file through the assistant. An agent edit may trigger the automatic import hook. Wait for the owner to finish editing outside the client, then repeat Step 3 and ask for fresh approval. Rebuild the entire preview whenever its contents, policy or digest change.
+
+For each selected issue-like or changelog file, ONE decision interaction with the proposed table inside
 it — the preview of "Import all as listed", on "Details" pages when longer
 than 15 lines (Rules: "The screen travels inside the dialog"):
 - question: "Proceed with <file>? (N entries, M ambiguous)"
@@ -591,15 +599,15 @@ than 15 lines (Rules: "The screen travels inside the dialog"):
 
 ##### Step 5: Execute
 
-Check existing items/history before importing to avoid a known duplicate. Imports are per operation, not a whole-file transaction; retain every acknowledged id and report partial completion. After an ambiguous write response inspect its result before retrying.
+For issue-like and changelog files, check existing items/history before importing to avoid a known duplicate. Imports are per operation, not a whole-file transaction; retain every acknowledged id and report partial completion. After an ambiguous write response inspect its result before retrying.
 
 **For plan-like files** (v0.2 pipeline):
-- Pass a real boolean: call `mcp__dct__ingest_plan_file(file_path, project, auto_resolve_uncertain=true)` only when the owner approved using the configured `rules` or `command` strategy for that import. For skipping resolution, an unapproved strategy, or a disabled/unavailable provider, call `mcp__dct__ingest_plan_file(file_path, project, auto_resolve_uncertain=false)`. Never pass a strategy name or prose as the boolean. Respect the configuration; do not force a Claude invocation. Show the configured command/provider and unknown cost where applicable before strategy consent.
+- Call `mcp__dct__ingest_plan_file` with separate top-level parameters: the approved absolute `file_path`, `project`, the same boolean `auto_resolve_uncertain` and the exact `preview_digest`. Use true only with approval for the configured strategy. If any input changes or approval is stale, show a fresh preview and obtain approval again. Never drop the digest to bypass a refusal.
 - The tool handles ULID injection, DB upsert, first-import `[x]` historical
   state, and optional LLM classification in one call.
 - This DOES modify the MD file by injecting `<!-- dct:plan/section/cp:<ULID> -->`
   HTML comments — this is intentional; the anchors are the stable cross-cut
-  between file and DB. Original text / ordering / code blocks are preserved.
+  between file and DB. A later database error can leave the source already anchored.
 
 For each confirmed issue-like or changelog entry (legacy v0.1 path):
 1. Items: `mcp__dct__create_item(...)` — **REMEMBER the returned `id`** per entry.
@@ -621,14 +629,15 @@ For each confirmed issue-like or changelog entry (legacy v0.1 path):
 
 ##### Step 6: Report
 
-Per-file summary: counts by type / priority / done-vs-open. End with
-"X items, Y checkpoints, Z changelog entries imported from N files".
+For a successful plan ingest, report the returned `plan_id`, `is_first_import`, `sections_created`, `sections_updated`, `checkpoints_created`, `ulids_injected`, classification counts and warnings. After a failure inspect the actual file and ledger for partial work before proposing a retry. Summarize confirmed issue-like items, their checkpoints and changelog entries separately.
 
 ---
 
 #### Pattern Catalog
 
-##### Format A — TODOS.md (checkbox flat list)
+Use these mappings only on files routed to the issue-like or changelog path in Step 2.
+
+##### Format A — Issue-like TODOs (checkbox flat list)
 
 ```markdown
 ## P1 — Blockers
@@ -646,28 +655,6 @@ Mapping:
 - Line after dash → `title` (strip bold markers, emoji, leading/trailing whitespace)
 - `item_type` defaults to `todo` unless entry text matches type triggers
   ("bug", "crash", "error" → issue; "add X" → feature; etc.)
-
-##### Format B — Narrative sprint / ROADMAP
-
-```markdown
-## Sprint 3 — January push
-
-Goal: ship the parser rewrite, close the 4 blocker bugs, validate perf.
-
-- Parser rewrite from scratch (new AST, incremental indexing)
-- Memory leak fix in watcher — blocking prod since Jan 4
-- Cross-platform CI matrix
-- Performance baseline vs v0.17
-```
-
-Mapping (**plan-as-parent** strategy):
-- Each `## Sprint N — <title>` or `## Sprint 0.5 — <title>` → ONE parent item:
-  `item_type="feature"`, `title="Sprint N — <title>"`, description includes the Goal line
-- Each bullet under the sprint → `add_checkpoint(parent_id, bullet_text)`
-- Completed sprint (all bullets done, or marked "Done"/"✅ Shipped"):
-  resolve parent + complete all checkpoints
-- Recognize multilingual section markers: `## Sprint`, `## Iteration`,
-  `## Faza`, `## Etap`
 
 ##### Format C — Custom issue format (ORCH-N, BUG-N)
 
@@ -696,19 +683,6 @@ tag can trip the similarity guard against a name that already exists (`orch` vs
 rolled back. Default to the suggested existing tag; when the new bucket is
 genuinely wanted, call `mcp__dct__add_tag(name=..., force=true)` once, then
 re-run the import batch.
-
-##### Format D — Plan-as-parent (1.5k+ line planning doc)
-
-Large planning documents (1.5k-2k+ lines) SHOULD NOT be flattened into
-hundreds of items. Instead:
-
-1. File → ONE parent item: `item_type="feature"`, title from file H1,
-   description = first prose section + link to file path.
-2. Each `##` section → `add_checkpoint(parent_id, section_title)`.
-3. Each checkbox WITHIN those sections → one more `add_checkpoint` (nested
-   via sort_order grouping, e.g. section 1 gets sort 10-19, section 2 gets 20-29).
-4. If file has >7 `##` sections, ask user via the supported decision interaction whether
-   they prefer "one parent per section" (multiple items) instead.
 
 ##### Format E — Keep-a-Changelog with [Unreleased]
 
@@ -753,7 +727,7 @@ Skip empty subsections gracefully — do not create placeholder items. If
 ALL subsections under [Unreleased] are empty, treat the file as "no
 unreleased content" and move on.
 
-##### Format H — FUTURE.md / IDEAS.md (prose or loose bullets)
+##### Format H — Independent ideas (prose or loose bullets)
 
 ```markdown
 ## Maybe someday
@@ -815,13 +789,7 @@ Polish, English, mixed — preserve as-is. Do not translate, do not strip
 language markers. Example: `"Parser crashes / Parser się wywala"` stays
 as the title unchanged.
 
-##### Composite files (plan + checkboxes + narrative)
-
-When a file clearly mixes formats, pick the dominant one and note the
-mixed nature in the user's review table ("composite: plan-as-parent with
-embedded checkboxes"). Usually "plan-as-parent" wins for 500+ line docs.
-
-##### Done-status recognition
+##### Done-status recognition for issue-like items
 
 A sub-task is DONE when ANY of these hold:
 - `[x]` or `[X]` prefix
@@ -831,7 +799,7 @@ A sub-task is DONE when ANY of these hold:
 
 ##### No sprint / no plan / no checkboxes
 
-If the file is pure prose without structure, offer to import as a single
+If an issue-like file is pure prose without structure, offer to import as a single
 `item_type="idea"` with the file content as description (truncated to
 ~1000 chars with link to full file path).
 
@@ -851,13 +819,13 @@ Use the current host's eligible consent UI when it exposes complete previews; ot
 - **Issue-like / changelog files → items / changelog path** — uses the Pattern
   Catalog above.
 - **Plan-like ingest DOES modify source files** — it injects HTML-comment
-  ULID anchors. Users should know this (show diff option if they're unsure).
+  ULID anchors. Preview their locations at Step 3.
   Other formats: NEVER modify source files.
 - **Provenance notes are mandatory for v0.1 items** — every legacy-path
   item gets `add_note("Imported from <file> on <date>")`. Plan-like entries
   have `plans.source_file` + `plans.imported_at` which serve the same role.
 - **Respect stale-file skip list** — do not even offer those to the user.
-- **One file, one format** — pick dominant; note composites for the user.
+- **One file, one path** — resolve an ambiguous route before previewing it.
 - **Changelog missing is OK** — skip gracefully, never error out.
 - **Ambiguities are NEVER silent** — always flag and ask.
 
@@ -1747,12 +1715,6 @@ No provider is silently enabled, and unresolved stays unresolved on unavailable 
 
 ### plan-status — Cross-plan Progress Dashboard
 
-#### When to invoke
-
-- User asks about progress across plans in the current project.
-- Session start / handoff — show high-level plan health alongside sprint review.
-- Before making planning decisions (pick a plan with most pending work, etc.).
-
 #### Workflow
 
 ##### Step 1: Resolve project
@@ -1771,26 +1733,32 @@ sub-dict and sections needing review.
 
 ##### Step 4: Render table
 
-```
-#   kind    status  progress  uncertain  last-scanned  title
-──  ──────  ──────  ────────  ─────────  ────────────  ─────────────────────
-12  plan    active  8/10      2          2026-04-17    Plans/roadmaps schema
-17  spec    active  3/3       0          2026-04-15    …
-23  adr     active  —         0          2026-04-10    ADR-001: Use ULIDs
-```
+Count the rows returned in Step 2 and label the count “Active plans”.
+Each row shows `id`, `kind`, `status` and `title` from `list_plans`. Use the
+matching `get_plan` response to calculate progress and uncertainty.
 
-`progress` format:
-- Plans with checkpoints: `done/active` (rejected excluded).
-- Plans with only sections and no checkpoints (specs, ADRs): show `—`.
+- `progress`: `progress.done/progress.active` (rejected checkpoints excluded
+  from the denominator). Show `—` when `progress.active` is zero.
+- `uncertain`: count entries in `sections` with `needs_llm_review=true`.
 
-`uncertain`: count of `plan_sections.needs_llm_review=TRUE`.
+Omit the last-scan time because neither response supplies it. `imported_at`
+records the first import. `updated_at` also changes for other edits.
+
+```
+Active plans: 3
+
+#   kind   status  progress  uncertain  title
+12  plan   active  8/10      2          Packaging work
+17  spec   active  3/3       0          Import format
+23  adr    active  —         0          Storage decision
+```
 
 ##### Step 5: Optional drill-down
 
 The table is the final text of the turn — a report with no decision attached,
 so no dialog follows it: text written before a dialog can land in the
 thinking block, which the user sees only as a one-line summary. End it with one line: "Name a plan to see its sections." When the
-user names one: `mcp__dct__get_plan(id)` full dump + structured section
+user names one: `mcp__dct__get_plan(plan_id=<integer primary key>)` full dump + structured section
 tree.
 
 #### Rules
@@ -1802,24 +1770,8 @@ tree.
 - Read-only — never modify plans / sections / checkpoints from this skill.
 - Respect `format="structured"` default — pretty-print only at the final
   rendering step, not in the MCP calls themselves.
-- When no plans exist, emit a one-liner (`"No plans registered in <project>"`)
+- When Step 2 returns no rows, emit a one-liner (`"No active plans in <project>"`)
   and stop — do not suggest creating one unprompted.
-
-#### Example dialog
-
-> User: "plan-status"
->
-> Assistant:
->   Project: dct (detected from CWD)
->   Plans: 3 active, 0 completed, 0 archived.
->
->   #   kind   status  progress  uncertain  last-scanned  title
->   ── ─────  ──────  ────────  ─────────  ────────────  ─────
->   12  plan   active  6/10      0          2026-04-17    v0.2.0 implementation
->   ...
->
->   Name a plan to see its sections.
-
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
@@ -1915,7 +1867,7 @@ Run `dct release plan --json`.
   the current client, then run release again." Do NOT fall back to the MCP tools:
   the ledger tools alone cannot verify the changelog file, the version
   files, the commit, the tag or the push.
-- Exit 1 → one plain sentence with its next step, then STOP; never retry
+- Exit 1 → briefly explain the refusal and the next step, then STOP; never retry
   from another directory. Project not found: "This folder isn't registered
   with dct yet. Register it with `dct project add <slug> .` (a short name
   of your choice), then run release again." A checkout that could not be
@@ -2250,7 +2202,7 @@ shown with no question after it is the final text of the turn.
 ##### A project released with its own tool
 
 dct's `prepare` / `apply` / `resume` refuse a new release of an `own`
-project before any write (`details.executor`). Say ONE sentence and STOP:
+project before any write (`details.executor`). Explain the handover briefly and STOP:
 "proj-a is released with its own tool, not by dct. Ready for it: #3, #4;
 waiting: #1, #2. Run that tool; it records the release in dct." (the ids
 from the plan's `entries.proven` and `entries.unproven`). Its tool follows
@@ -2294,10 +2246,10 @@ release cannot be finished here. `pending_consent.blocked` says why
 By `blocked.why`:
 
 - `other_checkout` (`pending_consent.checkout_root` is not this checkout)
-  → ONE sentence and STOP: "The release you approved earlier was started
+  → explain where to resume and STOP: "The release you approved earlier was started
   in <checkout_root> — run release again in that folder."
 - `branch_switched` (HEAD is on another branch than at the preview, or
-  detached where a branch was, or the reverse) → ONE sentence,
+  detached where a branch was, or the reverse) → explain the branch change, give
   `blocked.next_step` in plain words with the command it names exactly as
   written, and STOP. It is never a new preview on the switched branch: that would replace the
   release the owner approved and leave its commit behind. The owner takes
@@ -2506,7 +2458,8 @@ plan again from Step 0. By problem:
 
 ##### When a command refuses
 
-Every refusal is one plain sentence with a true next step; `details` only
+For every refusal, explain the cause and the next step in plain language. Use another
+short sentence when the release state or recovery action needs it. Show `details` only
 under "Technical details". Find its row in this order: first the four
 bullets below (in their order), then the table of preview and apply
 refusals, then the table of the release's own refusals. A bullet or a row
@@ -2516,8 +2469,8 @@ after the stamp); the first match wins — each table lists its most
 specific rows first. Nothing matches → the CLI's message in plain words,
 and stop.
 
-One rule for every sentence: every refusal of apply carries
-`details.made`; when `details.made` holds a commit, the sentence names it
+Every refusal of apply carries
+`details.made`; when `details.made` holds a commit, the explanation names it
 — "your changes are already committed as abc1234" (`made.work_commit`), or
 "#1, #2 were marked as done in abc1234" (only `made.attest_commit`) — and
 never says "nothing was changed"; the error text "commit made, release not
@@ -2594,7 +2547,7 @@ the other refusals of the list above):
 
 Preview and apply refusals, in plain words — one row per key:
 
-| refusal | say (one plain sentence) | then |
+| refusal | what to tell the owner | then |
 | --- | --- | --- |
 | `in_progress`, `conflicted` | "A merge is in progress — finish it (`git merge --continue`) or cancel it (`git merge --abort`), then run release again." (a rebase, cherry-pick or revert: its own `--continue` / `--abort`) | stop |
 | `intent_to_add` | "notes.txt is marked to be added, but git has no content for it yet. Commit it with commit, or unmark it (`git rm --cached notes.txt`), then run release again." | stop |
@@ -2619,10 +2572,10 @@ Preview and apply refusals, in plain words — one row per key:
 | `message_contract` | "Your commit-msg hook changed the first line of the commit (or its Changelog: line), so it is no longer the commit you approved. Nothing was committed. Commit the changes yourself with commit, then run release again." (the release commit's first line, "release: v0.2.0", must stay as dct writes it too — a hook that rewrites every first line has to leave dct's commits alone) | stop — a new screen would meet the same hook |
 
 Refusals of the release itself (the keys are the workflow's own,
-`dct/workflows/release/effects.py`); the one plain sentence comes from the
+`dct/workflows/release/effects.py`); the explanation comes from the
 middle column, the identifiers only under Technical details:
 
-| details | what it means — say it in one plain sentence | next action |
+| details | what it means to the owner | next action |
 | --- | --- | --- |
 | `details.process_groups`, `details.process_group` | a dct that was killed left processes running (`process_groups`, beside `lock` and `holder`; `[]` = it cannot be verified), or a version script could not be stopped (`process_group`) — the repository may still be written to | never loop and never clear it yourself: show the groups and the hint of `details.error`; the owner decides (ends those processes and clears the lock file as the message says); only then the same command once |
 | `details.lock` WITH `details.reason` | `lock: null` — the lock's identity cannot be determined: the project has no registered path (`reason: "no_path"`) or its path cannot be verified (`"unverifiable_path"`, with its `path`); dct never locks on a substitute key: "dct doesn't know where proj-a lives on this computer." | this is not a busy lock: the owner registers or corrects the path (`dct project rename <slug> --path <dir>`), or the command is run where the registered path exists; then the same command once |
@@ -2646,7 +2599,7 @@ middle column, the identifiers only under Technical details:
 | `details.git_error` WITH `details.push_target` | a failed push → the record stays `tagged` (the commit and the tag exist locally): "Release 0.2.0 is half-done: commit and tag made here, the push failed: <git error>." | fix the cause, then resume — it retries ONLY the push, to the approved URL |
 | `details.url` WITH `details.rewrite_rule` or `details.remote_name` (a `url` with only `git_error` = the remote could not be read — "The one automatic re-run" before the stamp, the Resume path after it) | git would not send the approved address `url` to the repository it names: an `insteadOf` / `pushInsteadOf` rule (`rewrite_rule`) would rewrite it, or the string is also the name of a git remote (`remote_name` — any config scope; a slash does not make it a path) — dct pushes only to the exact approved URL: "git would push to a different place than the one you approved." | the owner removes that rule (or points the remote at the final address); for a remote name BEFORE the stamp: writes the remote's push URL explicitly (`./name`, an absolute path or a real URL) or renames the colliding remote, then preview again; AFTER the stamp the consent keeps the approved string, so only renaming or removing the colliding remote works, then resume (or abandon) |
 | `details.foreign_staged` | after a commit dct made: the owner's own staged version of a file was preserved: "You have other staged changes in <file>." | the owner unstages or commits it, then resume (before the stamp: run release again) |
-| `details.git_error`, `details.hook`, `details.head`, `details.expected_parent`, `details.tree`, `details.expected_tree`, `details.changed`, `details.subject`, `details.unpublished_commit`, `details.pinned_ref`, `details.head_ref`, `details.signed` | the release commit (or the work or marking commit) was stopped and nothing was published — no ref moved: a hook refused it (`hook`, `git_error`), a hook changed the approved content (`changed`, `tree` ≠ `expected_tree`) or the message outside its contract (`subject`; `unpublished_commit` = an unreferenced object git removes), signing failed (`signed`), or HEAD moved / the branch was switched meanwhile (`head` ≠ `expected_parent`, `pinned_ref` ≠ `head_ref`) — or, refused by apply BEFORE the stamp (`git_error` alone, nothing released), git cannot name the commit identity. One sentence per cause, the one that is true: `hook` → "Your pre-commit hook stopped the release commit: <output>."; `changed` or `tree` ≠ `expected_tree` → "Your pre-commit hook changed the files of the release commit: <paths>."; `subject` → "Your commit-msg hook changed the first line of the release commit."; `signed` → "git couldn't sign the release commit: <its error>."; `head` ≠ `expected_parent` or `pinned_ref` ≠ `head_ref` → "Your branch moved (or you switched branches) while dct was committing, so it stopped."; `git_error` alone before the stamp → "git doesn't know who you are, so it can't make the commit." — each, with `made` set, adds "(your changes are already committed as abc1234)". `git_error` with `url` and none of `hook` / `rewrite_rule` / `remote_name` is not this row: the push destination could not be read ("The one automatic re-run") | show the hook output; the owner fixes the hook or puts the files back as approved (after a branch switch: switches back), then resume on the same candidate (a work or marking commit before the stamp: run release again) — no branch has to be moved back; signing: the owner fixes the signing setup (the key, or `commit.gpgsign`), then resume (before the stamp: run release again); the identity: the owner sets `user.name` / `user.email`, then run release again |
+| `details.git_error`, `details.hook`, `details.head`, `details.expected_parent`, `details.tree`, `details.expected_tree`, `details.changed`, `details.subject`, `details.unpublished_commit`, `details.pinned_ref`, `details.head_ref`, `details.signed` | the release commit (or the work or marking commit) was stopped and nothing was published — no ref moved: a hook refused it (`hook`, `git_error`), a hook changed the approved content (`changed`, `tree` ≠ `expected_tree`) or the message outside its contract (`subject`; `unpublished_commit` = an unreferenced object git removes), signing failed (`signed`), or HEAD moved / the branch was switched meanwhile (`head` ≠ `expected_parent`, `pinned_ref` ≠ `head_ref`) — or, refused by apply BEFORE the stamp (`git_error` alone, nothing released), git cannot name the commit identity. Report the cause supported by the result: `hook` → "Your pre-commit hook stopped the release commit: <output>."; `changed` or `tree` ≠ `expected_tree` → "Your pre-commit hook changed the files of the release commit: <paths>."; `subject` → "Your commit-msg hook changed the first line of the release commit."; `signed` → "git couldn't sign the release commit: <its error>."; `head` ≠ `expected_parent` or `pinned_ref` ≠ `head_ref` → "Your branch moved (or you switched branches) while dct was committing, so it stopped."; `git_error` alone before the stamp → "git doesn't know who you are, so it can't make the commit." — each, with `made` set, adds "(your changes are already committed as abc1234)". `git_error` with `url` and none of `hook` / `rewrite_rule` / `remote_name` is not this row: the push destination could not be read ("The one automatic re-run") | show the hook output; the owner fixes the hook or puts the files back as approved (after a branch switch: switches back), then resume on the same candidate (a work or marking commit before the stamp: run release again) — no branch has to be moved back; signing: the owner fixes the signing setup (the key, or `commit.gpgsign`), then resume (before the stamp: run release again); the identity: the owner sets `user.name` / `user.email`, then run release again |
 | `details.index_lock` | before the stamp (apply): another git process holds `index.lock` (never removed by dct) — refused, nothing stamped or recorded, so `dct release resume` only warns "nothing to resume": "Another git command is running." | stop with the sentence; the same `dct release apply` again only when the owner says the other git command has ended ("run release again" → the Finish question when a commit was made, else a new preview) — never on your own |
 | `details.index_lock` | after the stamp (the commit step of apply or resume): another git process holds `index.lock` (never removed by dct) — the record stays as it is: "Another git command is running — release 0.2.0 is half-done. When it has finished, say 'finish the release'." | stop with the sentence; when the owner says it has finished, `dct release resume` once (it continues the recorded release) |
 | `details.remote_tags` | the push destination already has a tag of V. BEFORE the stamp (apply's check before any write; no `release` record, nothing released): "v0.2.0 already exists on origin." — with `made` set, add "(your changes are already committed as abc1234)". AFTER the stamp (the push step of apply or resume; the refusal carries the `release` record — V is stamped and tagged here): "Release 0.2.0 is half-done: origin already has v0.2.0 at another commit." | before the stamp: the owner picks another version → `dct release prepare --preview --version <V2>` with every earlier flag ("Previewing again after a commit was made" when one was) and the screen again; or the owner sorts out the remote's tag, then run release again. After the stamp: never another version (V is taken) — the owner sorts out the remote's tag; when the owner says it is done, `dct release resume` |
@@ -2903,7 +2856,7 @@ Use the current host's eligible consent UI when it exposes complete previews; ot
   ("run release again").
 - `dct release abandon` only with the owner's reason and explicit
   confirmation.
-- Every refusal is one plain sentence with a true next step; identifiers
+- For every refusal, explain the cause and the next step in plain language. Put identifiers
   only on the final "Technical details" line.
 
 ## `/track` fallback
@@ -3727,13 +3680,22 @@ note; the coordinator reading the counter's note against the code. A side
 gives way only by naming the evidence that convinced it:
 
 - the counter-model re-submits under its own label through **prefill** steps
-  1 and 2, the entry carrying `reason`;
+  1 and 2 when revising a proposal or confirming a stale one;
 - the coordinator revises its own position (its default is the baseline the
   class gives) with `mcp__dct__suggest_findings(by=<the cycle's created_by>,
   role="coordinator", suggestions=<{"K-n": {dec, opt, note, reason}}>,
   cycle_id=<id>)` or `dct triage suggest <code> --project <slug> --from-file
-  <file> --by <the coordinator label> --role coordinator`. `reason` is
-  required whenever a position changes.
+  <file> --by <the coordinator label> --role coordinator`.
+
+A position is the pair (`dec`, `opt`). Compare the coordinator’s first
+proposal against the card’s `baseline`, and later proposals against that
+voice’s previous position. A counter’s first proposal has no prior position.
+Put card-specific evidence in `note`. Supply `reason` only for a change of
+decision or variant, naming the evidence that changed the choice. Omit
+`reason` when both `dec` and `opt` stay the same, including when clarifying
+a note or confirming after verification. Never fill it with a generic
+statement that the code was checked. If nothing changed and the proposal
+is current, leave it in place.
 
 Then record what remains with the coordinator's annotations:
 `mcp__dct__annotate_findings(annotations=<{"K-n": {difference, exchange}}>,
@@ -3894,8 +3856,10 @@ a new label.
    `mcp__dct__suggest_findings(by=<proposer>, suggestions=<the map>,
    cycle_id=<id>)`. Each label is one voice with its own revisions: another
    label never overwrites it, the same label re-submitting replaces its own
-   current position. A changed position needs `reason`; an identical
-   resubmission comes back in `unchanged`. Refused: a counter under the
+   current position. Follow the position rule in **One exchange round**:
+   `note` explains the choice, `reason` explains a changed decision or
+   variant. Omit `reason` on a first counter proposal and note-only edits.
+   An identical current resubmission comes back in `unchanged`. Refused: a counter under the
    coordinator's label, a withdrawn label. Proposals never touch a decision.
 3. Called from **prepare** (the counter-model's answers, a re-submission of
    the exchange round), prefill ends here: return to the prepare step that

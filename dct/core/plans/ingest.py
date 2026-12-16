@@ -17,14 +17,20 @@ Deliberately keeps no global state — all intermediate maps are local.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
-import re
-from dataclasses import dataclass, field
+import stat
+import sys
+import tempfile
+from bisect import bisect_left
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field
+from itertools import count
 from pathlib import Path
 
 import sqlalchemy as sa
 
-from dct.config import load_config
+from dct.config import ClassificationConfig, load_config
 from dct.core.ids import new_ulid
 from dct.core.plans import classify as classify_mod
 from dct.core.plans.classification import (
@@ -44,8 +50,15 @@ from dct.core.plans.crud import (
     set_plan_imported,
     update_plan,
     update_plan_section,
+    validate_checkpoint_text,
+    validate_plan_identity,
 )
-from dct.core.plans.parser import ParseResult, parse_plan, slugify
+from dct.core.plans.parser import (
+    RE_CHECKBOX,
+    ParseResult,
+    parse_plan,
+    slugify,
+)
 from dct.core.projects import resolve_project_id
 from dct.db import plan_checkpoints, plan_sections, plans, row_to_dict
 
@@ -82,23 +95,20 @@ class IngestReport:
 
 # ── ULID + parent fill ────────────────────────────────────────────────────────
 
-def ensure_ulids_and_parents(result: ParseResult) -> bool:
-    """Generate missing ULIDs on result in-place; fill missing parents via nesting.
-
-    Returns True iff any ULID was newly generated (caller must write-back).
-    """
+def ensure_ulids_and_parents(result: ParseResult, *, mint=None) -> bool:
+    """The preview supplies placeholders so parent links follow the same rules as import."""
+    if mint is None:
+        mint = new_ulid
     changed = False
     if result.plan_ulid is None:
-        result.plan_ulid = new_ulid()
+        result.plan_ulid = mint()
         changed = True
 
-    # Section ULIDs first, so parent lookups resolve.
     for s in result.sections:
         if s.ulid is None:
-            s.ulid = new_ulid()
+            s.ulid = mint()
             changed = True
 
-    # Parent lookups via depth-stack walk in file order.
     stack: list[tuple[int, str]] = []  # (depth, ulid)
     for s in result.sections:
         while stack and stack[-1][0] >= s.depth:
@@ -108,11 +118,10 @@ def ensure_ulids_and_parents(result: ParseResult) -> bool:
             changed = True
         stack.append((s.depth, s.ulid))  # type: ignore[arg-type]
 
-    # Checkpoint ULIDs + parent section ULID from the nearest preceding heading.
     sections_in_order = sorted(result.sections, key=lambda s: s.heading_line)
     for cp in result.checkpoints:
         if cp.ulid is None:
-            cp.ulid = new_ulid()
+            cp.ulid = mint()
             changed = True
         if cp.parent_section_ulid is None:
             preceding = [s for s in sections_in_order if 0 < s.heading_line < cp.checkbox_line]
@@ -125,72 +134,138 @@ def ensure_ulids_and_parents(result: ParseResult) -> bool:
 
 # ── Write-back ────────────────────────────────────────────────────────────────
 
-CHECKBOX_PATTERN = re.compile(r"^(?P<prefix>\s*-\s+\[[ xX]\]\s+)(?P<rest>.*)$")
-
-
 def write_back_anchors(content: str, result: ParseResult) -> str:
-    """Return `content` augmented with missing ULID HTML anchors.
-
-    Inserts at these points:
-    - Plan anchor at top of file if `result.plan_anchor_line is None`.
-    - Section anchor on line AFTER heading_line when `anchor_line is None`.
-    - Checkpoint anchor inline (between `[ ]` marker and text) on each checkbox
-      line missing an existing cp anchor.
-
-    Idempotent: lines that already carry the anchor are left untouched.
-    Preserves trailing newline if the source had one.
-    """
-    ends_with_newline = content.endswith("\n")
+    """Only insert anchors and their separators, even for mixed line endings."""
+    bom = "\ufeff" if content.startswith("\ufeff") else ""
+    content = content.removeprefix(bom)
     lines = content.splitlines()
+    endings = [raw[len(line):] for line, raw in zip(lines, content.splitlines(keepends=True), strict=True)]
 
-    # --- Checkpoint anchors: replace lines in-place (no line count change). ---
+    # splitlines also recognizes Unicode separators that Markdown treats as text.
+    standard = [i for i, end in enumerate(endings) if end in ("\r", "\n", "\r\n")]
+
+    def separator_at(idx):
+        if not standard:
+            return "\n"
+        pos = bisect_left(standard, idx)
+        nearby = standard[max(0, pos - 1):pos + 1]
+        return endings[min(nearby, key=lambda i: abs(i - idx))]
+
     for cp in result.checkpoints:
-        if cp.ulid is None or cp.checkbox_line <= 0 or cp.checkbox_line > len(lines):
+        if cp.ulid is None or not 1 <= cp.checkbox_line <= len(lines):
             continue
         idx = cp.checkbox_line - 1
         original = lines[idx]
-        if "<!-- dct:cp:" in original:
-            continue  # already has an anchor
-        m = CHECKBOX_PATTERN.match(original)
-        if not m:
+        match = RE_CHECKBOX.match(original)
+        if not match or cp.has_anchor:
             continue
-        parent_part = f" parent={cp.parent_section_ulid}" if cp.parent_section_ulid else ""
-        lines[idx] = (
-            f"{m.group('prefix')}<!-- dct:cp:{cp.ulid}{parent_part} --> "
-            f"{m.group('rest').lstrip()}"
-        )
+        parent = f" parent={cp.parent_section_ulid}" if cp.parent_section_ulid else ""
+        pos = match.start("rest")
+        lines[idx] = original[:pos] + f"<!-- dct:cp:{cp.ulid}{parent} --> " + original[pos:]
 
-    # --- Section anchors: INSERT new line after heading_line (descending, so
-    #     earlier insertions don't shift later line numbers). Collect first.
-    insertions: list[tuple[int, str]] = []  # (insert_at_0based, line)
-    for s in result.sections:
-        if s.ulid is None or s.anchor_line is not None:
+    for section in result.sections:
+        if section.ulid is None or section.anchor_line is not None:
             continue
-        parent_part = f" parent={s.parent_ulid}" if s.parent_ulid else ""
-        line = f"<!-- dct:section:{s.ulid}{parent_part} -->"
-        # heading_line is 1-based → insert AFTER it → 0-based index = heading_line
-        insertions.append((s.heading_line, line))
+        idx = section.heading_line - 1
+        parent = f" parent={section.parent_ulid}" if section.parent_ulid else ""
+        separator = separator_at(idx)
+        lines[idx] += separator + f"<!-- dct:section:{section.ulid}{parent} -->"
 
-    # --- Plan anchor at top of file if missing. ---
+    rendered = [line + end for line, end in zip(lines, endings, strict=True)]
     if result.plan_anchor_line is None and result.plan_ulid:
-        insertions.append((0, f"<!-- dct:plan:{result.plan_ulid} -->"))
+        at = result.front_matter_end
+        anchor = f"<!-- dct:plan:{result.plan_ulid} -->"
+        if at and not endings[at - 1]:
+            rendered.append(separator_at(at - 1) + anchor)
+        else:
+            rendered.insert(at, anchor + (separator_at(max(0, at - 1)) if endings else ""))
+    return bom + "".join(rendered)
 
-    # Apply insertions in DESCENDING order of target position.
-    insertions.sort(key=lambda x: x[0], reverse=True)
-    for at_idx, new_line in insertions:
-        lines.insert(at_idx, new_line)
 
-    output = "\n".join(lines)
-    if ends_with_newline and not output.endswith("\n"):
-        output += "\n"
-    return output
+def _has_extended_acl(path: Path) -> bool:
+    if sys.platform == "darwin":
+        import ctypes
+        import errno
+
+        # Darwin does not expose file ACLs via listxattr. sys/acl.h defines
+        # ACL_TYPE_EXTENDED as 0x100. ENOENT on an existing file means no ACL.
+        lib = ctypes.CDLL(None, use_errno=True)
+        lib.acl_get_file.restype = ctypes.c_void_p
+        acl = lib.acl_get_file(os.fsencode(path), 0x100)
+        if acl:
+            lib.acl_free(ctypes.c_void_p(acl))
+            return True
+        if ctypes.get_errno() == errno.ENOENT and path.is_file():
+            return False
+        raise OSError("Cannot verify the plan ACL")
+    if not sys.platform.startswith("linux") or not hasattr(os, "listxattr"):
+        raise OSError("Cannot verify the plan ACL on this platform")
+    return any("acl" in name.lower() for name in os.listxattr(path))
+
+
+def _windows_access(path: Path) -> bytes:
+    import ctypes
+    from ctypes import wintypes
+
+    # Compare owner, primary group and DACL before putting content into a file
+    # that may have inherited different permissions from its directory.
+    security = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
+    security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
+                         wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    security.restype = wintypes.BOOL
+    size = wintypes.DWORD()
+    flags = 0x01 | 0x02 | 0x04
+    security(str(path), flags, None, 0, ctypes.byref(size))
+    if not size.value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    buf = ctypes.create_string_buffer(size.value)
+    if not security(str(path), flags, buf, len(buf), ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return buf.raw[:size.value]
+
+
+def _check_anchor_target(path: Path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Cannot replace a non-regular plan")
+    if info.st_nlink > 1:
+        raise ValueError("Cannot replace a plan with multiple hard links. Use a separate copy.")
+    if os.name == "posix":
+        if _has_extended_acl(path):
+            raise PermissionError("Cannot guarantee preservation of an extended plan ACL")
+        if info.st_uid != os.geteuid() or info.st_mode & (stat.S_ISUID | stat.S_ISGID):
+            raise PermissionError("Cannot safely preserve the plan owner or special permissions")
+    return info
 
 
 def write_file_atomic(path: Path, content: str) -> None:
-    """Atomic write: temp file in same dir, then os.replace."""
-    tmp = path.with_suffix(path.suffix + ".dct-tmp")
-    tmp.write_text(content, encoding="utf-8")
-    os.replace(tmp, path)
+    original = _check_anchor_target(path)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".dct-plan-")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            if os.name == "posix":
+                if _has_extended_acl(tmp):
+                    raise PermissionError("Temporary plan inherits an ACL")
+                if os.fstat(fd).st_gid != original.st_gid:
+                    os.fchown(fd, -1, original.st_gid)
+                if os.fstat(fd).st_gid != original.st_gid:
+                    raise PermissionError("Cannot preserve the plan group")
+            elif os.name != "nt" or _windows_access(tmp) != _windows_access(path):
+                raise PermissionError("Cannot guarantee preservation of the plan ACL")
+            stream.write(content.encode("utf-8"))
+            stream.flush()
+            if os.name == "posix":
+                os.fchmod(fd, stat.S_IMODE(original.st_mode))
+            replacement = os.fstat(fd)
+        current = _check_anchor_target(path)
+        if (not os.path.samestat(original, current) or original.st_ctime_ns != current.st_ctime_ns
+                or not os.path.samestat(replacement, tmp.lstat())):
+            raise ValueError("Plan file changed during anchor write. Preview again.")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 # ── Kind inference from path ──────────────────────────────────────────────────
@@ -219,8 +294,18 @@ def infer_kind_from_path(path: Path) -> str:
     return "plan"
 
 
-def _prevalidate_anchors(engine, result: ParseResult, project_slug: str) -> dict | None:
-    """Validate all existing anchor ownership before file or database effects."""
+def _database_target(conn):
+    # The read-only SQLite engine uses a creator, so its URL cannot identify the opened file.
+    if conn.dialect.name == "sqlite":
+        filename = conn.exec_driver_sql("PRAGMA database_list").first()[2]
+        return ("sqlite", os.path.realpath(filename) if filename else id(conn.engine.pool))
+    address = conn.exec_driver_sql(
+        "SELECT current_database(), current_schema(), inet_server_addr()::text, inet_server_port()"
+    ).one()
+    return ("postgresql", conn.engine.url.host, conn.engine.url.port, conn.engine.url.query.get("host"), *address)
+
+
+def _prevalidate_anchors(engine, result: ParseResult, project_slug: str, *, bind_target=False):
     with engine.connect() as conn:
         project_id = resolve_project_id(conn, project_slug)
         existing = None
@@ -238,6 +323,7 @@ def _prevalidate_anchors(engine, result: ParseResult, project_slug: str) -> dict
                     raise ValueError(f"Section anchor {row.ulid} belongs to another plan (#{row.plan_id})")
                 if row.deleted_at is not None:
                     raise ValueError(f"Section anchor {row.ulid} is deleted")
+        stored_checks = set()
         cp_ulids = [cp.ulid for cp in result.checkpoints if cp.ulid is not None]
         if cp_ulids:
             query = sa.select(plan_checkpoints.c.ulid, plan_checkpoints.c.deleted_at,
@@ -245,64 +331,184 @@ def _prevalidate_anchors(engine, result: ParseResult, project_slug: str) -> dict
                 plan_checkpoints.c.plan_section_id == plan_sections.c.id).where(
                     plan_checkpoints.c.ulid.in_(cp_ulids))
             for row in conn.execute(query):
+                stored_checks.add(row.ulid)
                 if row.plan_id != plan_id:
                     raise ValueError(f"Checkpoint anchor {row.ulid} belongs to another plan (#{row.plan_id})")
                 if row.deleted_at is not None:
                     raise ValueError(f"Checkpoint anchor {row.ulid} is deleted")
-        return existing
+        parents = set(section_ulids)
+        for cp in result.checkpoints:
+            if cp.ulid in stored_checks:
+                continue
+            attached = (cp.parent_section_ulid in parents if cp.parent_section_ulid is not None
+                        else result.sections and result.sections[0].heading_line < cp.checkbox_line)
+            if attached:
+                validate_checkpoint_text(cp.text, line=cp.checkbox_line)
+        return existing, project_id, _database_target(conn) if bind_target else None
 
 
 # ── Main ingest function ─────────────────────────────────────────────────────
+
+@dataclass
+class _ImportSource:
+    path: Path
+    content: str
+    parsed: ParseResult
+    existing: dict | None
+    project: str
+    project_id: int
+    database_target: tuple | None
+    resolve: bool
+    classification: ClassificationConfig
+    raw_hash: str
+    slug: str
+
+    @property
+    def first(self):
+        return self.existing is None or self.existing["imported_at"] is None
+
+
+def _read_source(engine, file_path, project_slug, auto_resolve_uncertain, *, bind_target):
+    path = Path(file_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"Plan file not found: {path}")
+    cfg = load_config()
+    if auto_resolve_uncertain is None:
+        auto_resolve_uncertain = cfg.plans.auto_resolve_uncertain
+    resolve = auto_resolve_uncertain and cfg.classification.provider in {"rules", "command"}
+    if resolve and cfg.classification.provider == "command":
+        _validate_config(cfg.classification)
+    raw = path.read_bytes()
+    content = raw.decode("utf-8")
+    parsed = parse_plan(content)
+    existing, project_id, target = _prevalidate_anchors(engine, parsed, project_slug, bind_target=bind_target)
+    slug = existing["slug"] if existing else _pick_unique_slug(engine, project_slug, slugify(path.stem))
+    if not existing:
+        validate_plan_identity(slug, _infer_title(parsed, path), str(path))
+    return _ImportSource(path, content, parsed, existing, project_slug, project_id, target, resolve,
+                         cfg.classification, hashlib.sha256(raw).hexdigest(), slug)
+
+
+def _section_fields(section, parent_id):
+    return {"heading": section.heading, "depth": section.depth, "sort_order": section.sort_order,
+            "parent_section_id": parent_id}
+
+
+def _checkpoint_status(cp, first):
+    return "done" if first and cp.initial_state == "done" else "pending"
+
+
+def _preview(engine, source):
+    # References to unassigned rows must be deterministic and disjoint from real ULIDs.
+    parsed = deepcopy(source.parsed)
+    placeholders = count()
+    write_back = ensure_ulids_and_parents(parsed, mint=lambda: f"new:{next(placeholders)}")
+    if write_back:
+        _check_anchor_target(source.path)
+    plan = get_plan(engine, source.existing["id"]) if source.existing else None
+    if source.existing and not plan:
+        raise ValueError("Plan changed during preview. Preview again.")
+    stored = {r["ulid"]: r for r in plan["sections"]} if plan else {}
+    saved_checks = {cp["ulid"]: cp for row in stored.values() for cp in row["checkpoints"]}
+    sections, checkpoints = [], []
+    parents = {}
+    seen = set()
+    for section in parsed.sections:
+        if section.ulid in parents:
+            raise ValueError(f"Duplicate section anchor at line {section.heading_line}")
+        old = stored.get(section.ulid)
+        parent = parents.get(section.parent_ulid)
+        fields = _section_fields(section, parent)
+        changes = {key: old[key] for key, value in fields.items() if old and old[key] != value}
+        action = "create" if old is None else "update" if changes else "keep"
+        manual = bool(old and manual_owned(old))
+        sections.append({
+            **fields, "id": old["id"] if old else None, "line": section.heading_line,
+            "action": action, "before": changes, "add_anchor": section.anchor_line is None,
+            "stored_type": old["section_type"] if old else None, "manual": manual,
+            "parsed_type": section.section_type,
+            "resolve": source.resolve and not manual and section.section_type == "uncertain",
+        })
+        parents[section.ulid] = old["id"] if old else f"line:{section.heading_line}"
+    for cp in parsed.checkpoints:
+        if cp.ulid in seen:
+            raise ValueError(f"Duplicate checkpoint anchor at line {cp.checkbox_line}")
+        seen.add(cp.ulid)
+        parent = parents.get(cp.parent_section_ulid)
+        old = saved_checks.get(cp.ulid)
+        action = "skip" if parent is None else "keep" if old else "create"
+        status = old["status"] if old else _checkpoint_status(cp, source.first)
+        checkpoints.append({
+            "line": cp.checkbox_line, "id": old["id"] if old else None, "action": action,
+            "parent_section_id": old["plan_section_id"] if old else parent,
+            "text": old["text"] if old else cp.text, "status": None if action == "skip" else status,
+            "add_anchor": not cp.has_anchor,
+        })
+    config = source.classification
+    view = {
+        "file_path": str(source.path), "file_sha256": source.raw_hash,
+        "project": source.project, "project_id": source.project_id,
+        "plan_id": plan["id"] if plan else None, "plan_ulid": source.parsed.plan_ulid,
+        "is_first_import": source.first, "add_plan_anchor": source.parsed.plan_ulid is None,
+        "write_back": write_back, "title": plan["title"] if plan else _infer_title(parsed, source.path),
+        "kind": plan["kind"] if plan else infer_kind_from_path(source.path),
+        "slug": source.slug,
+        "plan_anchor_insert_line": parsed.front_matter_end + 1 if source.parsed.plan_ulid is None else None,
+        "auto_resolve_uncertain": source.resolve,
+        "provider": config.provider if source.resolve else "disabled",
+        "sections": sections, "checkpoints": checkpoints, "warnings": parsed.warnings,
+        "retained_section_ids": sorted(r["id"] for k, r in stored.items() if k not in parents),
+        "retained_checkpoint_ids": sorted(r["id"] for k, r in saved_checks.items() if k not in seen),
+    }
+    # Bind the approval to the existing rows and classifier without exposing command arguments.
+    basis = [view, source.database_target, plan, asdict(config) if source.resolve else None]
+    canonical = json.dumps(basis, sort_keys=True, separators=(",", ":"), default=str)
+    view["preview_digest"] = hashlib.sha256(canonical.encode()).hexdigest()
+    return view
+
+
+def preview_file(engine, file_path, project_slug, auto_resolve_uncertain=True):
+    source = _read_source(engine, file_path, project_slug, auto_resolve_uncertain, bind_target=True)
+    return _preview(engine, source)
+
 
 def ingest_file(
     engine,
     file_path: str | Path,
     project_slug: str,
     auto_resolve_uncertain: bool | None = None,
+    *,
+    preview_digest: str | None = None,
 ) -> dict:
-    """Ingest a markdown plan file into dct.
+    """Optional preview approval covers the file, plan state and effective resolution policy.
 
-    `auto_resolve_uncertain`: when True, any section classified as 'uncertain'
-    is sent through rules-first `classify_uncertain()`. None = read
-    the default from the dct config file's `[plans].auto_resolve_uncertain`
-    (default true; `dct config path` shows the file's location).
+    Older callers and automatic rescans may omit the digest. A supplied
+    digest must match before anchor generation or optional classification.
     """
-    path = Path(file_path).resolve()
-    if not path.is_file():
-        raise FileNotFoundError(f"Plan file not found: {path}")
-
-    cfg = load_config()
-    if auto_resolve_uncertain is None:
-        auto_resolve_uncertain = cfg.plans.auto_resolve_uncertain
-    if cfg.classification.provider not in {"rules", "command"}:
-        auto_resolve_uncertain = False
-    if auto_resolve_uncertain and cfg.classification.provider == "command":
-        _validate_config(cfg.classification)
-
-    content = path.read_text(encoding="utf-8")
-    result = parse_plan(content)
-    existing = _prevalidate_anchors(engine, result, project_slug)
-
+    source = _read_source(engine, file_path, project_slug, auto_resolve_uncertain,
+                          bind_target=preview_digest is not None)
+    approved = None
+    if preview_digest is not None:
+        approved = _preview(engine, source)
+        if approved["preview_digest"] != preview_digest:
+            raise ValueError("Plan preview changed. Preview the file again before importing.")
+    path, content, result = source.path, source.content, source.parsed
+    existing = source.existing
+    auto_resolve_uncertain = source.resolve
     ulids_injected = ensure_ulids_and_parents(result)
     if ulids_injected:
         content = write_back_anchors(content, result)
+        if approved and hashlib.sha256(path.read_bytes()).hexdigest() != source.raw_hash:
+            raise ValueError("Plan file changed. Preview the file again before importing.")
         write_file_atomic(path, content)
-        # `plan_anchor_missing` was a legitimate complaint about the file
-        # state at parse time, but we just fixed it by injecting the anchor.
-        # Keep the report honest — drop that warning so callers don't see a
-        # false "missing" after we've visibly written the anchor to disk.
         result.warnings = [w for w in result.warnings if w != "plan_anchor_missing"]
 
     source_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-
-    # Look up existing plan by ULID (stable across rename / move).
-    assert result.plan_ulid is not None  # ensure_ulids guarantees this
-    is_first_import = existing is None or existing.get("imported_at") is None
-
-    # Derive plan title + slug on first creation.
+    assert result.plan_ulid is not None
+    is_first_import = source.first
     if existing is None:
         title = _infer_title(result, path)
-        slug = _pick_unique_slug(engine, project_slug, slugify(path.stem))
+        slug = source.slug
         kind = infer_kind_from_path(path)
         plan = create_plan(
             engine, project_slug, slug=slug, title=title, kind=kind,
@@ -318,7 +524,6 @@ def ingest_file(
         ulids_injected=ulids_injected, warnings=list(result.warnings),
     )
 
-    # ── Sections ────────────────────────────────────────────────────────────
     section_ulid_to_id: dict[str, int] = {}
     for s in result.sections:
         assert s.ulid is not None
@@ -334,7 +539,7 @@ def ingest_file(
             initial_result = classify_mod.ClassificationResult(
                 s.section_type, 'rules', 'rules', confidence=s.section_type_confidence)
             if s.section_type == 'uncertain' and auto_resolve_uncertain:
-                attempt = infer(s.heading, _find_parent_heading(s, result.sections), cfg.classification)
+                attempt = infer(s.heading, _find_parent_heading(s, result.sections), source.classification)
                 if attempt.section_type is not None:
                     initial_result = attempt
                     report.uncertain_resolved += 1
@@ -347,11 +552,8 @@ def ingest_file(
         else:
             # Structural writes are separate from classification; never carry
             # parser classifications through the generic CRUD update.
-            updates = {}
-            for key, value in (('heading', s.heading), ('depth', s.depth),
-                               ('sort_order', s.sort_order), ('parent_section_id', parent_id)):
-                if existing_section[key] != value:
-                    updates[key] = value
+            updates = {key: value for key, value in _section_fields(s, parent_id).items()
+                       if existing_section[key] != value}
             if updates:
                 update_plan_section(engine, existing_section['id'], **updates)
                 report.sections_updated += 1
@@ -363,7 +565,7 @@ def ingest_file(
                 result_type = classify_mod.ClassificationResult(
                     s.section_type, 'rules', 'rules', confidence=s.section_type_confidence)
             elif auto_resolve_uncertain:
-                result_type = infer(seen['heading'], seen['_parent_heading'], cfg.classification)
+                result_type = infer(seen['heading'], seen['_parent_heading'], source.classification)
             # A failed inference preserves an already successful classification.
             if result_type is not None and result_type.section_type is not None:
                 changed = apply_automatic(engine, seen, result_type)
@@ -373,30 +575,23 @@ def ingest_file(
         if current and current['section_type'] == 'uncertain':
             report.uncertain_remaining += 1
 
-    # ── Checkpoints ─────────────────────────────────────────────────────────
     for cp in result.checkpoints:
         assert cp.ulid is not None
         if cp.parent_section_ulid is None:
-            continue  # orphan checkpoint — warning already in result.warnings
+            continue
         section_id = section_ulid_to_id.get(cp.parent_section_ulid)
         if section_id is None:
-            continue  # parent not tracked (shouldn't happen after upsert)
+            continue
         existing_cp = get_plan_checkpoint_by_ulid(engine, cp.ulid)
         if existing_cp is None:
-            initial_status = "pending"
-            if is_first_import and cp.initial_state == "done":
-                initial_status = "done"
+            initial_status = _checkpoint_status(cp, is_first_import)
             add_plan_checkpoint(
                 engine, section_id, cp.text,
                 status=initial_status, ulid=cp.ulid,
                 sort_order=cp.sort_order,
             )
             report.checkpoints_created += 1
-        # Re-sync path: state is DB-only, MD brackets ignored. We DO NOT
-        # update cp.text on re-sync; treating text edit as a new checkpoint
-        # would lose state. Future work: add a `dct plan cp rename` command.
 
-    # ── Finalize ────────────────────────────────────────────────────────────
     if is_first_import:
         set_plan_imported(engine, plan["id"], source_hash=source_hash)
 

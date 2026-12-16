@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 import sqlalchemy as sa
 
 from dct.core.ids import new_ulid
+from dct.core.limits import ensure_fits
 from dct.core.projects import resolve_project_id
 from dct.db import items as items_tbl
 from dct.db import (
@@ -49,6 +50,20 @@ def _validate(value: str, valid: set[str], field: str) -> str:
 
 # ══ Plans ════════════════════════════════════════════════════════════════════
 
+def validate_plan_identity(slug: str, title: str, source_file: str | None) -> None:
+    if not slug or not slug.strip():
+        raise ValueError("Plan slug cannot be empty")
+    if not title or not title.strip():
+        raise ValueError("Plan title cannot be empty")
+    ensure_fits(plans, {"slug": slug.strip(), "title": title.strip(), "source_file": source_file})
+
+
+def validate_checkpoint_text(text: str, *, line: int | None = None) -> None:
+    if not text or not text.strip():
+        where = f" at line {line}" if line is not None else ""
+        raise ValueError(f"Checkpoint text cannot be empty{where}")
+
+
 def create_plan(
     engine: sa.Engine,
     project_slug: str,
@@ -63,10 +78,7 @@ def create_plan(
 ) -> dict:
     _validate(kind, VALID_PLAN_KINDS, "kind")
     _validate(status, VALID_PLAN_STATUSES, "status")
-    if not slug or not slug.strip():
-        raise ValueError("Plan slug cannot be empty")
-    if not title or not title.strip():
-        raise ValueError("Plan title cannot be empty")
+    validate_plan_identity(slug, title, source_file)
 
     plan_ulid = ulid or new_ulid()
     with engine.begin() as conn:
@@ -449,8 +461,7 @@ def add_plan_checkpoint(
     source_lines: str | None = None,
 ) -> dict:
     _validate(status, VALID_CP_STATUSES, "status")
-    if not text or not text.strip():
-        raise ValueError("Checkpoint text cannot be empty")
+    validate_checkpoint_text(text)
     cp_ulid = ulid or new_ulid()
     with engine.begin() as conn:
         row = conn.execute(

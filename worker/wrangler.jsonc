@@ -1,0 +1,21 @@
+{
+  "name": "dct-install-stats",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-07-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["0 0 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dct-install-stats",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ratelimits": [
+    { "name": "SOURCE_RATE", "namespace_id": "7101", "simple": { "limit": 60, "period": 60 } },
+    { "name": "LOCATION_RATE", "namespace_id": "7102", "simple": { "limit": 600, "period": 60 } }
+  ]
+}

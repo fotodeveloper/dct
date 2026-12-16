@@ -631,9 +631,10 @@ def test_4_exit_75_before_the_stamp_reruns_the_same_apply_once(text):
 
 
 @pytest.mark.parametrize("text", RELEASE_DIALOGS)
-def test_4_every_other_refusal_is_one_plain_sentence_and_run_release_again(text):
+def test_4_refusal_explains_the_cause_and_next_step_in_plain_language(text):
     plain = _plain(text())
-    assert "one plain sentence" in plain.lower()
+    assert "explain the cause and the next step in plain language" in plain.lower()
+    assert "every refusal is one plain sentence" not in plain.lower()
     assert "Technical details" in plain
     assert f"run {_skill_invocation(text(), 'release')} again" in plain, 'the one phrase for coming back is "run /release again"'
 
@@ -1050,15 +1051,16 @@ def test_9_the_worked_example_follows_the_suggestion_rules():
             f'{v_all.group(1)} (recommended)"') in plain
 
 
-REFUSAL_HEADER = "| refusal | say (one plain sentence) | then |"
-RELEASE_HEADER = "| details | what it means — say it in one plain sentence | next action |"
+REFUSAL_HEADER = "| refusal | what to tell the owner | then |"
+RELEASE_HEADER = "| details | what it means to the owner | next action |"
 
 
 @pytest.mark.parametrize("text", RELEASE_DIALOGS)
 def test_9_each_refusal_key_has_one_row(text):
-    """One key, one sentence, one next step: `tags` lives only in the
-    release table (local tag, "not on origin"), `in_progress` /
-    `conflicted` only in the first one; `checkout_changed` is split by
+    """One key, one matching row: `tags` lives only in the
+    release table (local tag, "not on origin"). The release table refers
+    to the first table for the explanation of `in_progress` and
+    `conflicted`. `checkout_changed` is split by
     `details.sync`."""
     first = _table(text(), REFUSAL_HEADER)
     seen: dict[str, int] = {}
@@ -1132,7 +1134,7 @@ def test_9_the_push_choice_passes_remote_and_branch_only(text):
 @pytest.mark.parametrize("text", RELEASE_DIALOGS)
 def test_9_a_made_commit_is_named_in_every_refusal(text):
     plain = _plain(_new_release(text()))
-    assert re.search(r"when details\.made holds a commit, the sentence names it", plain)
+    assert re.search(r"when details\.made holds a commit, the explanation names it", plain)
     windows = _windows(plain, "stopped the commit", 300)
     assert any("already committed as abc1234" in w for w in windows), \
         "a rejecting hook does not name the commit already made"

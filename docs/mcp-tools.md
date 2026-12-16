@@ -1,6 +1,6 @@
 # dct — MCP Tools Reference
 
-Complete catalogue of the **80 MCP tools** the dct server exposes to MCP clients, grouped by domain. ← back to the [README](../README.md).
+Complete catalogue of the **81 MCP tools** the dct server exposes to MCP clients, grouped by domain. ← back to the [README](../README.md).
 
 The dct MCP server is registered at **user scope** in the supported client configuration (Claude: `~/.claude.json`; Codex adapter: `$CODEX_HOME/config.toml`). Claude Code exposes tools as `mcp__dct__<name>`; other hosts control their namespaces and discovery. Most list/create tools accept an empty `project=""` and auto-detect the project from the session's working directory (longest-prefix match); pass `project=<slug>` to override.
 
@@ -140,7 +140,7 @@ a single DB transaction. **Prefer these over chaining the granular tools**:
 Structured data only: snapshots carry facts (no `recommended_action` — the
 interpretation belongs to the consuming skill/assistant).
 
-## Plans (13)
+## Plans (14)
 
 | Tool | Purpose |
 |---|---|
@@ -156,7 +156,8 @@ interpretation belongs to the consuming skill/assistant).
 | `promote_section_to_item` | Convert a plan section into a standalone item, back-linked (optional `short_title`). |
 | `promote_checkpoint_to_item` | Convert a plan checkpoint into a standalone item, back-linked (optional `short_title`). |
 | `promote_section_to_sprint` | Materialize a `## Sprint N` plan section as a first-class sprint. |
-| `ingest_plan_file` | Ingest markdown with stable anchors and first-import state. Optional enrichment follows configured rules/command/disabled; never a mandatory Claude call. A manual resolved classification remains owner-controlled until explicitly revoked. |
+| `preview_plan_file` | Read-only structural preview with the server's project, canonical path and classification policy. Returns actions, `plan_anchor_insert_line` after any initial YAML block, and a `preview_digest` for approval. |
+| `ingest_plan_file` | Supply `preview_digest` to reject changed inputs before anchor injection. Legacy callers can omit it. Ingest markdown with stable anchors and first-import state. Optional enrichment follows configured rules/command/disabled; never a mandatory Claude call. A manual resolved classification remains owner-controlled until explicitly revoked. |
 
 See [docs/plans.md](plans.md) for the plan lifecycle, ULID anchors, and ingest pipeline.
 
@@ -251,7 +252,7 @@ mistyped id; it is not an authorisation boundary.
 |---|---|
 | `open_triage` | Open a cycle (`code`, `topic` — a short name of a few words: the page title and the first line of the decision text; the detail goes in `scope` —, `created_by`; optional `scope`, `base_commit`, `artifact_url`, `rubric_version` = 2, range 1..32767, `language` — the page language of the cycle, a code of dct's triage string table: empty = `[triage] language` of `dct.toml`, else `en`; fixed for the cycle's page, rebuilds and accepted-proposal prefix, an unknown code refused naming the shipped ones). `created_by` also becomes the cycle's coordinator participant. A duplicate live code in the project is refused. |
 | `record_findings` | Record a JSON array of findings in an open cycle, atomically — the reviewer §2 shape or an exported card as it is (`id` 'K-n' → seq, flags at the top level, the derived card keys ignored; a NEW finding, decisions never imported). `seq` (1..2147483647) defaults to the next free one. `src` / `source` is the reviewer as free text (stored as `findings.reviewer`); optional `reviewers` = a non-empty list of canonical reviewer tokens (`[a-z0-9][a-z0-9:._-]*`, lowercased, no duplicates) that `reviewer_precision` counts. Refused as a whole on an unknown key, a field under both spellings, a bad enum, a missing `title` / `fp` / `src` / S / O / E / K / `origin` / `type`, two recommended options, a duplicate option key or seq, an exhausted auto seq, a fingerprint whose normal form outgrows 500 chars. |
-| `suggest_findings` | One participant's positions as a JSON object keyed by `K-n`: `{dec, opt, note, reason}`; never touches the decision. `by` = the participant's label (≤ 200 chars, matched exactly); `role` = `counter` (default — found by label or created by its first proposal; refused under the coordinator's label and under a withdrawn label) or `coordinator` (revises the baseline, under the cycle's coordinator label only). Per finding: no current row → revision 1; the same position and note on a row that is not stale → unchanged (an idempotent retry, listed in `unchanged`); the same position on a stale row → a new revision; a different `dec` / `opt` → a new revision with `reason` required (also on the coordinator's first row; a blank or whitespace-only reason is none); only the note differs → a new revision. Another label never overwrites a participant's rows. |
+| `suggest_findings` | One participant's positions as a JSON object keyed by `K-n`: `{dec, opt, note, reason}`; never touches the decision. `by` = the participant's label (≤ 200 chars, matched exactly); `role` = `counter` (default — found by label or created by its first proposal; refused under the coordinator's label and under a withdrawn label) or `coordinator` (revises the baseline, under the cycle's coordinator label only). Per finding: no current row → revision 1; the same position and note on a row that is not stale → unchanged (an idempotent retry, listed in `unchanged`); the same position on a stale row → a new revision; a different `dec` or `opt` requires a nonblank `reason` explaining what changed. Compare the first coordinator proposal with the card's baseline. The first counter proposal has no previous position. Put the argument in `note` and omit `reason` for confirmations and note-only revisions. Another label never overwrites a participant's rows. |
 | `withdraw_participant` | Withdraw a counter participant (`by`, `reason` required): no longer a voice, its rows stay as history, its label stays taken. The coordinator, an unknown label and one already withdrawn are refused. |
 | `verify_finding` | Append a verification of one finding (`finding` K-n, `result` `reproduced` \| `not_reproduced` \| `confirmed_by_reading` \| `refuted`, `text`, `verified_by`; optional `evidence` ≤ 500 chars, `changes` with `S` \| `impact`, `O` \| `reachability`, `E` \| `evidence` — never both spellings of one field —, `reason` required when a field changes, a blank or whitespace-only reason being none). One transaction, cycle lock then finding lock: S / O / E move, the class is re-derived (an override is kept, listed in `override_kept` when the derived class moved under it), every current proposal on the finding — the coordinator's included — becomes stale, and a recorded decision is kept and listed in `decided_before` (the export marks it). |
 | `set_dependencies` | FULL REPLACE of the cycle's dependency set (`[]` clears it): `[{first, opt, then: ["K-n"…], effect: moot \| info, why, text}]`, one pair per `then`. A `moot` pair acts while `first`'s selected variant is `opt` and `first` is undecided or decided fix / verify. Refused: a finding not live in the cycle, first = then, an option that is not `first`'s, a pair listed twice, a loop of moot pairs (named). Identical live pairs are kept; a pair re-sent with the same `first`, `opt`, `then` and `effect` but another `why` / `text` is the same dependency, so the automatic notes resting on it keep resting on its new row; an automatic note resting on a removed pair returns its finding to undecided (`auto_reverted`) unless another of its sources still acts. |
@@ -422,4 +423,4 @@ Write ops return a minimal ack, not the full record. `get_item` / `get_handoff` 
 
 ---
 
-**Total: 80 tools.** The list is written by hand from `dct/mcp/server.py`; nothing generates it.
+**Total: 81 tools.** The list is written by hand from `dct/mcp/server.py`; nothing generates it.

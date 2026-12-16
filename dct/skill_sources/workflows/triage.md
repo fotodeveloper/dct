@@ -197,13 +197,22 @@ note; the coordinator reading the counter's note against the code. A side
 gives way only by naming the evidence that convinced it:
 
 - the counter-model re-submits under its own label through **prefill** steps
-  1 and 2, the entry carrying `reason`;
+  1 and 2 when revising a proposal or confirming a stale one;
 - the coordinator revises its own position (its default is the baseline the
   class gives) with `mcp__dct__suggest_findings(by=<the cycle's created_by>,
   role="coordinator", suggestions=<{"K-n": {dec, opt, note, reason}}>,
   cycle_id=<id>)` or `dct triage suggest <code> --project <slug> --from-file
-  <file> --by <the coordinator label> --role coordinator`. `reason` is
-  required whenever a position changes.
+  <file> --by <the coordinator label> --role coordinator`.
+
+A position is the pair (`dec`, `opt`). Compare the coordinator’s first
+proposal against the card’s `baseline`, and later proposals against that
+voice’s previous position. A counter’s first proposal has no prior position.
+Put card-specific evidence in `note`. Supply `reason` only for a change of
+decision or variant, naming the evidence that changed the choice. Omit
+`reason` when both `dec` and `opt` stay the same, including when clarifying
+a note or confirming after verification. Never fill it with a generic
+statement that the code was checked. If nothing changed and the proposal
+is current, leave it in place.
 
 Then record what remains with the coordinator's annotations:
 `mcp__dct__annotate_findings(annotations=<{"K-n": {difference, exchange}}>,
@@ -361,8 +370,10 @@ a new label.
    `mcp__dct__suggest_findings(by=<proposer>, suggestions=<the map>,
    cycle_id=<id>)`. Each label is one voice with its own revisions: another
    label never overwrites it, the same label re-submitting replaces its own
-   current position. A changed position needs `reason`; an identical
-   resubmission comes back in `unchanged`. Refused: a counter under the
+   current position. Follow the position rule in **One exchange round**:
+   `note` explains the choice, `reason` explains a changed decision or
+   variant. Omit `reason` on a first counter proposal and note-only edits.
+   An identical current resubmission comes back in `unchanged`. Refused: a counter under the
    coordinator's label, a withdrawn label. Proposals never touch a decision.
 3. Called from **prepare** (the counter-model's answers, a re-submission of
    the exchange round), prefill ends here: return to the prepare step that

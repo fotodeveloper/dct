@@ -30,7 +30,7 @@ pytestmark = pytest.mark.slow
 _HOME_ENV = ("HOME", "USERPROFILE")
 # Unset, so each falls back to the fake HOME (dct.paths, CodexIntegration).
 _DERIVED_ENV = ("CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
-                "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR")
+                "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "DCT_STATS_DIR", "DCT_STATS_PILOT_ENDPOINT")
 
 
 def _under(path, root) -> bool:
@@ -157,6 +157,7 @@ def test_child_processes_inherit_the_fake_home():
         "print(Path.home())\n"
         "print(claude.CLAUDE_MD)\n"
         "print(CodexIntegration().instructions_path)\n"
+        "assert 'DCT_STATS_DIR' not in os.environ and 'DCT_STATS_PILOT_ENDPOINT' not in os.environ\n"
     )
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
                          check=True).stdout.splitlines()
@@ -303,3 +304,24 @@ def test_upgrade_refresh_rewrites_only_the_fake_home_claude_md():
                       and not _under(path, home)})
     assert not outside, f"refresh wrote outside the fake home: {outside}"
     assert _real_home_fingerprint() == before_real
+
+
+def test_parent_and_subprocess_leave_an_inherited_statistics_profile_intact(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    external = tmp_path / "external"
+    external.mkdir()
+    target = external / "installation-stats.sqlite3"
+    env = {**os.environ, "DCT_STATS_DIR": str(external), "DCT_STATS_PILOT_ENDPOINT": "http://127.0.0.1:1/attempts"}
+    for key in ("DCT_TEST_DATABASE_URL", "DCT_EXPECT_PG", "PYTEST_ADDOPTS", "PYTEST_CURRENT_TEST"):
+        env.pop(key, None)
+    subprocess.run([sys.executable, "-c",
+                    "from dct import install_stats as s; s.begin(['claude'], 'http://127.0.0.1:1/attempts')"],
+                   env=env, check=True, cwd=root)
+    before = target.read_bytes()
+    result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                             "tests/test_home_isolation.py::test_home_lookups_and_env_resolve_to_a_fresh_fake_home",
+                             "tests/test_home_isolation.py::test_child_processes_inherit_the_fake_home",
+                             "tests/test_setup_options.py::test_noninteractive_repair_preserves_opt_in_and_explicit_off_clears_it"],
+                            env=env, cwd=root, text=True, capture_output=True, timeout=90, check=False)
+    assert target.read_bytes() == before
+    assert result.returncode == 0, result.stdout + result.stderr

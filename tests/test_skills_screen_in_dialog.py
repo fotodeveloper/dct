@@ -128,6 +128,19 @@ def test_a_report_without_a_decision_is_the_final_text():
     assert "Name a plan to see its sections." in flat
 
 
+def test_plan_status_dashboard_only_displays_data_from_the_active_plan_query():
+    skill = _skill("plan-status")
+    _, metadata, body = skill.split("---", 2)
+    headers = re.findall(r"^\s*>?\s*#\s+kind\b([^\n]*)", body, re.MULTILINE)
+    assert headers
+    assert all("last-scanned" not in header for header in headers)
+    assert "when `progress.active` is zero" in body
+    assert not re.search(r"\b\d+ (completed|archived|draft)\b", body)
+    assert 'status="active"' in body
+    assert "## When to invoke" not in body
+    assert "handoff" in metadata.lower() and "planning" in metadata.lower()
+
+
 def test_no_document_wraps_a_preview_by_hand():
     """K-79 (dogfood repo 2): lines hard-wrapped at 80 characters were wrapped
     a second time by a ~64-column preview pane, leaving single words on a

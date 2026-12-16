@@ -141,7 +141,10 @@ def test_claude_detection_requires_dct_and_doctor_reports_missing(tmp_path, monk
     claude.CLAUDE_JSON.write_text('{}')
     adapter = claude.ClaudeIntegration()
     assert not adapter.detect()
-    assert all(row['status'] == 'error' for row in adapter.doctor())
+    checks = {row['check']: row['status'] for row in adapter.doctor()}
+    assert checks.pop('hook_dependencies') == 'ok'
+    assert {'mcp', 'skills', 'hooks'} <= checks.keys()
+    assert set(checks.values()) == {'error'}
 
 
 def test_full_claude_adapter_installs_all_required_surfaces(tmp_path, monkeypatch):
@@ -156,9 +159,12 @@ def test_full_claude_adapter_installs_all_required_surfaces(tmp_path, monkeypatc
     adapter.install_mcp()
     adapter.install_skills()
     adapter.install_instructions()
-    monkeypatch.setattr(claude.shutil, 'which', lambda name, **kwargs: '/tmp/test-dct' if name == 'dct' else None)
+    tools = {name: f'/tmp/test-{name}' for name in ('dct', 'bash', 'jq', 'git')}
+    monkeypatch.setattr(claude.shutil, 'which', lambda name, **kwargs: tools.get(name))
     assert adapter.detect()
-    assert all(row['status'] == 'ok' for row in adapter.doctor())
+    checks = {row['check']: row['status'] for row in adapter.doctor()}
+    assert checks['hook_dependencies'] == 'ok'
+    assert set(checks.values()) == {'ok'}
 
 
 # ── K-67: bytes outside the managed markers stay identical ───────────────────

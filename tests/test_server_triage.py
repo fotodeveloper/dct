@@ -272,6 +272,16 @@ def test_a_changed_position_needs_its_reason_in_the_entry(srv):
         "backlog", 2, "the verification lowered E", {"dec": "fix", "opt": None})
 
 
+def test_mcp_coordinator_can_confirm_the_baseline_without_a_reason(srv):
+    cycle_id = _open(srv)
+    srv.record_findings(cycle_id=cycle_id, findings=[finding()])
+    result = srv.suggest_findings(cycle_id=cycle_id, by="claude-test", role="coordinator",
+                                  suggestions={"K-1": {"dec": "fix", "opt": "a", "note": "Evidence"}})
+    assert result["suggested"] == 1
+    row = srv.export_triage(cycle_id=cycle_id)["proposals"]["K-1"][0]
+    assert row["note"] == "Evidence" and row["reason"] is None
+
+
 def test_the_coordinator_revises_its_baseline_with_role_coordinator(srv):
     cycle_id = _open(srv)
     srv.record_findings(cycle_id=cycle_id, findings=[finding()])
