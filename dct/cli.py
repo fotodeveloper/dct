@@ -3763,14 +3763,23 @@ def cmd_setup(args):
         print("DCT setup runtime ready")
         return
 
-    from sqlalchemy.exc import SQLAlchemyError
-
-    from dct.integrations.first_run import setup
+    from dct.integrations import setup_ui
+    from dct.integrations.first_run import SETUP_ERRORS, setup
+    from dct.integrations.stats_consent import assistant_session
 
     try:
         setup(args)
-    except (OSError, ValueError, SQLAlchemyError, EOFError) as exc:
-        raise SystemExit(f"Setup stopped: {exc}") from exc
+    except SETUP_ERRORS as exc:
+        if args.via_assistant:
+            raise SystemExit(1) from None
+        words = setup_ui.strings(agent=args.assistant or assistant_session())
+        raise SystemExit(f"{words['stopped']}: {exc}") from exc
+
+
+def cmd_privacy(args):
+    from dct.integrations.consent_ui import show_notice
+
+    show_notice(args.lang)
 
 
 def cmd_install_stats(args):
@@ -3785,11 +3794,24 @@ def cmd_install_stats(args):
 
             terminal_consent(args.stats_endpoint)
             return
+        if args.action == "receipt":
+            print(json.dumps(install_stats.consent_receipt(), indent=2))
+            return
+        if args.action == "retry-setup":
+            if install_stats.setup_delivery(args.token, retry=True) == "confirmed":
+                print("Setup delivery confirmed (HTTP 204).")
+            else:
+                print("Setup delivery unconfirmed. Eligible reports remain queued for automatic retry.")
+            return
         if args.action == "sync":
             result = install_stats.sync()
+            if result.renewal:
+                raise SystemExit("Sharing paused. Review the current terms with dct install-stats consent.")
             if result.storage_error:
                 raise SystemExit(f"Delivered: {result.delivered}. Cannot access local statistics storage. Run dct doctor.")
             summary = f"Delivered: {result.delivered}, waiting: {result.waiting}, refused: {result.refused}."
+            if result.deferred:
+                summary += f" Deferred by the daily limit: {result.deferred}."
             if result.waiting:
                 summary += " Waiting reports remain queued until retry or expiry."
             if result.refused:
@@ -3861,25 +3883,47 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     setup = sub.add_parser("setup", help="Configure DCT for the current project and selected clients")
-    setup.add_argument("--check-runtime", action="store_true", help="Verify the setup runtime without configuring a project or client")
+    inspect_setup = setup.add_mutually_exclusive_group()
+    inspect_setup.add_argument("--check-runtime", action="store_true", help="Verify the setup runtime without configuring a project or client")
+    inspect_setup.add_argument("--assistant", action="store_true", help="Print configuration choices as JSON without applying them")
+    inspect_setup.add_argument("--via-assistant", action="store_true", help="Continue setup and return one JSON object")
     setup.add_argument("--client", choices=("claude", "codex", "both"))
     setup.add_argument("--slug", help="Name to use when registering a new project")
     mode = setup.add_mutually_exclusive_group()
     mode.add_argument("--quick", dest="advanced", action="store_false",
                       help="Keep the current database or use local SQLite on first install")
     mode.add_argument("--advanced", dest="advanced", action="store_true",
-                      help="Choose SQLite or PostgreSQL in an interactive terminal")
+                      help="Choose SQLite or PostgreSQL in the wizard or through an assistant")
+    database = setup.add_mutually_exclusive_group()
+    database.add_argument("--keep-database", action="store_true", help="Keep the current database")
+    database.add_argument("--sqlite-default", action="store_true", help="Use the default local SQLite file")
+    database.add_argument("--sqlite-file", metavar="PATH", help="Use a specific SQLite file")
+    database.add_argument("--pg-service", metavar="NAME", help="Use a saved PostgreSQL service by name")
+    database.add_argument("--pg-database", metavar="NAME", help="Connect to a named PostgreSQL database using existing authentication")
+    setup.add_argument("--pg-host", metavar="HOST", help="PostgreSQL host for --pg-database")
+    setup.add_argument("--pg-user", metavar="USER", help="PostgreSQL user for --pg-database")
+    setup.add_argument("--pg-port", metavar="PORT", help="PostgreSQL port for --pg-database")
+    setup.add_argument("--pg-prompt-password", action="store_true", help="Ask privately for a password for --pg-database and --pg-user")
+    database.add_argument("--pg-dialog", action="store_true", help="Enter a PostgreSQL URL in a macOS dialog with visible text")
     setup.set_defaults(advanced=None)
     setup.add_argument("--statistics", action=argparse.BooleanOptionalAction, default=None,
-                       help="Share installation milestones and anonymous weekly use, or turn sharing off")
+                       help="Share installation milestones and voluntary weekly usage statistics, or turn sharing off")
     setup.add_argument("--stats-endpoint", metavar="URL",
                        help="Override the HTTPS statistics collector for explicit opt-in (loopback HTTP supported)")
+    setup.add_argument("--stats-answer", choices=("yes", "no", "skip"),
+                       help="Relay the user's explicit answer to the current assistant setup question")
+    setup.add_argument("--stats-review", metavar="REVIEW", help="Review value from the assistant's statistics question")
 
+    notice = sub.add_parser("privacy", help="Read the DCT privacy notice offline")
+    notice.add_argument("--lang", help="Language code, e.g. pl or en (default: system language)")
     stats = sub.add_parser("install-stats", help="Inspect voluntary installation and usage statistics")
     actions = stats.add_subparsers(dest="action", required=True)
     consent = actions.add_parser("consent", help="Review your statistics choice in a terminal")
     consent.add_argument("--stats-endpoint", metavar="URL", help="Select a pilot or self-hosted destination")
-    actions.add_parser("sync", help="Retry consented deliveries for completed UTC weeks")
+    actions.add_parser("receipt", help="Inspect the local consent record, if present")
+    actions.add_parser("sync", help="Send eligible statistics, respecting retry delays and daily limits")
+    retry = actions.add_parser("retry-setup", help="Retry only the blocked first delivery after network approval")
+    retry.add_argument("token", help="One-time local reference from assistant setup")
     actions.add_parser("off", help="Disable statistics and discard pending reports")
     actions.add_parser("export", help="Print the shareable JSON payload")
     actions.add_parser("report", help="Count local stages or combine exported files").add_argument("files", nargs="*")
@@ -4973,6 +5017,7 @@ DB_COMMAND_MAP = {
 
 COMMAND_MAP = {
     "setup": cmd_setup,
+    "privacy": cmd_privacy,
     "install-stats": cmd_install_stats,
     "integrate": cmd_integrate,
     "doctor": cmd_doctor,
@@ -5109,7 +5154,7 @@ REVIEW_COMMAND_MAP = {
 
 # ── Passive update nudge (#356) ──────────────────────────────────────────────
 
-_NUDGE_QUIET_COMMANDS = frozenset({"doctor", "integrate", "setup", "install-stats"})
+_NUDGE_QUIET_COMMANDS = frozenset({"doctor", "integrate", "setup", "install-stats", "privacy"})
 _NUDGE_HOOK_SUBCOMMANDS = frozenset({
     ("project", "detect"),
     ("project", "manages-changelog"),
@@ -5176,6 +5221,23 @@ def _maybe_nudge(args) -> None:
             print(notice, file=sys.stderr)
 
 
+def _parse_args(parser):
+    if sys.argv[1:2] != ["setup"] or "--via-assistant" not in sys.argv[2:]:
+        return parser.parse_args()
+
+    import io
+    import json
+
+    # argparse may echo private option values before the setup handler can run.
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return parser.parse_args()
+    except SystemExit as exc:
+        if exc.code:
+            print(json.dumps({"status": "error", "error": "Invalid setup arguments. See dct setup --help."}))
+        raise
+
+
 def main():
     from dct.core.provenance import from_environment, set_provenance
 
@@ -5183,7 +5245,7 @@ def main():
     set_provenance(actor)
 
     parser = build_parser()
-    args = parser.parse_args()
+    args = _parse_args(parser)
 
     if not args.command:
         parser.print_help()

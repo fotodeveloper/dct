@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -15,7 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from dct import paths
+from dct import paths, privacy
 
 CLIENTS = ("claude", "codex")
 COHORTS = ("first", "consecutive", "returning")
@@ -25,6 +26,8 @@ _EDGE_RETRY_SECONDS = 3600
 _RETIRED_STATUSES = frozenset({400, 409, 413, 415})
 _day_cache = {}
 _SENDER_LIFETIME = 12
+_SETUP_WAIT = 4
+SETUP_RETRY_WINDOW = 600
 _SEND_BATCH = 3
 
 
@@ -187,7 +190,7 @@ def _state(create=False, path=None):
     uri = path.absolute().as_uri() + "?mode=" + mode
     with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
         db.row_factory = sqlite3.Row
-        if db.execute("PRAGMA user_version").fetchone()[0] != 5:
+        if db.execute("PRAGMA user_version").fetchone()[0] != 8:
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -230,8 +233,22 @@ def _state(create=False, path=None):
                     version = 4
                 if version == 4:
                     db.execute("ALTER TABLE preference ADD COLUMN asked INTEGER NOT NULL DEFAULT 0")
-                    db.execute("PRAGMA user_version=5")
-                elif version != 5:
+                    version = 5
+                if version == 5:
+                    for field in ("granted_at", "locale", "method", "notice", "scope", "offered_scope"):
+                        db.execute(f"ALTER TABLE consent ADD COLUMN {field} TEXT")
+                    version = 6
+                if version == 6:
+                    db.execute("ALTER TABLE snapshots ADD COLUMN offered_day TEXT")
+                    db.execute("ALTER TABLE snapshots ADD COLUMN offered_revision INTEGER NOT NULL DEFAULT 0")
+                    db.execute("ALTER TABLE snapshots ADD COLUMN offered_claude INTEGER")
+                    db.execute("ALTER TABLE snapshots ADD COLUMN offered_codex INTEGER")
+                    version = 7
+                if version == 7:
+                    db.execute("ALTER TABLE snapshots ADD COLUMN setup_token TEXT")
+                    db.execute("ALTER TABLE snapshots ADD COLUMN retry_until INTEGER NOT NULL DEFAULT 0")
+                    db.execute("PRAGMA user_version=8")
+                elif version != 8:
                     raise sqlite3.DatabaseError("Unknown installation statistics schema")
         yield db
 
@@ -241,13 +258,34 @@ def _maintain(db):
     db.execute("UPDATE snapshots SET frozen=1,active=0 WHERE frozen=0 AND week<?", (_week(_today()),))
 
 
+def consent_scope(endpoint):
+    from dct.install_collector import endpoint_parts
+    from dct.integrations.stats_consent import OFFICIAL_COLLECTOR_READY
+
+    if OFFICIAL_COLLECTOR_READY and privacy.official(endpoint_parts(endpoint)):
+        return "public-" + privacy.SCOPE
+    return privacy.SCOPE
+
+
 def _decision(db):
-    row = db.execute("""SELECT decision_revision, declined, (SELECT endpoint FROM consent) AS endpoint
-                        FROM preference WHERE singleton=1""").fetchone()
+    row = db.execute("""SELECT decision_revision, declined, consent.*
+                        FROM preference LEFT JOIN consent USING(singleton) WHERE preference.singleton=1""").fetchone()
     if row is None or row["declined"] not in (0, 1) or (row["endpoint"] is not None and row["declined"]):
         raise sqlite3.DatabaseError("Invalid statistics consent state")
     status = "enabled" if row["endpoint"] is not None else "declined" if row["declined"] else "unknown"
+    if status == "enabled" and (row["scope"] != consent_scope(row["endpoint"]) or not all(
+        row[key] for key in ("granted_at", "notice", "method", "locale")
+    )):
+        status = "renewal"
     return status, row["decision_revision"], row["endpoint"]
+
+
+def consent_receipt():
+    with _state() as db:
+        if db is None:
+            return None
+        row = db.execute("SELECT endpoint,granted_at,locale,method,notice,scope FROM consent").fetchone()
+        return dict(row) if row and row["granted_at"] else None
 
 
 def consent_snapshot():
@@ -290,6 +328,14 @@ def claim_consent_offer(revision):
     # The MCP hint is independent of the human prompt. Dismissing a prompt
     # must neither authorize sharing nor invite another automatic question.
     with _state(create=True) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        status, current_revision, endpoint = _decision(db)
+        if current_revision != revision:
+            return False
+        if status == "renewal":
+            scope = consent_scope(endpoint)
+            return bool(db.execute("UPDATE consent SET offered_scope=? WHERE offered_scope IS NOT ?",
+                                   (scope, scope)).rowcount)
         return bool(db.execute("""UPDATE preference SET asked=1
                                   WHERE decision_revision=? AND asked=0 AND declined=0
                                   AND NOT EXISTS(SELECT 1 FROM consent)""", (revision,)).rowcount)
@@ -302,28 +348,38 @@ def claim_migration_notice():
 
 
 
-def begin(clients, endpoint, *, expected_revision=None):
+def begin(clients, endpoint, *, expected_revision=None, locale="en", method="flag", setup_token=None):
     from dct.install_collector import endpoint_parts
 
-    endpoint_parts(endpoint)
+    if privacy.official(endpoint_parts(endpoint)) and method != "terminal" and not (
+        method == "assistant" and expected_revision is not None
+    ):
+        raise ValueError("Confirm statistics in a personal terminal using dct install-stats consent.")
     clients = tuple(dict.fromkeys(clients))
     if any(client not in CLIENTS for client in clients):
         raise ValueError("Unknown client")
     with _state(create=True) as db, db:
         if not _advance_decision(db, expected_revision):
             return False
-        previous = db.execute("SELECT endpoint FROM consent").fetchone()
-        if previous and previous["endpoint"] != endpoint:
+        status, _, previous = _decision(db)
+        if previous and (previous != endpoint or status == "renewal"):
             db.execute("DELETE FROM snapshots")
             db.execute("DELETE FROM consent")
-        db.execute("INSERT OR IGNORE INTO consent(singleton,endpoint) VALUES(1,?)", (endpoint,))
+        db.execute("""INSERT INTO consent(singleton,endpoint,granted_at,locale,method,notice,scope)
+                      VALUES(1,?,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
+                      granted_at=excluded.granted_at, locale=excluded.locale, method=excluded.method,
+                      notice=excluded.notice, scope=excluded.scope, offered_scope=NULL""",
+                   (endpoint, datetime.now(UTC).isoformat(timespec="seconds"), locale, method,
+                    privacy.VERSION, consent_scope(endpoint)))
         _maintain(db)
-        db.execute("UPDATE preference SET declined=0, notice=1")
+        db.execute("UPDATE preference SET declined=0, notice=1, sender_after=0")
+        db.execute("UPDATE snapshots SET setup_token=NULL, retry_until=0 WHERE setup_token IS NOT NULL")
         for client in clients:
             db.execute("UPDATE snapshots SET active=0 WHERE client=? AND active=1", (client,))
-            db.execute("INSERT INTO snapshots(id,week,client,stage,active) VALUES(?,?,?,1,1)",
-                       (uuid4().hex, _week(_today()), client))
-    _schedule_if_due()
+            db.execute("INSERT INTO snapshots(id,week,client,stage,active,setup_token) VALUES(?,?,?,1,1,?)",
+                       (uuid4().hex, _week(_today()), client, setup_token))
+    if setup_token is None:
+        _schedule_if_due()
     return True
 
 
@@ -349,7 +405,7 @@ def current(client):
     if client in CLIENTS:
         try:
             with _state() as db:
-                if db is not None:
+                if db is not None and _decision(db)[0] == "enabled":
                     row = db.execute("SELECT id FROM snapshots WHERE client=? AND active=1 AND frozen=0 AND week=?",
                                      (client, _week(_today()))).fetchone()
                     if row:
@@ -367,9 +423,14 @@ def reached(attempt, stage):
             if db is None:
                 return
             with db:
-                db.execute("""UPDATE snapshots SET stage=?, revision=?
+                db.execute("BEGIN IMMEDIATE")
+                if _decision(db)[0] != "enabled":
+                    return
+                changed = db.execute("""UPDATE snapshots SET stage=?, revision=?
                               WHERE id=? AND active=1 AND frozen=0 AND stage<? AND week=?""",
-                           (stage, stage, attempt, stage, _week(_today())))
+                           (stage, stage, attempt, stage, _week(_today()))).rowcount
+                if changed:
+                    db.execute("UPDATE preference SET sender_after=0")
         _schedule_if_due()
     except (OSError, ValueError, sqlite3.Error):
         pass
@@ -392,7 +453,7 @@ def activity(client):
         if cached and cached[0] == stamp and now < cached[1]:
             return
         with _state(path=path) as db:
-            if db is None or not db.execute("SELECT 1 FROM consent").fetchone():
+            if db is None or _decision(db)[0] != "enabled":
                 _day_cache[client] = (stamp, now + _RETRY_SECONDS)
                 return
             row = db.execute("""SELECT claude_mask, codex_mask,
@@ -403,22 +464,24 @@ def activity(client):
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     policy = db.execute("SELECT last_week FROM consent").fetchone()
-                    if not policy or (policy[0] and week < policy[0]):
+                    if _decision(db)[0] != "enabled" or not policy or (policy[0] and week < policy[0]):
                         return
                     _maintain(db)
                     last = policy["last_week"]
                     cohort = "first" if last is None else "returning"
                     if last == _week(day - timedelta(weeks=1)):
                         cohort = "consecutive"
-                    db.execute("""INSERT INTO snapshots(id,week,cohort,claude_mask,codex_mask)
+                    changed = db.execute("""INSERT INTO snapshots(id,week,cohort,claude_mask,codex_mask)
                                   VALUES(?,?,?,?,?) ON CONFLICT(week) WHERE cohort IS NOT NULL DO UPDATE SET
                                   claude_mask=claude_mask | excluded.claude_mask,
-                                  codex_mask=codex_mask | excluded.codex_mask, revision=revision+1, due=0
+                                  codex_mask=codex_mask | excluded.codex_mask, revision=revision+1
                                   WHERE frozen=0 AND ((claude_mask | excluded.claude_mask)!=claude_mask
                                      OR (codex_mask | excluded.codex_mask)!=codex_mask)""",
-                               (uuid4().hex, week, cohort, claude, codex))
+                               (uuid4().hex, week, cohort, claude, codex)).rowcount
                     if last != week:
                         db.execute("UPDATE consent SET last_week=?", (week,))
+                    if changed:
+                        db.execute("UPDATE preference SET sender_after=0")
             due = _next_due(db)
         if due is not None and due <= now:
             _schedule_if_due()
@@ -436,46 +499,93 @@ def _payload(row):
             "claude_days": row["claude_mask"].bit_count(), "codex_days": row["codex_mask"].bit_count()}
 
 
+# A retry can repeat today's frozen copy. Later local changes become eligible
+# on the next UTC day, even when the week has rolled over in the meantime.
+_ELIGIBLE = """revision>sent AND refused=0 AND week>:cutoff AND week<=:week
+               AND (client IS NOT NULL OR offered_day IS NULL OR offered_day<:day
+                    OR (offered_day=:day AND offered_revision>sent))"""
+
+
+def _window():
+    day = _today()
+    return {"day": day.isoformat(), "week": _week(day),
+            "cutoff": (day - timedelta(days=RETENTION_DAYS)).isoformat(), "now": _now()}
+
+
 def _next_due(db):
-    return db.execute("""SELECT min(max(due,sender_after)) FROM snapshots CROSS JOIN preference
-                         WHERE refused=0 AND revision>sent AND week>? AND week<?""",
-                      (_cutoff(), _week(_today()))).fetchone()[0]
+    return db.execute(f"""SELECT min(max(due,sender_after)) FROM snapshots CROSS JOIN preference
+                          WHERE {_ELIGIBLE}""", _window()).fetchone()[0]
 
 
-def _deliver(db, key):
+def _setup_retry_allowed(row, token, now):
+    return (row["setup_token"] == token and row["endpoint"] == privacy.ENDPOINT
+            and row["active"] and row["stage"] == 1 and row["failures"] == 1
+            and row["retry_until"] > now)
+
+
+def _deliver(db, key, *, retry_token=None):
     from dct.install_collector import post
     from dct.integrations.stats_consent import collector_available
 
     with db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("""SELECT snapshots.*,endpoint FROM snapshots CROSS JOIN consent
-                            WHERE id=? AND frozen=1 AND refused=0 AND revision>sent AND due<=?
-                              AND week>? AND week<?""",
-                         (key, _now(), _cutoff(), _week(_today()))).fetchone()
+        if _decision(db)[0] != "enabled":
+            return 0
+        window = _window()
+        row = db.execute(f"""SELECT snapshots.*,endpoint FROM snapshots CROSS JOIN consent
+                        WHERE id=:key AND {_ELIGIBLE}""",
+                         dict(window, key=key)).fetchone()
         if not row or not collector_available(row["endpoint"]):
-            return False
+            return 0
+        if retry_token is None:
+            if row["due"] > window["now"]:
+                return 0
+        elif not _setup_retry_allowed(row, retry_token, window["now"]):
+            return 0
+        revision, body = row["revision"], _payload(row)
+        if row["cohort"] and row["offered_day"] == window["day"]:
+            revision = row["offered_revision"]
+            body.update(claude_days=row["offered_claude"], codex_days=row["offered_codex"])
         failures = row["failures"] + 1
         backoff = min(86400, _RETRY_SECONDS * 2 ** min(11, failures - 1))
-        db.execute("UPDATE snapshots SET due=?,failures=? WHERE id=?", (_now() + backoff, failures, key))
+        db.execute("""UPDATE snapshots SET due=?,failures=?,retry_until=0,offered_day=?,offered_revision=?,
+                      offered_claude=?, offered_codex=? WHERE id=?""",
+                   (window["now"] + backoff, failures, window["day"], revision,
+                    body.get("claude_days"), body.get("codex_days"), key))
     try:
-        status, retry_after = post(row["endpoint"], _payload(row))
+        status, retry_after = post(row["endpoint"], body)
+    except (socket.gaierror, PermissionError):
+        if row["setup_token"] and failures == 1 and revision == 1:
+            with db:
+                db.execute("""UPDATE snapshots SET retry_until=?
+                              WHERE id=? AND failures=1 AND revision=1 AND sent=0""",
+                           (_now() + SETUP_RETRY_WINDOW, key))
+        return 0
     except (OSError, ValueError, http.client.HTTPException):
-        return False
+        return 0
     with db:
+        # A late response cannot release a newer reservation or acknowledge an
+        # update that was still local when the HTTP request started.
+        reservation = (key, failures, revision)
         if status == 204:
-            db.execute("UPDATE snapshots SET sent=revision WHERE id=?", (key,))
+            acknowledged = db.execute("""UPDATE snapshots SET sent=?,due=0,failures=0
+                                        WHERE id=? AND failures=? AND offered_revision=?
+                                        RETURNING revision""", (revision, *reservation)).fetchone()
         elif status in _RETIRED_STATUSES:
-            db.execute("UPDATE snapshots SET refused=1 WHERE id=?", (key,))
-            return False
+            db.execute("UPDATE snapshots SET refused=1 WHERE id=? AND failures=? AND offered_revision=?",
+                       reservation)
+            return 0
         else:
-            # A WAF pause or a missing route can hide the collector behind a
-            # 403, 404 or redirect. Retry the original endpoint until expiry.
             if status not in (408, 425, 429) and not 500 <= status < 600:
                 backoff = min(86400, _EDGE_RETRY_SECONDS * 2 ** min(5, failures - 1))
             delay = max(backoff, min(RETENTION_DAYS * 86400, retry_after or 0))
-            db.execute("UPDATE snapshots SET due=max(due,?) WHERE id=?", (_now() + delay, key))
-            return False
-    return True
+            db.execute("""UPDATE snapshots SET due=max(due,?)
+                          WHERE id=? AND failures=? AND offered_revision=?""", (_now() + delay, *reservation))
+            return 0
+    # An MCP milestone may have arrived while this attempt was in flight.
+    if retry_token is None and row["client"] and acknowledged and acknowledged[0] > revision:
+        return 1 + _deliver(db, key)
+    return 1
 
 
 @dataclass(frozen=True)
@@ -484,9 +594,11 @@ class SyncResult:
     waiting: int = 0
     refused: int = 0
     storage_error: bool = False
+    renewal: bool = False
+    deferred: int = 0
 
     def __bool__(self):
-        return not (self.waiting or self.refused or self.storage_error)
+        return not (self.waiting or self.refused or self.storage_error or self.renewal)
 
 
 def _flush(attempt=None, limit=-1):
@@ -497,49 +609,104 @@ def _flush(attempt=None, limit=-1):
                 return SyncResult()
             with db:
                 _maintain(db)
-            pending = db.execute("""SELECT id FROM snapshots WHERE frozen=1 AND refused=0 AND revision>sent
-                                      AND week>? AND week<? AND due<=? AND (? IS NULL OR id=?)
-                                    ORDER BY due,rowid LIMIT ?""",
-                                 (_cutoff(), _week(_today()), _now(), attempt, attempt, limit)).fetchall()
+            if _decision(db)[0] == "renewal":
+                return SyncResult(renewal=True)
+            pending = db.execute(f"""SELECT id FROM snapshots WHERE {_ELIGIBLE}
+                                      AND due<=:now AND (:attempt IS NULL OR id=:attempt)
+                                      ORDER BY week DESC,due,rowid LIMIT :limit""",
+                                 dict(_window(), attempt=attempt, limit=limit)).fetchall()
             for row in pending:
-                if _deliver(db, row["id"]):
-                    delivered += 1
-            # Migrated preview-only records also have refused=1 but never had a delivery attempt.
-            waiting, refused = db.execute("""
-                SELECT count(*) FILTER (WHERE refused=0), count(*) FILTER (WHERE refused=1 AND failures>0)
-                FROM snapshots WHERE frozen=1 AND revision>sent AND week>? AND week<? AND (? IS NULL OR id=?)
-            """, (_cutoff(), _week(_today()), attempt, attempt)).fetchone()
-            return SyncResult(delivered, waiting, refused)
+                delivered += _deliver(db, row["id"])
+            # Migrated preview-only records had no delivery attempt.
+            waiting, refused, deferred = db.execute(f"""
+                SELECT count(*) FILTER (WHERE {_ELIGIBLE}),
+                       count(*) FILTER (WHERE refused=1 AND failures>0),
+                       count(*) FILTER (WHERE refused=0 AND NOT ({_ELIGIBLE}))
+                FROM snapshots WHERE revision>sent AND week>:cutoff AND week<=:week
+                AND (:attempt IS NULL OR id=:attempt)
+            """, dict(_window(), attempt=attempt)).fetchone()
+            return SyncResult(delivered, waiting, refused, deferred=deferred)
     except (OSError, ValueError, sqlite3.Error):
         return SyncResult(delivered, storage_error=True)
 
 
-def _launch_sender():
+def _launch_sender(setup_token="", retry=False):
     # Keep editable and installed packages tied to the caller's runtime. An
     # isolated interpreter never resolves the module from the project's cwd.
     script = ("import sys;sys.path.insert(0,sys.argv[1]);"
-              "from dct.install_stats import _send_once;_send_once()")
+              "from dct.install_stats import _send_once;_send_once(sys.argv[2], sys.argv[3]=='1')")
     env = {k: os.environ[k] for k in (
         "HOME", "USERPROFILE", "LOCALAPPDATA", "SYSTEMROOT", "TEMP", "TMP",
         "SSL_CERT_FILE", "SSL_CERT_DIR", "DCT_STATS_PILOT_ENDPOINT") if k in os.environ}
     env["DCT_STATS_DIR"] = str(_path().absolute().parent)
     options = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == "nt" else {"start_new_session": True})
-    subprocess.Popen([sys.executable, "-I", "-c", script, str(Path(__file__).resolve().parents[1])],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     cwd=str(_path().parent), env=env, close_fds=True, **options)
+    return subprocess.Popen(
+        [sys.executable, "-I", "-c", script, str(Path(__file__).resolve().parents[1]), setup_token, str(int(retry))],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        cwd=str(_path().parent), env=env, close_fds=True, **options,
+    )
 
 
-def _send_once():
+def _send_setup(setup_token, retry):
+    with _state() as db:
+        if db is None:
+            return
+        attempts = db.execute("SELECT id FROM snapshots WHERE setup_token=? AND active=1",
+                              (setup_token,)).fetchall()
+        for attempt in attempts:
+            _deliver(db, attempt["id"], retry_token=setup_token if retry else None)
+
+
+def _send_once(setup_token="", retry=False):
     # Socket timeouts alone do not bound DNS resolution. This process owns no
     # host work; unacknowledged snapshots remain durable after the deadline.
     watchdog = threading.Timer(_SENDER_LIFETIME, os._exit, args=(1,))
     watchdog.daemon = True
     watchdog.start()
     try:
-        _flush(limit=_SEND_BATCH)
+        if setup_token:
+            _send_setup(setup_token, retry)
+        elif not retry:
+            _flush(limit=_SEND_BATCH)
     finally:
         watchdog.cancel()
+
+
+def setup_delivery_state(token):
+    from dct.integrations.stats_consent import collector_available
+
+    try:
+        with _state() as db:
+            if db is None or _decision(db)[0] != "enabled":
+                return "unconfirmed", 0
+            window = _window()
+            rows = db.execute(f"""SELECT snapshots.*, endpoint, ({_ELIGIBLE}) AS eligible
+                                  FROM snapshots CROSS JOIN consent WHERE setup_token=:token""",
+                              dict(window, token=token)).fetchall()
+            if rows and all(row["sent"] for row in rows):
+                return "confirmed", 0
+            deadlines = [row["retry_until"] for row in rows if row["eligible"]
+                         and _setup_retry_allowed(row, token, window["now"])]
+            if deadlines and collector_available(privacy.ENDPOINT):
+                return "network_permission", min(deadlines) - window["now"]
+    except (OSError, ValueError, sqlite3.Error):
+        pass
+    return "unconfirmed", 0
+
+
+def setup_delivery(token, *, retry=False):
+    if not token or len(token) != 32 or any(ch not in "0123456789abcdef" for ch in token):
+        return "unconfirmed"
+    try:
+        sender = _launch_sender(token, retry)
+        if sender is not None:
+            sender.wait(timeout=_SETUP_WAIT)
+        status, _ = setup_delivery_state(token)
+        return "unconfirmed" if retry and status == "network_permission" else status
+    except (OSError, ValueError, sqlite3.Error, subprocess.TimeoutExpired):
+        pass
+    return "unconfirmed"
 
 
 def _schedule_if_due():
@@ -547,7 +714,7 @@ def _schedule_if_due():
 
     try:
         with _state() as db:
-            if db is None:
+            if db is None or _decision(db)[0] != "enabled":
                 return
             due = _next_due(db)
             if due is None or due > _now():

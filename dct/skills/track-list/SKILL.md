@@ -10,6 +10,20 @@ Default: open items in the current project (auto-detected from CWD), grouped
 by priority (P1 → P2 → P3 → future), compact `{cols, rows}` format. Resolved
 items are hidden unless explicitly requested.
 
+## Quick check for any items
+
+For a simple yes/no question about whether this project has any items, in any
+language, call `get_context_snapshot(include="recent_changes", since="all")`
+once. Use the current directory or pass an explicitly requested project slug.
+Read `recent_changes.items_changed.rows` for existence across all statuses,
+including closed items. If the project cannot be resolved, ask which project
+to use. Never fall back to a cross-project search. Answer in the user's
+language, name the returned project and stop. Skip project enumeration and
+separate status queries. The 20-row sample gives no reliable total.
+For outstanding work only, use `get_context_snapshot(include="none")` and
+`summary.total_open_in_project` (open plus in progress). For lists, IDs,
+filters or explicit cross-project questions, use the workflow below.
+
 ## Optional execution delegation
 
 Use an available Agent tool only when delegation is authorized; otherwise execute the same reads directly. A delegate returns a concise summary, not a different tracking policy.

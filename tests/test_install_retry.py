@@ -184,7 +184,7 @@ fi
     if compatible:
         assert proc.returncode == 0, proc.stderr
         expected.append("setup --quick --client codex")
-        assert (f"Add {tool_bin} to your shell PATH" in proc.stdout) == (not on_path)
+        assert (f"Add {tool_bin} to your shell PATH" in proc.stderr) == (not on_path)
     else:
         assert proc.returncode != 0
         assert "editable" in proc.stderr and "extras" in proc.stderr
@@ -486,7 +486,7 @@ esac
     run = subprocess.run(["sh", str(ROOT / "scripts/install.sh"), "--from-checkout", "--quick", "--client", "both"],
                          env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stderr
-    assert (tmp_path / "install").read_text().strip() == f"tool install --python 3.13 {ROOT}[mcp,pg]"
+    assert (tmp_path / "install").read_text().strip() == f"tool install --quiet --python 3.13 {ROOT}[mcp,pg]"
     assert (tmp_path / "update").exists()
     assert (tmp_path / "args").read_text().strip() == "setup --quick --client both"
     if failure:

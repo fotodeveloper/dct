@@ -29,7 +29,9 @@ function recordStatus(row, now) {
     if (!validShape(row)) return 400;
     const age = now - Date.parse(row.week + "T00:00:00Z");
     if (age < 0 || age >= 30 * DAY) return 400;
-    return age < 7 * DAY ? 425 : 204;
+    const elapsed = Math.floor(age / DAY) + 1;
+    if (row.claude_days > elapsed || row.codex_days > elapsed) return 400;
+    return 204;
 }
 
 export function validRecord(row, now) {
@@ -61,15 +63,18 @@ async function readRecord(request) {
     }
 }
 
-const attemptSQL = `INSERT INTO attempts(id, week, client, stage)
-    SELECT ?1, ?2, ?3, ?4 WHERE ?2 > date('now', '-30 days') AND ?2 <= date('now', '-7 days')
-    ON CONFLICT(id) DO UPDATE SET stage=excluded.stage
-    WHERE attempts.week=excluded.week AND attempts.client=excluded.client AND attempts.stage=excluded.stage`;
-const activitySQL = `INSERT INTO activity(id, week, cohort, claude_days, codex_days)
-    SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?2 > date('now', '-30 days') AND ?2 <= date('now', '-7 days')
-    ON CONFLICT(id) DO UPDATE SET cohort=excluded.cohort
-    WHERE activity.week=excluded.week AND activity.cohort=excluded.cohort
-      AND activity.claude_days=excluded.claude_days AND activity.codex_days=excluded.codex_days`;
+const inWindow = "?2 > date('now', '-30 days') AND ?2 <= date('now', '0 days')";
+const attemptSQL = `INSERT INTO hybrid_attempts(id, week, client, stage)
+    SELECT ?1, ?2, ?3, ?4 WHERE ${inWindow}
+    ON CONFLICT(id) DO UPDATE SET stage=max(hybrid_attempts.stage, excluded.stage)
+    WHERE hybrid_attempts.week=excluded.week AND hybrid_attempts.client=excluded.client`;
+const activitySQL = `INSERT INTO hybrid_activity(id, week, cohort, claude_days, codex_days)
+    SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${inWindow}
+        AND max(?4, ?5) <= julianday(date('now', '0 days')) - julianday(?2) + 1
+    ON CONFLICT(id) DO UPDATE SET
+        claude_days=max(hybrid_activity.claude_days, excluded.claude_days),
+        codex_days=max(hybrid_activity.codex_days, excluded.codex_days)
+    WHERE hybrid_activity.week=excluded.week AND hybrid_activity.cohort=excluded.cohort`;
 
 async function receive(request, env) {
     const url = new URL(request.url);
@@ -86,39 +91,42 @@ async function receive(request, env) {
     if (!budget.success) return 429;
     const { record, status } = await readRecord(request);
     if (status) return status;
+    if (request.headers.get("X-DCT-Delivery") !== "hybrid-1") return 400;
     const eligibility = recordStatus(record, Date.now());
     if (eligibility !== 204) return eligibility;
-    const statement = Object.hasOwn(record, "attempt")
+    const attempt = Object.hasOwn(record, "attempt");
+    const statement = attempt
         ? env.DB.prepare(attemptSQL).bind(record.attempt, record.week, record.client, record.stage)
-        : env.DB.prepare(activitySQL).bind(record.report, record.week, record.cohort, record.claude_days, record.codex_days);
+        : env.DB.prepare(activitySQL).bind(
+            record.report, record.week, record.cohort, record.claude_days, record.codex_days);
     const result = await statement.run();
     if (result.meta.changes === 1) return 204;
-    // Midnight can fall between the write and this read. An absent, unexpired
-    // row is retryable even if the second clock reading now says Monday.
-    const attempt = Object.hasOwn(record, "attempt");
-    const table = attempt ? "attempts" : "activity";
-    const match = attempt ? "week=? AND client=? AND stage=?"
-        : "week=? AND cohort=? AND claude_days=? AND codex_days=?";
+    // The D1 clock may lag the edge across midnight. An unexpired missing row is retryable.
+    const table = attempt ? "hybrid_attempts" : "hybrid_activity";
+    const match = attempt ? "week=? AND client=? AND stage>=?"
+        : "week=? AND cohort=? AND claude_days>=? AND codex_days>=?";
     const fields = attempt ? [record.week, record.client, record.stage]
         : [record.week, record.cohort, record.claude_days, record.codex_days];
     return env.DB.prepare(`SELECT CASE
         WHEN ? <= date('now', '-30 days') THEN 409
+        WHEN ? > date('now', '0 days') OR ? > julianday(date('now', '0 days')) - julianday(?) + 1 THEN 425
         ELSE COALESCE((SELECT CASE WHEN ${match} THEN 204 ELSE 409 END
                        FROM ${table} WHERE id=?), 425)
-        END AS status`).bind(record.week, ...fields, attempt ? record.attempt : record.report).first("status");
+        END AS status`).bind(record.week, record.week, attempt ? 0 : Math.max(record.claude_days, record.codex_days),
+            record.week, ...fields, attempt ? record.attempt : record.report).first("status");
 }
 
+const REPORT_DAYS = 180;
+
 export async function archive(db, now) {
-    const cutoff = new Date(now - 30 * DAY).toISOString().slice(0, 10);
+    const cutoff = new Date(now - REPORT_DAYS * DAY).toISOString().slice(0, 10);
     const queries = [
-        `INSERT INTO attempt_counts SELECT week, client, stage, count(*) FROM attempts
+        `INSERT INTO hybrid_attempt_counts SELECT week, client, stage, count(*) FROM hybrid_attempts
             WHERE week <= ? GROUP BY week, client, stage
             ON CONFLICT(week, client, stage) DO UPDATE SET n=n+excluded.n`,
-        "DELETE FROM attempts WHERE week <= ?",
-        `INSERT INTO activity_counts SELECT week, cohort, claude_days, codex_days, count(*) FROM activity
-            WHERE week <= ? GROUP BY week, cohort, claude_days, codex_days
-            ON CONFLICT(week, cohort, claude_days, codex_days) DO UPDATE SET n=n+excluded.n`,
-        "DELETE FROM activity WHERE week <= ?"
+        "DELETE FROM hybrid_attempts WHERE week <= ?",
+        "INSERT INTO hybrid_usage_history SELECT * FROM hybrid_live_usage WHERE week <= ?",
+        "DELETE FROM hybrid_activity WHERE week <= ?"
     ];
     await db.batch(queries.map(sql => db.prepare(sql).bind(cutoff)));
 }

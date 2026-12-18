@@ -1,5 +1,6 @@
 """Local language selection and presentation for the consent dialog."""
 
+import io
 import json
 import locale
 import os
@@ -7,8 +8,10 @@ import re
 import subprocess
 import sys
 import textwrap
+from contextlib import redirect_stdout
 from functools import cache
 
+from dct import privacy
 from dct.assets import assets_dir
 
 
@@ -61,6 +64,26 @@ def strings():
     return words if _printable("".join(words.values())) else _catalog()["en"]
 
 
+def language_code(words):
+    return next(lang for lang, entry in _catalog().items() if entry is words)
+
+
+def _display(text):
+    if not _printable(text):
+        text = text.replace("ł", "l")
+    print(text)
+
+
+def show_notice(lang=None):
+    lang = lang or language_code(strings())
+    if lang not in privacy.languages():
+        raise SystemExit("Available languages: " + ", ".join(privacy.languages()))
+    text = privacy.notice(lang)
+    if not _printable(text.replace("ł", "l")):
+        text = privacy.notice("en")
+    _display(text)
+
+
 def _paragraphs(*lines):
     for line in lines:
         wrapped = textwrap.fill(line, width=76, break_long_words=False, break_on_hyphens=False)
@@ -70,7 +93,7 @@ def _paragraphs(*lines):
 def preview(words, endpoint, official):
     print(words["heading"], end="\n\n")
     _paragraphs(words["why"])
-    print("\n" + words["question"] + "\n")
+    print()
     marks = "✓✗" if _printable("✓✗") else "+-"
     for key in ("setup", "usage", "clients"):
         print(f"  {marks[0]} {words[key]}")
@@ -78,37 +101,122 @@ def preview(words, endpoint, official):
     excluded = ("excluded", "identifier", "no_ip") if official else ("excluded", "identifier")
     for key in excluded:
         print(f"  {marks[1]} {words[key]}")
-    print()
-    _paragraphs(words["random_ids"],
-                words["destination"].format(destination="stats.dctools.dev" if official else endpoint),
-                words["logging" if official else "custom"])
+    if not official:
+        print()
+        _paragraphs(words["destination"].format(destination=endpoint), words["custom"])
     print("\n" + words["revoke"] + "\n")
 
 
-def details(words, endpoint, official):
-    separator = "·" if _printable("·") else "-"
-    print(f"\n{words['details'].split(' ', 1)[1]} {separator} {endpoint}")
-    policies = ("retention", "provider") if official else ("operator",)
-    for key in ("setup_info", "usage_info", "counts", "timing", "retry", "privacy", *policies):
+def _bullets(words, keys):
+    for key in keys:
+        print(textwrap.fill(words[key], width=76, initial_indent="  • " if _printable("•") else "  - ",
+                            subsequent_indent="    ", break_long_words=False, break_on_hyphens=False))
+
+
+def details(words, endpoint, official, *, full=False):
+    if full and official:
+        show_notice(language_code(words))
+        return
+    print("\n" + words["detail_title"] + "\n")
+    if not official:
+        print(endpoint)
+    if full:
+        for key in ("setup_info", "usage_info", "counts", "timing", "retry", "work_q", "work",
+                    "privacy", "custom_ip", "custom_keep"):
+            _paragraphs(words[key])
+            print()
+        _paragraphs(words["off"].format(off="dct\u00a0install-stats\u00a0off"))
         print()
-        _paragraphs(words[key])
-    print()
-    # Keep the revocation command copyable across line wraps.
-    _paragraphs(words["off"].format(off="dct\u00a0install-stats\u00a0off"))
+        return
+    _paragraphs(words["boundary"])
+    print("\n" + words["what_q"] + "\n")
+    _bullets(words, ("milestones", "days", "returns"))
+    for title, answers in (
+        ("identify_q", ("random_ids", "no_stable")),
+        ("when_q", ("cadence",)),
+        ("ip_q", ("ip" if official else "custom_ip",)),
+    ):
+        print("\n" + words[title] + "\n")
+        _paragraphs(*(words[key] for key in answers))
+    print("\n" + words["retention_q"] + "\n")
+    if official:
+        _bullets(words, ("device", "server", "totals"))
+        print()
+        _paragraphs(words["origin"])
+    else:
+        _paragraphs(words["custom_keep"])
+    print("\n" + words["off_q"] + "\n")
+    _paragraphs(words["control"].format(off="dct\u00a0install-stats\u00a0off"))
+    if official:
+        print()
+        _paragraphs(words["policy_hint"])
     print()
 
 
-def ask(words, endpoint, official):
-    choices = [words[key].split(" ", 1) for key in ("yes", "no", "details")]
-    labels = [f"[{key}] {label}" for key, label in choices]
-    labels[1] += f" ({words['default']})"
-    prompt = "    ".join(labels) + "  "
-    answers = {"": False, "n": False, "no": False, "y": True, "yes": True}
-    for choice, tokens in zip((True, False, "details"), choices, strict=True):
+def assistant_question(words, endpoint, official, renewal, review):
+    with redirect_stdout(io.StringIO()) as summary:
+        if renewal:
+            print(words["renewal"])
+        preview(words, endpoint, official)
+    with redirect_stdout(io.StringIO()) as more:
+        details(words, endpoint, official)
+    question = {
+        "field": "statistics", "review": review, "prompt": words["confirm"],
+        "summary": summary.getvalue().strip(), "details": more.getvalue().strip(),
+        "options": [{"value": key, "label": words[key].split(" ", 1)[1]} for key in ("yes", "no", "details")],
+    }
+    if official:
+        question.update(policy=["dct", "privacy", "--lang", language_code(words)], policy_label=words["policy"])
+    return question
+
+
+class Back(Exception):
+    """Return to the previous prompt without accepting or declining."""
+
+
+def ask(words, endpoint, official, navigation=None):
+    yes, no, more = [words[key].split(" ", 1) for key in ("yes", "no", "details")]
+    labels = [f"[{yes[0]} / Enter] {yes[1]}", f"[{no[0]}] {no[1]}"]
+    answers = {"n": False, "no": False, "y": True, "yes": True}
+    for choice, tokens in ((True, yes), (False, no), ("details", more)):
         for token in tokens:
             answers[token.casefold()] = choice
+    page = "summary"
     while True:
-        action = answers.get(input(prompt).strip().casefold())
-        if action != "details":
-            return action
-        details(words, endpoint, official)
+        buttons = labels.copy()
+        if page == "summary":
+            buttons.append(f"[{more[0]}] {more[1]}")
+        elif page == "details" and official:
+            buttons.append(f"[P] {words['policy']}")
+        can_go_back = page != "summary" or (navigation and navigation["back"])
+        if can_go_back:
+            buttons.append(f"[<] {words['back']}")
+        if page != "summary":
+            print(words["confirm"])
+        raw = input("    ".join(buttons) + "  ")
+        if raw == "":
+            return True
+        reply = raw.strip().casefold()
+        if can_go_back and reply in ("<", "back", words["back"].casefold()):
+            if page == "summary":
+                raise Back
+            if page == "policy":
+                page = "details"
+                details(words, endpoint, official)
+            else:
+                page = "summary"
+                preview(words, endpoint, official)
+            continue
+        if page == "details" and official and reply in ("p", words["policy"].casefold()):
+            show_notice(language_code(words))
+            page = "policy"
+            continue
+        action = answers.get(reply)
+        if action == "details":
+            details(words, endpoint, official)
+            page = "details"
+            continue
+        if action is None and navigation:
+            print(words["invalid"])
+            continue
+        return action

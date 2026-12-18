@@ -1,12 +1,26 @@
 """Build the standalone POSIX installer from a tagged dctracker source distribution."""
 
 import argparse
+import json
+import re
+import shlex
 import tarfile
 import tomllib
 from email.parser import BytesParser
 from pathlib import Path
 
 from dct.core.version import normalize_version
+
+
+def _bootstrap_messages(catalog):
+    keys = ("preparing", "bootstrap", "reuse_install", "incomplete", "migrate", "restore", "path_failed")
+    cases = []
+    for language, words in catalog.items():
+        if not re.fullmatch("[a-z]{2}", language):
+            raise ValueError("Invalid installer language")
+        values = [f"        {key}={shlex.quote(words[key])}" for key in keys]
+        cases.extend([f"    {language}|{language}[-_.]*)", *values, "        ;;"])
+    return "\n".join(cases).encode()
 
 
 def build_installer(tag: str, sdist: Path, output: Path) -> None:
@@ -29,6 +43,10 @@ def build_installer(tag: str, sdist: Path, output: Path) -> None:
                 or project["name"] != "dctracker" or project["version"] != version):
             raise ValueError("Package identity or version disagrees with the release tag")
         source = read("scripts/install.sh")
+        languages = b"    # dct-installer-languages"
+        if languages in source:
+            catalog = json.loads(read("dct/assets/setup-strings.json"))
+            source = source.replace(languages, _bootstrap_messages(catalog))
 
     marker = b"\nrelease_package=''\n"
     if source.count(marker) != 1:

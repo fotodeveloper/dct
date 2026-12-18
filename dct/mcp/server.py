@@ -31,6 +31,10 @@ from dct.integrations.stats_consent import migration_notice_middleware
 
 _INSTRUCTIONS = (
         "Deterministic Context Tracker — cross-project work tracking.\n\n"
+        'For a yes/no question about any items in this project, use one call to '
+        'get_context_snapshot(include="recent_changes", since="all"). Check '
+        'recent_changes.items_changed.rows for existence across all statuses. '
+        'Do not count this capped sample or enumerate projects. Ask for the project on resolution failure.\n\n'
         "RESOURCES (all soft-delete ledgers, never hard-deleted):\n"
         "- items: features/todos/issues/ideas/improvements (open/in_progress/resolved/wont_fix)\n"
         "- checkpoints: acceptance criteria on items (pending/done/rejected)\n"

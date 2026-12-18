@@ -118,7 +118,7 @@ def test_freeze_and_status_specific_retries(setup, monkeypatch):
     install_stats.activity("claude")
     today[0] += timedelta(days=6)
     install_stats.activity("claude")
-    assert install_stats.sync() and sent == []
+    assert sent == []
     today[0] += timedelta(days=1)
     install_stats.reached(attempt, 3)
     assert install_stats.current("claude") is None
@@ -249,7 +249,7 @@ def test_unknown_schema_is_preserved_when_declining(setup):
         assert db.execute("PRAGMA user_version").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize("prior,expected", [(False, "unknown"), (True, "enabled")])
+@pytest.mark.parametrize("prior,expected", [(False, "unknown"), (True, "renewal")])
 def test_v2_consent_migration_preserves_evidence_only(prior, expected, setup):
     today, sent = setup
     path = install_stats._path()
@@ -269,7 +269,7 @@ def test_v2_consent_migration_preserves_evidence_only(prior, expected, setup):
             db.execute("INSERT INTO snapshots(id,week,client,stage,active) VALUES('old','2026-11-16','codex',1,1)")
     assert install_stats.consent_status() == expected
     today[0] += timedelta(days=7)
-    assert install_stats.sync()
+    assert install_stats.sync().renewal is prior
     assert sent == []
 
 
@@ -314,8 +314,9 @@ def test_detached_sender_delivers_closed_week_after_short_lived_cli_exits(setup)
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            arrived.set()
-            release.wait(5)
+            if len(received) == 2:
+                arrived.set()
+                release.wait(5)
             self.send_response(204)
             self.end_headers()
 
@@ -332,12 +333,14 @@ def test_detached_sender_delivers_closed_week_after_short_lived_cli_exits(setup)
             install_stats.begin([], endpoint)
             install_stats.activity("codex")
             expected, = weekly()
+            with sqlite3.connect(install_stats._path()) as db:
+                db.execute("UPDATE preference SET sender_after=0")
             root = Path(__file__).resolve().parents[1]
             env = {**os.environ, "PYTHONPATH": str(root), "DCT_STATS_DIR": str(install_stats._path().parent)}
             subprocess.run([sys.executable, "-c", "from dct.install_stats import activity; activity('cli')"],
                            cwd=root, env=env, timeout=4, check=True)
             assert arrived.wait(4)
-            assert received == [expected]
+            assert received[1] == expected and received[0]["cohort"] == "consecutive"
         finally:
             release.set()
             server.shutdown()
@@ -457,7 +460,7 @@ def test_local_gate_neither_schedules_nor_consumes_a_delivery_attempt(setup, mon
     monkeypatch.setattr(install_stats, "_launch_sender", lambda: launches.append(True))
     monkeypatch.setattr(consent, "OFFICIAL_COLLECTOR_READY", False)
     monkeypatch.delenv(consent.PILOT_ENV, raising=False)
-    install_stats.begin(["codex"], consent.DEFAULT_STATS_ENDPOINT)
+    install_stats.begin(["codex"], consent.DEFAULT_STATS_ENDPOINT, method="terminal")
     today[0] += timedelta(days=7)
     install_stats._schedule_if_due()
     assert not launches
@@ -529,7 +532,7 @@ def test_cli_expires_stored_ids_even_without_new_activity_bits(setup):
     old = weekly()[0]["report"]
     today[0] += timedelta(days=28)
     install_stats.activity("cli")
-    assert install_stats.sync().delivered == 1
+    assert install_stats.sync().delivered == 2
     today[0] += timedelta(days=2)
     install_stats.activity("cli")
     with sqlite3.connect(install_stats._path()) as db:
@@ -545,6 +548,7 @@ def test_cli_expires_stored_ids_even_without_new_activity_bits(setup):
     "https://999.0.0.1/attempts", "https://a.example/\nattempts", "https://[::1%25zone]/attempts",
 ])
 def test_bad_address_cannot_drop_queue_or_reach_http(url, monkeypatch):
+    monkeypatch.setattr(install_stats, "_launch_sender", lambda: None)
     from dct.integrations import stats_consent as consent
 
     install_stats.begin(["codex"], URL)
@@ -561,3 +565,113 @@ def test_bad_address_cannot_drop_queue_or_reach_http(url, monkeypatch):
     assert before == (install_stats.consent_snapshot(), install_stats.rows())
     with pytest.raises(ValueError):
         install_collector.post(url, {})
+
+
+def test_milestones_and_weekly_updates_trigger_without_waiting_for_rollover(setup, monkeypatch):
+    today, requests = setup
+    monkeypatch.setattr(install_stats, "_launch_sender", install_stats.sync)
+    install_stats.begin(["codex"], URL)
+    attempt = install_stats.current("codex")
+    assert [r["stage"] for _, r in requests] == [1]
+    install_stats.reached(attempt, 2)
+    install_stats.reached(attempt, 2)
+    install_stats.reached(attempt, 3)
+    assert [r["stage"] for _, r in requests] == [1, 2, 3]
+    assert all(r["attempt"] == attempt for _, r in requests)
+    install_stats.activity("cli")
+    first = requests[-1][1]
+    assert first["cohort"] == "first" and first["codex_days"] == 0
+    install_stats.activity("codex")
+    install_stats.activity("claude")
+    assert install_stats.sync().delivered == 0 and len(requests) == 4
+    today[0] += timedelta(days=1)
+    install_stats.activity("codex")
+    assert requests[-1][1] == {**first, "claude_days": 1, "codex_days": 2}
+    assert len(requests) == 5
+    today[0] += timedelta(days=13)
+    install_stats.activity("claude")
+    assert requests[-1][1]["cohort"] == "returning"
+    assert requests[-1][1]["report"] != first["report"]
+
+
+def test_usage_retry_freezes_only_the_transmitted_revision_and_carries_late_days(setup, monkeypatch):
+    today, sent = setup
+    today[0] += timedelta(days=6)
+    clock = [1000]
+    monkeypatch.setattr(install_stats, "_now", lambda: clock[0])
+
+    def post(url, body):
+        sent.append(body)
+        if len(sent) == 1:
+            install_stats.activity("codex")
+            return 429, 120
+        return 204, None
+
+    monkeypatch.setattr(install_collector, "post", post)
+    install_stats.begin([], URL)
+    install_stats.activity("cli")
+    assert install_stats.sync().waiting == 1
+    install_stats.activity("claude")
+    clock[0] += 119
+    assert install_stats.sync().waiting == 1 and len(sent) == 1
+    clock[0] += 1
+    assert install_stats.sync().delivered == 1
+    assert sent[0] == sent[1]
+    assert install_stats.sync().delivered == 0
+    today[0] += timedelta(days=1)
+    install_stats.activity("cli")
+    assert install_stats.sync().delivered == 2
+    older, newer = sorted(sent[2:], key=lambda row: row["week"])
+    assert older == {**sent[0], "codex_days": 1, "claude_days": 1}
+    assert newer["cohort"] == "consecutive" and newer["report"] != older["report"]
+
+
+def test_inflight_milestone_cannot_acknowledge_newer_stage(setup, monkeypatch):
+    _, sent = setup
+    install_stats.begin(["claude"], URL)
+    attempt = install_stats.current("claude")
+
+    def post(url, body):
+        sent.append(body["stage"])
+        if body["stage"] == 1:
+            install_stats.reached(attempt, 3)
+            assert not install_stats.sync().delivered
+        return 204, None
+
+    monkeypatch.setattr(install_collector, "post", post)
+    install_stats.sync()
+    assert sent == [1, 3]
+    assert install_stats.sync().delivered == 0
+
+
+def test_simultaneous_sync_claims_one_usage_snapshot(setup):
+    _, sent = setup
+    install_stats.begin([], URL)
+    install_stats.activity("codex")
+    with ThreadPoolExecutor(5) as pool:
+        results = list(pool.map(lambda _: install_stats.sync(), range(10)))
+    assert sum(result.delivered for result in results) == len(sent) == 1
+
+
+def test_new_milestone_honors_retry_after_and_revocation_in_flight(setup, monkeypatch):
+    _, sent = setup
+    clock = [1000]
+    monkeypatch.setattr(install_stats, "_now", lambda: clock[0])
+    install_stats.begin(["codex"], URL)
+    attempt = install_stats.current("codex")
+
+    def post(url, body):
+        sent.append(body["stage"])
+        if len(sent) == 1:
+            return 429, 300
+        install_stats.disable()
+        return 204, None
+
+    monkeypatch.setattr(install_collector, "post", post)
+    assert install_stats.sync().waiting == 1
+    install_stats.reached(attempt, 2)
+    clock[0] += 299
+    assert install_stats.sync().waiting == 1 and sent == [1]
+    clock[0] += 1
+    assert install_stats.sync().delivered == 1 and sent == [1, 2]
+    assert not install_stats.rows() and not install_stats.enabled()

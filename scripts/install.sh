@@ -3,6 +3,17 @@ set -eu
 
 release_package=''
 package=$release_package
+
+# The release builder embeds only the messages needed before Python is available.
+bootstrap_language=${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}
+if [ -t 0 ] && [ -x /usr/bin/defaults ]; then
+    preferred=$(/usr/bin/defaults read -g AppleLanguages 2>/dev/null | sed -n '2s/[^a-zA-Z]*\([a-zA-Z][a-zA-Z]\).*/\1/p')
+    bootstrap_language=${preferred:-$bootstrap_language}
+fi
+case "$bootstrap_language" in
+    # dct-installer-languages
+    *) ;;
+esac
 if [ "${1:-}" = "--from-checkout" ]; then
     if [ -n "$release_package" ]; then
         printf '%s\n' 'Use the script inside your source checkout for --from-checkout.' >&2
@@ -16,8 +27,16 @@ fi
 request_migration() {
     if [ -d "$1" ] && [ ! -x "$1/bin/dct" ] &&
        [ ! -f "$1/uv-receipt.toml" ] && [ ! -f "$1/pipx_metadata.json" ]; then
+        if [ -n "${incomplete:-}" ]; then
+            printf '%s\n%s\n' "$incomplete" "$1" >&2
+            exit 1
+        fi
         printf '%s\n' "Found an incomplete DCT environment at $1." >&2
         printf '%s\n' 'Inspect its contents and check for other DCT installations. If this directory is abandoned, move it to a safe backup location and rerun the installer.' >&2
+        exit 1
+    fi
+    if [ -n "${migrate:-}" ]; then
+        printf '%s\n%s\n' "$migrate" "$1" >&2
         exit 1
     fi
     printf '%s\n' "Found an existing DCT installation at $1." >&2
@@ -44,14 +63,14 @@ use_existing() {
             if [ "$visibility" = public ]; then
                 case ":$PATH:" in
                     *":$candidate_bin:"*) ;;
-                    *) printf '%s\n' "Add $candidate_bin to your shell PATH for DCT commands and shell hooks." ;;
+                    *) printf '%s\n' "${path_failed:-Add $candidate_bin to your shell PATH for DCT commands and shell hooks.} ($candidate_bin)" >&2 ;;
                 esac
                 PATH="$candidate_bin:$PATH"
                 export PATH
             else
-                printf '%s\n' 'DCT has no public launcher. Restore it with the original package manager so new terminals and shell hooks can find dct.' >&2
+                printf '%s\n' "${restore:-DCT has no public launcher. Restore it with the original package manager so new terminals and shell hooks can find dct.}" >&2
             fi
-            printf '%s\n' "Using the existing DCT installation at $candidate."
+            printf '%s\n' "${reuse_install:-Using the existing DCT installation at} $candidate" >&2
             exec "$candidate" setup "$@"
         fi
         request_migration "$candidate"
@@ -93,15 +112,15 @@ else
 fi
 
 if [ -z "$package" ]; then
-    printf '%s\n' 'Use the install.sh asset from a DCT release, or run the source script with --from-checkout.' >&2
+    printf '%s\n' 'Use the install_dct.sh asset from a DCT release, or run the source script with --from-checkout.' >&2
     exit 1
 fi
 
 if ! command -v uv >/dev/null 2>&1; then
-    printf '%s\n' 'Installing uv for the current user to manage DCT and Python.'
+    printf '%s\n' "${bootstrap:-Installing uv for the current user to manage DCT and Python.}" >&2
     installer=$(curl --fail --silent --show-error --location --proto '=https' https://astral.sh/uv/install.sh)
     install_bin=${UV_INSTALL_DIR:-$user_bin}
-    UV_INSTALL_DIR="$install_bin" sh -c "$installer"
+    UV_INSTALL_DIR="$install_bin" sh -c "$installer" >&2
     PATH="$install_bin:$PATH"
     export PATH
 fi
@@ -110,10 +129,11 @@ bin=$(uv tool dir --bin)
 use_existing public "$bin/dct" "$@"
 tools=$(uv tool dir)
 check_tool "$tools/dctracker" "$@"
-uv tool install --python 3.13 "$package"
+[ ! -t 0 ] || printf '%s\n' "${preparing:-Preparing DCT and its dependencies...}" >&2
+uv tool install --quiet --python 3.13 "$package" >&2
 case ":$PATH:" in
     *":$bin:"*) ;;
-    *) uv tool update-shell || printf '%s\n' "Could not update your shell. Add $bin to PATH for DCT commands and hooks." >&2 ;;
+    *) uv tool update-shell >&2 || printf '%s\n' "${path_failed:-Could not update your shell. Add $bin to PATH for DCT commands and hooks.} ($bin)" >&2 ;;
 esac
 PATH="$bin:$PATH"
 export PATH

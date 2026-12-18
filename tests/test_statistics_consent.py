@@ -14,6 +14,11 @@ from dct import cli, install_stats
 from dct.integrations import stats_consent as consent
 
 
+@pytest.fixture(autouse=True)
+def no_background_http(monkeypatch):
+    monkeypatch.setattr(install_stats, "_launch_sender", lambda: None)
+
+
 @pytest.fixture
 def pilot(monkeypatch, tmp_path):
     monkeypatch.setattr(consent.consent_ui, "language", lambda: "en")
@@ -24,6 +29,7 @@ def pilot(monkeypatch, tmp_path):
 
 
 def test_unverified_default_is_never_offered(pilot, monkeypatch, capsys):
+    monkeypatch.setattr(consent, "OFFICIAL_COLLECTOR_READY", False)
     monkeypatch.delenv(consent.PILOT_ENV)
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unverified offer"))
     consent.configure(None, None, ())
@@ -38,10 +44,10 @@ def test_first_human_command_prompts_once_and_decline_survives_retry(pilot, monk
     answers = iter(["n"])
     monkeypatch.setattr("builtins.input", lambda *_: next(answers))
     cli.main()
-    assert "Weekly reports" in capsys.readouterr().out
+    assert "Installation progress" in capsys.readouterr().out
     assert install_stats.consent_status() == "declined"
     cli.main()
-    assert "Weekly reports" not in capsys.readouterr().out
+    assert "Installation progress" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("interrupt", [KeyboardInterrupt, EOFError])
@@ -101,6 +107,9 @@ def test_actual_setup_continues_with_unknown_statistics_schema(tmp_path, choice)
            "DCT_STATS_DIR": str(private), "PYTHONPATH": str(src),
            "PATH": os.pathsep.join((str(Path(sys.executable).parent), "/usr/bin", "/bin"))}
     args = [sys.executable, "-m", "dct.cli", "setup", "--quick", "--client", "codex", choice]
+    for key in ("DCT_ACTOR_CLIENT", "DCT_ACTOR_TYPE", "CLAUDECODE", "CODEX_THREAD_ID",
+                "CLAUDE_CODE_ENTRYPOINT", "CODEX_CI", "DCT_HOOK"):
+        env.pop(key, None)
     if choice == "--statistics":
         args.extend(["--stats-endpoint", "http://127.0.0.1:12345/attempts"])
     proc = subprocess.run(args, cwd=work, env=env, capture_output=True, text=True, check=True)
@@ -629,7 +638,8 @@ def test_setup_interrupt_stops_before_database_configuration(pilot, monkeypatch)
 
     monkeypatch.setattr("builtins.input", stop)
     monkeypatch.setattr(first_run, "installed_executable", lambda: sys.executable)
-    monkeypatch.setattr(first_run, "_configure_database", lambda *_: pytest.fail("continued setup"))
+    monkeypatch.setattr(first_run, "assistant_session", lambda: False)
+    monkeypatch.setattr(first_run, "bootstrap_engine", lambda: pytest.fail("continued setup"))
     args = cli.build_parser().parse_args(["setup", "--quick", "--client", "codex"])
     with pytest.raises(KeyboardInterrupt):
         first_run.setup(args)

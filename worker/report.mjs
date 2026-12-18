@@ -5,9 +5,9 @@ import { validWeek } from "./worker.mjs";
 
 const workerDirectory = dirname(fileURLToPath(import.meta.url));
 
-function previousMonday() {
+function currentMonday() {
     const utc = new Date();
-    utc.setUTCDate(utc.getUTCDate() - (utc.getUTCDay() + 6) % 7 - 7);
+    utc.setUTCDate(utc.getUTCDate() - (utc.getUTCDay() + 6) % 7);
     return utc.toISOString().slice(0, 10);
 }
 
@@ -61,10 +61,10 @@ export function formatReport(week, usage, installations, now = Date.now()) {
 
 function main(args) {
     const location = args[0] === "--remote" ? args.shift() : "--local";
-    const week = args.shift() ?? previousMonday();
+    const week = args.shift() ?? currentMonday();
     if (args.length || !validWeek(week)) throw new Error("Usage: node report.mjs [--remote] [YYYY-MM-DD (Monday)]");
-    const [usage] = query(week, "weekly_usage", location);
-    const installations = query(week, "installation_totals", location);
+    const [usage] = query(week, "hybrid_weekly_usage", location);
+    const installations = query(week, "hybrid_installation_totals", location);
     console.log(formatReport(week, usage, installations));
 }
 

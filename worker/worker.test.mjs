@@ -12,9 +12,11 @@ const week = now.toISOString().slice(0,10);
 const activity = { report: "11111111111141118111111111111111", week, cohort: "first", claude_days: 1, codex_days: 0 };
 const attempt = { attempt: activity.report, week, client: "claude", stage: 1 };
 
-function environment() {
+function environment(beforeRetirement = false) {
     const sql = new DatabaseSync(":memory:");
     sql.exec(readFileSync(new URL("./migrations/0001_usage.sql", import.meta.url), "utf8"));
+    sql.exec(readFileSync(new URL("./migrations/0002_hybrid.sql", import.meta.url), "utf8"));
+    if (!beforeRetirement) retire(sql);
     class Statement {
         constructor(query, params = []) { this.query = query; this.params = params; }
         bind(...params) { return new Statement(this.query, params); }
@@ -40,7 +42,7 @@ function environment() {
     return { sql, DB, SOURCE_RATE: allow, LOCATION_RATE: allow };
 }
 function request(body, extra) {
-    return new Request("https://collector.example/attempts", { method: "POST", headers: { "Content-Type":"application/json" },
+    return new Request("https://collector.example/attempts", { method: "POST", headers: { "Content-Type":"application/json", "X-DCT-Delivery": "hybrid-1" },
         body: JSON.stringify(body), ...extra });
 }
 
@@ -52,7 +54,7 @@ test("week window includes day 29 and excludes day 30 and future reports", () =>
         assert.equal(validRecord({...activity, codex_days: days}, +now + 7 * 86400000), days <= 7);
     }
     for (const row of [activity, attempt]) {
-        assert.ok(!validRecord(row, +now + 7 * 86400000 - 1));
+        assert.ok(validRecord(row, +now));
         assert.ok(validRecord(row, +now + 7 * 86400000));
     }
 });
@@ -79,10 +81,10 @@ test("public surface accepts only bounded known records and requires both limite
     assert.equal((await worker.fetch(request(activity), {...env, SOURCE_RATE:undefined})).status, 503);
     assert.equal((await worker.fetch(request(activity), {...env, LOCATION_RATE:undefined})).status, 503);
     assert.equal((await worker.fetch(request(activity), {...env, DB:undefined})).status, 503);
-    assert.equal(env.sql.prepare("SELECT count(*) AS n FROM activity").get().n, 0);
+    assert.equal(env.sql.prepare("SELECT count(*) AS n FROM hybrid_activity").get().n, 0);
 });
 
-test("frozen reports accept identical retries, reject changes and survive rollup", async () => {
+test("cumulative reports accept older retries, reject identity changes and survive rollup", async () => {
     const env = environment();
     const both = {...activity, codex_days:1};
     for (const row of [both, both,
@@ -92,47 +94,39 @@ test("frozen reports accept identical retries, reject changes and survive rollup
     }
     assert.equal((await worker.fetch(request({...activity,cohort:"returning"}),env)).status,409);
     assert.equal((await worker.fetch(request({...attempt,client:"codex"}),env)).status,409);
-    assert.equal((await worker.fetch(request(attempt),env)).status,409);
-    assert.equal((await worker.fetch(request(activity),env)).status,409);
-    const usage = {...env.sql.prepare("SELECT * FROM weekly_usage").get()};
-    const installations = {...env.sql.prepare("SELECT * FROM installation_totals").get()};
+    assert.equal((await worker.fetch(request(attempt),env)).status,204);
+    assert.equal((await worker.fetch(request(activity),env)).status,204);
+    const usage = {...env.sql.prepare("SELECT * FROM hybrid_weekly_usage").get()};
+    const installations = {...env.sql.prepare("SELECT * FROM hybrid_installation_totals").get()};
     assert.deepEqual(usage, { week,active:2,claude:1,codex:1,claude_days:1,codex_days:1,
         only_claude:0,both:1,only_codex:0,only_cli:1,consecutive:0,first:1,returning_after_break:1 });
     assert.deepEqual(installations,{week,client:"claude",started:1,connected:1,first_item:1});
-    await archive(env.DB,+now+29*86400000);
-    assert.equal(env.sql.prepare("SELECT count(*) AS n FROM attempts").get().n,1);
-    for (let i=0;i<2;i++) await worker.scheduled({scheduledTime: +now+30*86400000}, env);
-    for (const table of ["activity","attempts"]) {
+    await archive(env.DB,+now+179*86400000);
+    assert.equal(env.sql.prepare("SELECT count(*) AS n FROM hybrid_attempts").get().n,1);
+    for (let i=0;i<2;i++) await worker.scheduled({scheduledTime: +now+180*86400000}, env);
+    for (const table of ["hybrid_activity","hybrid_attempts"]) {
         assert.equal(env.sql.prepare("SELECT count(*) AS n FROM " + table).get().n,0);
     }
-    assert.deepEqual({...env.sql.prepare("SELECT * FROM weekly_usage").get()},usage);
-    assert.deepEqual({...env.sql.prepare("SELECT * FROM installation_totals").get()},installations);
+    assert.deepEqual({...env.sql.prepare("SELECT * FROM hybrid_weekly_usage").get()},usage);
+    assert.deepEqual({...env.sql.prepare("SELECT * FROM hybrid_installation_totals").get()},installations);
     assert.match(formatReport(week, usage,[installations]), /Claude Code\s+1\s+50.0%\s+1.0/);
     assert.match(formatReport(week, undefined, []),/Active consenting installations: 0/);
 });
 
 
-test("valid open-week records are retryable, including at the database boundary", async () => {
+test("active days cannot exceed elapsed days at either the edge or D1", async () => {
+    for (let day=0; day<7; day++) {
+        assert.ok(validRecord({...activity, codex_days: day+1}, +now + day*86400000));
+        assert.ok(!validRecord({...activity, claude_days: day+2}, +now + day*86400000));
+    }
     const env = environment();
-    const open = new Date(+now + 7 * 86400000).toISOString().slice(0, 10);
-    for (const row of [attempt, activity]) {
-        const response = await worker.fetch(request({...row, week: open}), env);
-        assert.equal(response.status, 425);
-        assert.equal(response.headers.get("Retry-After"), "60");
-        assert.equal(response.headers.get("Cache-Control"), "no-store");
-        assert.equal((await worker.fetch(request({...row, week: open, extra: 1}), env)).status, 400);
-    }
-    const ahead = { ...env, DB: {
-        prepare(query) {
-            return env.DB.prepare(query.replaceAll("date('now',", "date('now', '-7 days',"));
-        }
+    const db = {prepare(query) {
+        return env.DB.prepare(query.replaceAll("date('now',", "date('" + week + "',"));
     }};
-    for (const row of [attempt, activity]) {
-        assert.equal((await worker.fetch(request(row), ahead)).status, 425);
-    }
-    for (const table of ["attempts", "activity"]) {
-        assert.equal(env.sql.prepare("SELECT count(*) AS n FROM " + table).get().n, 0);
-    }
+    const response = await worker.fetch(request({...activity, claude_days:2}), {...env, DB:db});
+    assert.equal(response.status,425);
+    assert.equal(response.headers.get("Retry-After"), "60");
+    assert.equal(env.sql.prepare("SELECT count(*) AS n FROM hybrid_activity").get().n,0);
 });
 
 test("rate limits use distinct source and location keys before any write", async () => {
@@ -153,7 +147,7 @@ test("rate limits use distinct source and location keys before any write", async
         const expected = [["SOURCE_RATE", "192.0.2.1"]];
         if (blocked === "LOCATION_RATE") expected.push(["LOCATION_RATE", "ingestion"]);
         assert.deepEqual(calls, expected);
-        assert.equal(env.sql.prepare("SELECT count(*) AS n FROM attempts").get().n, 0);
+        assert.equal(env.sql.prepare("SELECT count(*) AS n FROM hybrid_attempts").get().n, 0);
     }
 });
 
@@ -168,7 +162,7 @@ test("D1 rejects a report exactly 30 days old even if the edge still accepts it"
             const response = await worker.fetch(request(row), {...env, DB: db});
             assert.equal(response.status, age === 30 ? 409 : 204);
         }
-        for (const table of ["attempts", "activity"]) {
+        for (const table of ["hybrid_attempts", "hybrid_activity"]) {
             assert.equal(env.sql.prepare("SELECT count(*) AS n FROM " + table).get().n, Number(age === 29));
         }
     }
@@ -176,8 +170,8 @@ test("D1 rejects a report exactly 30 days old even if the edge still accepts it"
 
 test("a Monday rollover after the failed insert cannot retire a missing report", async () => {
     const env = environment();
-    const past = new Date(+now + 6 * 86400000).toISOString().slice(0, 10);
-    const monday = new Date(+now + 7 * 86400000).toISOString().slice(0, 10);
+    const past = new Date(+now - 86400000).toISOString().slice(0, 10);
+    const monday = new Date(+now).toISOString().slice(0, 10);
     const DB = {prepare(query) {
         const date = query.startsWith("INSERT") ? past : monday;
         return env.DB.prepare(query.replaceAll("date('now',", "date('" + date + "',"));
@@ -196,4 +190,78 @@ test("operator reports mark partial weeks up to the exact UTC cutoff", () => {
     assert.match(partial, /Partial data/);
     assert.ok(partial.includes(new Date(cutoff).toISOString()));
     assert.doesNotMatch(formatReport(week, undefined, [], cutoff), /Partial data/);
+});
+
+function retire(sql) {
+    sql.exec(readFileSync(new URL("./migrations/0003_retire_pilot.sql", import.meta.url), "utf8"));
+}
+
+test("unversioned pilot requests cannot reach either set of tables during rollout", async () => {
+    const env = environment(true);
+    for (const body of [activity, attempt]) {
+        for (const version of [null, "", "hybrid-2"]) {
+            const headers = {"Content-Type": "application/json"};
+            if (version !== null) headers["X-DCT-Delivery"] = version;
+            assert.equal((await worker.fetch(request(body, {headers}),env)).status,400);
+        }
+    }
+    for (const table of ["activity","attempts","hybrid_activity","hybrid_attempts"]) {
+        assert.equal(env.sql.prepare("SELECT count(*) n FROM "+table).get().n, 0);
+    }
+});
+
+test("retirement refuses even one old raw or aggregate row", () => {
+    const fixtures = {
+        attempts: "('a','2024-01-01','claude',1)",
+        activity: "('b','2024-01-01','first',1,0)",
+        activity_counts: "('2024-01-01','returning',4,2,2)",
+        attempt_counts: "('2024-01-01','claude',3,2)"
+    };
+    for (const [table, row] of Object.entries(fixtures)) {
+        const {sql} = environment(true);
+        sql.exec("INSERT INTO "+table+" VALUES "+row);
+        assert.throws(() => retire(sql), /CHECK constraint failed/);
+        assert.equal(sql.prepare("SELECT count(*) n FROM "+table).get().n,1);
+        assert.equal(sql.prepare("SELECT count(*) n FROM sqlite_master WHERE type='view'").get().n,5);
+    }
+});
+
+test("retirement preserves hybrid raw data, totals, reports and daily cleanup", async () => {
+    const env = environment(true);
+    for (const body of [activity, attempt]) assert.equal((await worker.fetch(request(body),env)).status,204);
+    env.sql.exec(`
+        INSERT INTO hybrid_attempt_counts VALUES ('2024-01-01','claude',3,2);
+        INSERT INTO hybrid_usage_history SELECT '2024-01-01',1,1,1,1,1,0,0,1,0,0,1,0;
+    `);
+    const reports = () => ["hybrid_weekly_usage", "hybrid_installation_totals"].map(
+        name => env.sql.prepare("SELECT * FROM "+name+" ORDER BY week").all());
+    const before = reports();
+    retire(env.sql);
+    assert.deepEqual(reports(), before);
+    assert.deepEqual(env.sql.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT GLOB 'hybrid_*'").all(), []);
+    for (const days of [30,179,180,181]) {
+        await archive(env.DB, +now + days * 86400000);
+        for (const table of ["hybrid_activity","hybrid_attempts"]) {
+            assert.equal(env.sql.prepare("SELECT count(*) n FROM "+table).get().n, Number(days<180));
+        }
+        assert.deepEqual(reports(), before);
+    }
+});
+
+test("open week accepts progress and out of order retries never regress totals", async () => {
+    const env = environment();
+    const open = new Date(+now + 7 * 86400000).toISOString().slice(0, 10);
+    for (const stage of [1, 3, 2, 1]) {
+        assert.equal((await worker.fetch(request({...attempt, week: open, stage}), env)).status, 204);
+    }
+    for (const [claude_days,codex_days] of [[0,0],[1,1],[0,1],[1,0]]) {
+        assert.equal((await worker.fetch(request({...activity, week: open, claude_days, codex_days}), env)).status, 204);
+    }
+    assert.equal(env.sql.prepare("SELECT first_item FROM hybrid_installation_totals").get().first_item, 1);
+    const totals = env.sql.prepare("SELECT * FROM hybrid_weekly_usage").get();
+    assert.equal(totals.active, 1);
+    assert.equal(totals.both, 1);
+    for (const row of [attempt, activity]) {
+        assert.equal((await worker.fetch(request(row),env)).status, 409);
+    }
 });

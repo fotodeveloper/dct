@@ -314,9 +314,10 @@ def test_parent_and_subprocess_leave_an_inherited_statistics_profile_intact(tmp_
     env = {**os.environ, "DCT_STATS_DIR": str(external), "DCT_STATS_PILOT_ENDPOINT": "http://127.0.0.1:1/attempts"}
     for key in ("DCT_TEST_DATABASE_URL", "DCT_EXPECT_PG", "PYTEST_ADDOPTS", "PYTEST_CURRENT_TEST"):
         env.pop(key, None)
-    subprocess.run([sys.executable, "-c",
-                    "from dct import install_stats as s; s.begin(['claude'], 'http://127.0.0.1:1/attempts')"],
-                   env=env, check=True, cwd=root)
+    # The fixture's own detached sender would change the reference file after the byte snapshot.
+    seed = ("from dct import install_stats as s; s._launch_sender = lambda: None; "
+            "s.begin(['claude'], 'http://127.0.0.1:1/attempts')")
+    subprocess.run([sys.executable, "-c", seed], env=env, check=True, cwd=root)
     before = target.read_bytes()
     result = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                              "tests/test_home_isolation.py::test_home_lookups_and_env_resolve_to_a_fresh_fake_home",

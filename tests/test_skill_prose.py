@@ -522,3 +522,15 @@ def test_triage_topic_is_a_short_name(which):
     assert "`topic` a short name of what was reviewed, a few words" in flat, which
     assert "it becomes the page title and the first line of the decision text" in flat, which
     assert "`scope` holds the detail" in flat, which
+
+
+def test_existence_shortcut_is_available_before_the_listing_workflow():
+    from dct.mcp.server import _INSTRUCTIONS
+
+    root = Path(__file__).resolve().parents[1]
+    contract = 'get_context_snapshot(include="recent_changes", since="all")'
+    for text in (_skill("track-list"), (root / "dct/assets/codex-track-list.md").read_text(),
+                 (root / "docs/assistant-fallbacks.md").read_text().split("## `/track-list` fallback")[1]):
+        first = text.split("Step 1: Parse user intent")[0]
+        assert contract in first and "recent_changes.items_changed.rows" in first
+    assert contract in _INSTRUCTIONS

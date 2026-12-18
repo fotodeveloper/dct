@@ -1,4 +1,4 @@
-"""HTTP transport for closed-week statistics records."""
+"""HTTP transport for cumulative statistics records."""
 
 import http.client
 import ipaddress
@@ -75,6 +75,6 @@ def post(url, row):
     # With a missing port http.client parses the final IPv6 component as a port.
     port = parts.port if parts.port is not None else connection.default_port
     with closing(connection(parts.hostname, port, timeout=2)) as client:
-        client.request("POST", parts.path, json.dumps(row).encode(), {"Content-Type": "application/json"})
+        client.request("POST", parts.path, json.dumps(row).encode(), {"Content-Type": "application/json", "X-DCT-Delivery": "hybrid-1"})
         response = client.getresponse()
         return response.status, _retry_after(response.getheader("Retry-After"))

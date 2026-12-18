@@ -283,6 +283,6 @@ def test_release_installer_from_project_sdist(tmp_path):
     result = _run_build(tmp_path, "sdist")
     assert result.returncode == 0, result.stdout + result.stderr
     version = tomllib.loads((tmp_path / "pyproject.toml").read_text())["project"]["version"]
-    output = tmp_path / "asset/install.sh"
+    output = tmp_path / "asset/install_dct.sh"
     build_installer(f"v{version}", next((tmp_path / "dist").glob("*.tar.gz")), output)
     assert f"dctracker[mcp,pg]=={version}" in output.read_text()

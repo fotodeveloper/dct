@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -58,8 +59,9 @@ def test_setup_retry_and_first_task_over_stdio(tmp_path, monkeypatch, receiver, 
 
     from dct import paths
 
-    monkeypatch.delenv("DCT_ACTOR_CLIENT", raising=False)
-    monkeypatch.delenv("CLAUDECODE", raising=False)
+    for key in ("DCT_ACTOR_CLIENT", "DCT_ACTOR_TYPE", "CLAUDECODE", "CODEX_THREAD_ID",
+                "CLAUDE_CODE_ENTRYPOINT", "CODEX_CI", "DCT_HOOK"):
+        monkeypatch.delenv(key, raising=False)
     project = tmp_path / "example"
     project.mkdir()
     root = Path(__file__).resolve().parents[1]
@@ -113,8 +115,14 @@ def test_setup_retry_and_first_task_over_stdio(tmp_path, monkeypatch, receiver, 
     assert weekly[0]["codex_days"] == 1
     assert weekly[0]["claude_days"] == 0
     assert weekly[0]["cohort"] == "first"
-    assert install_stats.sync()
-    assert delivered == [], "Even explicit sync must keep every current-week report local"
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        if weekly[0] in delivered and any(row.get("stage") == 3 for row in delivered):
+            break
+        time.sleep(0.05)
+    assert weekly[0] in delivered
+    assert any(row.get("stage") == 3 and row["client"] == "codex" for row in delivered)
+    assert sum("report" in row for row in delivered) == 1
 
     cli = [sys.executable, "-m", "dct.cli"]
     subprocess.run([*cli, "install-stats", "off"], cwd=project, stdin=subprocess.DEVNULL, check=True)

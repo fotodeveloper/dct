@@ -91,11 +91,11 @@ def test_consent_prompt_preview_precedes_enable_and_rejects_implicit_endpoint(in
     monkeypatch.setattr(stats_consent, "human_terminal", lambda: True)
     started = []
     monkeypatch.setattr(first_run.install_stats, "begin", lambda *args, **kwargs: started.append(args) or True)
-    interactive("d", "")
+    interactive("d", "n")
     first_run._configure_statistics(None, endpoint, ("claude",))
     assert started == []
     preview = " ".join(capsys.readouterr().out.split())
-    for field in (endpoint, "MCP connected", "first task saved", "active days", "UTC week", "30 days", "IP"):
+    for field in (endpoint, "active days", "30 days", "IP", "dct install-stats off"):
         assert field in preview
     interactive("yes")
     stats_consent.terminal_consent(endpoint)
@@ -109,6 +109,7 @@ def test_noninteractive_repair_preserves_opt_in_and_explicit_off_clears_it(monke
     monkeypatch.setattr(first_run.sys.stdin, "isatty", lambda: False)
     monkeypatch.setattr(stats_consent, "human_terminal", lambda: False)
     stats = first_run.install_stats
+    monkeypatch.setattr(stats, "_launch_sender", lambda: None)
     stats.begin(["codex"], "https://private.example/attempts")
     before = stats.consent_snapshot(), stats.rows()
     assert before[0][0] == "enabled" and before[0][2] == "https://private.example/attempts"
@@ -147,6 +148,9 @@ def test_both_clients_are_attempted_and_missing_jq_is_reported_separately(tmp_pa
            "DCT_DATABASE_URL": paths.sqlite_url(tmp_path / "db.sqlite"),
            "DCT_CONFIG_PATH": str(home / "dct.toml"),
            "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    for key in ("DCT_ACTOR_TYPE", "DCT_ACTOR_CLIENT", "CLAUDECODE", "CODEX_THREAD_ID",
+                "CLAUDE_CODE_ENTRYPOINT", "CODEX_CI", "DCT_HOOK"):
+        env.pop(key, None)
     result = subprocess.run([sys.executable, "-m", "dct.cli", "setup", "--client", "both", "--quick"],
                             cwd=project, env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 1, result
@@ -222,12 +226,13 @@ def test_unattended_client_selection_requires_one_detected_client(monkeypatch, d
     assert first_run.select_clients("both") == ("claude", "codex")
 
 
-def test_interactive_client_selection_rejects_unknown_answer(monkeypatch):
+def test_interactive_client_selection_retries_unknown_answer(monkeypatch):
     monkeypatch.setattr(first_run.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(first_run.shutil, "which", lambda name: True)
-    monkeypatch.setattr("builtins.input", lambda: "invalid")
-    with pytest.raises(ValueError, match="--client"):
-        first_run.select_clients(None)
+    monkeypatch.setattr(stats_consent.consent_ui, "language", lambda: "en")
+    answers = iter(["invalid", "2"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert first_run.select_clients(None) == ("codex",)
 
 
 @pytest.mark.slow
@@ -247,6 +252,7 @@ def test_linked_worktree_reuses_main_registration_without_duplicate(engine, tmp_
 
 @pytest.mark.parametrize("client", ["both", "claude", None])
 def test_custom_claude_home_refused_before_any_setup_write(tmp_path, monkeypatch, client):
+    monkeypatch.setattr(first_run, "assistant_session", lambda: False)
     alt = tmp_path / "alternative"
     alt.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(alt))
