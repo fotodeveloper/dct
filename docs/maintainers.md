@@ -82,6 +82,20 @@ a narrower matrix published 1.2.0 while CI was red on 3.11. The PostgreSQL
 and SQLite floor lanes run in `ci.yml` only: wait for a green CI run on
 `main` before pushing the tag.
 
+### Publish the matching installer
+
+For a release that includes the quickstart, use the source distribution from the successful PyPI publish job. Download its `dist` artifact, or download that version's source distribution from its PyPI project page. Generate the installer locally with Python 3.11+ from the DCT source checkout:
+
+```sh
+tag=vX.Y.Z
+python -m scripts.build_installer "$tag" "dist/dctracker-${tag#v}.tar.gz" --output "dist/$tag/install_dct.sh"
+sh -n "dist/$tag/install_dct.sh"
+```
+
+Use the actual tag for `vX.Y.Z`. The generator checks both PKG-INFO and pyproject.toml against the tag and gets the launcher from that same archive. The resulting standalone script installs the matching PyPI version on a fresh machine and preserves a compatible existing installation.
+
+When the exact package is available on PyPI and the owner authorizes publication, attach the file to the GitHub release for the same tag, for example with `gh release upload "$tag" "dist/$tag/install_dct.sh"`. Publish the release with the asset attached so the README download instructions work immediately. A draft release can hold the asset until that point. The PyPI workflow does not create this GitHub release or upload its asset. Verify that the release lists `install_dct.sh` and its download matches the locally generated file.
+
 ### Integration verification
 
 Test installers and upgrades with temporary client homes. Mocking one legacy
@@ -91,8 +105,7 @@ wire tests with explicit temporary database/config paths. A working handshake
 is separate from fresh-client skill acceptance.
 
 Keep configuration symlinks attached to their targets, and refresh copied assets
-only when their ownership inventory still matches. Probe each actual Python in
-isolated mode so the working directory cannot shadow installed wheel metadata.
+only when their ownership inventory still matches. Probe each actual Python with the working directory and Python path overrides excluded. Keep user packages visible only to the current interpreter when its user site is enabled.
 
 ### Advertised numbers
 

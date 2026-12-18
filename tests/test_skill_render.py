@@ -264,3 +264,25 @@ def test_picker_description_respects_documented_character_bounds(source_tree, le
     else:
         with pytest.raises(ValueError, match='short_description'):
             render_all(source_tree)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(importlib.util.find_spec("setuptools") is None, reason="An existing setuptools build runtime is required; tests never install it")
+def test_release_installer_from_project_sdist(tmp_path):
+    import tomllib
+
+    from scripts.build_installer import build_installer
+
+    root = Path(__file__).resolve().parents[1]
+    for name in ("setup.py", "pyproject.toml", "MANIFEST.in", "README.md", "LICENSE",
+                 "scripts/render_skills.py", "scripts/install.sh", "docs/assistant-fallbacks.md"):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, target)
+    shutil.copytree(root / "dct", tmp_path / "dct", ignore=shutil.ignore_patterns("__pycache__"))
+    result = _run_build(tmp_path, "sdist")
+    assert result.returncode == 0, result.stdout + result.stderr
+    version = tomllib.loads((tmp_path / "pyproject.toml").read_text())["project"]["version"]
+    output = tmp_path / "asset/install_dct.sh"
+    build_installer(f"v{version}", next((tmp_path / "dist").glob("*.tar.gz")), output)
+    assert f"dctracker[mcp,pg]=={version}" in output.read_text()

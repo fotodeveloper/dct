@@ -342,7 +342,7 @@ def test_triage_prepare_publishes_the_page_once_after_dependencies(which):
     assert "recorded with **prefill** steps 1 and 2 only" in flat, which
     assert "The page is built and published once, after step 4" in flat, which
     assert "Called from **prepare**" in flat and "prefill ends here" in flat, which
-    assert "through **prefill** steps 1 and 2, the entry carrying `reason`" in flat, which
+    assert "re-submits under its own label through **prefill** steps 1 and 2" in flat, which
 
 
 @pytest.mark.parametrize("which", TRIAGE_DOCS)
@@ -451,6 +451,9 @@ def test_triage_runs_one_exchange_round_and_leaves_requirements_to_the_owner(whi
     assert "There is no second round" in flat, which
     assert "A requirement choice (a spec-gap, two requirements in conflict, class decide) " \
         "always goes to the owner, even when every voice agrees" in flat, which
+    assert "Omit `reason` when both `dec` and `opt` stay the same" in flat, which
+    assert "first proposal against the card’s `baseline`" in flat, which
+    assert "card-specific evidence in `note`" in flat, which
     coordinator = [a for a in _call_args(text, "suggest_findings") if 'role="coordinator"' in a]
     assert coordinator and all("reason" in a for a in coordinator), which
     annotations = _call_args(text, "annotate_findings")
@@ -519,3 +522,15 @@ def test_triage_topic_is_a_short_name(which):
     assert "`topic` a short name of what was reviewed, a few words" in flat, which
     assert "it becomes the page title and the first line of the decision text" in flat, which
     assert "`scope` holds the detail" in flat, which
+
+
+def test_existence_shortcut_is_available_before_the_listing_workflow():
+    from dct.mcp.server import _INSTRUCTIONS
+
+    root = Path(__file__).resolve().parents[1]
+    contract = 'get_context_snapshot(include="recent_changes", since="all")'
+    for text in (_skill("track-list"), (root / "dct/assets/codex-track-list.md").read_text(),
+                 (root / "docs/assistant-fallbacks.md").read_text().split("## `/track-list` fallback")[1]):
+        first = text.split("Step 1: Parse user intent")[0]
+        assert contract in first and "recent_changes.items_changed.rows" in first
+    assert contract in _INSTRUCTIONS

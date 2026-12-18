@@ -201,7 +201,10 @@ def _suite_isolation(tmp_path_factory):
             p for p in (REPO_ROOT, os.environ.get("PYTHONPATH", "")) if p
         ),
     }
-    saved = {key: os.environ.get(key) for key in overrides}
+    private_stats = ("DCT_STATS_DIR", "DCT_STATS_PILOT_ENDPOINT")
+    saved = {key: os.environ.get(key) for key in (*overrides, *private_stats)}
+    for key in private_stats:
+        os.environ.pop(key, None)
     os.environ.update(overrides)
     try:
         yield tmp

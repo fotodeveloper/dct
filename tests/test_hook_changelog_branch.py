@@ -543,7 +543,15 @@ def test_dct_upgrade_heals_a_drifted_hook_lib_and_doctor_is_clean_again(
     from dct import update
     from dct.integrations import codex
 
-    copy_dir = installed(copy=True)
+    if drift == "outdated":
+        old = tmp_path / "previous-package"
+        shutil.copytree(HOOKS_DIR, old)
+        (old / LIB_NAME).write_text("# previous package version\n")
+        with monkeypatch.context() as previous:
+            previous.setattr(claude, "HOOKS_DIR", old)
+            copy_dir = installed(copy=True)
+    else:
+        copy_dir = installed(copy=True)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(claude, "CLAUDE_HOOKS_DIR", copy_dir)
     claude_json = tmp_path / "claude.json"
@@ -566,8 +574,6 @@ def test_dct_upgrade_heals_a_drifted_hook_lib_and_doctor_is_clean_again(
     lib = copy_dir / LIB_NAME
     if drift == "missing":
         lib.unlink()
-    else:
-        lib.write_text("# stale lib from an older install\n")
     before = hook_assets()
     assert before["status"] == "error" and LIB_NAME in before["message"]
 

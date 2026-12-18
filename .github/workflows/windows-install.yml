@@ -1,0 +1,46 @@
+name: Windows wheel installation
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  installed-wheel:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        # Generated skill files are compared byte for byte with LF output.
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: "false"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Build from the source distribution and install into a fresh environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $wheels = @(Get-ChildItem -Path dist -Filter 'dctracker-*.whl')
+          if ($wheels.Count -ne 1) { throw 'Expected one dctracker wheel' }
+          $envDir = Join-Path $env:RUNNER_TEMP 'DCT test venv'
+          python -m venv $envDir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $scripts = Join-Path $envDir 'Scripts'
+          $python = Join-Path $scripts 'python.exe'
+          & $python -m pip install "$($wheels[0].FullName)[mcp,pg]"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $jqDir = Split-Path (Get-Command jq.exe -ErrorAction Stop).Source
+          $env:PATH = "$scripts;$env:ProgramFiles\Git\bin;$jqDir;$env:SystemRoot\System32;$env:SystemRoot"
+          & $python -I scripts/check_installed_wheel.py

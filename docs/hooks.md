@@ -1,5 +1,9 @@
 # dct hooks — wiring reference
 
+## Optional usage reporting
+
+With [usage reporting enabled](integrations.md#statistics-after-an-update), completed changelog checks, plan rescans and new mirrored checkpoints count toward the originating client’s active day. Configuration checks, skipped events and failed scans contribute nothing. A repeated Codex snapshot that adds no checkpoint does not count. Hooks never ask for consent. The weekly payload contains day totals without hook payloads, commands, paths or task text.
+
 ## Native Codex hooks
 
 `dct integrate install codex` (or `repair codex`) adds four native definitions

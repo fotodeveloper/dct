@@ -48,7 +48,7 @@ esac
 # whole point of the background pattern.
 log_dir="${TMPDIR:-/tmp}"
 log="${log_dir%/}/dct-rescan-$(date +%s)-$$.log"
-nohup dct plan rescan "$file" --quiet --resolve-uncertain >"$log" 2>&1 &
+DCT_ACTOR_CLIENT="${DCT_ACTOR_CLIENT:-claude-code}" nohup dct plan rescan "$file" --quiet --resolve-uncertain >"$log" 2>&1 &
 disown
 
 exit 0

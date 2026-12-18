@@ -4,11 +4,11 @@ Pure — takes file content (str), returns a ParseResult dataclass. No I/O,
 no DB, no LLM. Deterministic regex + state machine, code-fence-aware.
 
 Grammar per spec §7:
-  1. YAML frontmatter  — skipped for now (reserved for future use).
+  1. YAML frontmatter  — skip an initial --- block through its --- or ... delimiter.
   2. Plan ULID anchor  — first ``<!-- dct:plan:<ULID> -->`` on any line.
   3. Code fences       — ``` ``` ``` or ``~~~`` open/close; skip rules inside.
   4. Headings          — `^(#{1,6})\s+(.+)$` outside fences.
-  5. Section anchor    — next non-empty line after heading may be
+  5. Section anchor    — a line following a heading may be
                           ``<!-- dct:section:<ULID> parent=<ULID> -->``.
   6. Section type      — regex heuristic on heading text (sprint/task/...).
   7. Checkboxes        — `^(\s*)-\s+\[([ x])\]\s+(.*)$`.
@@ -39,8 +39,12 @@ RE_SECTION_ANCHOR = re.compile(
     rf"<!--\s*dct:section:(?P<ulid>{ULID_PATTERN})"
     rf"(?:\s+parent=(?P<parent>{ULID_PATTERN}))?\s*-->"
 )
+RE_RESERVED = re.compile(r"<!--\s*dct\b", re.IGNORECASE)
+RE_FRONT_START = re.compile(r"---[ \t]*(?:#.*)?")
+RE_FRONT_END = re.compile(r"(?:---|\.\.\.)[ \t]*(?:#.*)?")
+RE_CP_MARKER = re.compile(r"<!--\s*dct:cp:")
 RE_CP_ANCHOR = re.compile(
-    rf"<!--\s*dct:cp:(?P<ulid>{ULID_PATTERN})"
+    rf"{RE_CP_MARKER.pattern}(?P<ulid>{ULID_PATTERN})"
     rf"(?:\s+parent=(?P<parent>{ULID_PATTERN}))?\s*-->"
 )
 
@@ -103,6 +107,7 @@ class ParsedCheckpoint:
     parent_section_ulid: str | None = None
     checkbox_line: int = -1
     source_lines: str | None = None
+    has_anchor: bool = False
 
 
 @dataclass
@@ -112,6 +117,7 @@ class ParseResult:
     sections: list[ParsedSection] = field(default_factory=list)
     checkpoints: list[ParsedCheckpoint] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    front_matter_end: int = 0
 
 
 def slugify(text: str) -> str:
@@ -142,44 +148,54 @@ def classify_heading(text: str) -> tuple[str, Literal["high", "low"]]:
     return "uncertain", "low"
 
 
-def parse_plan(content: str) -> ParseResult:
-    """Parse a markdown plan file body and return structured sections/checkpoints.
+def _front_matter_end(lines: list[str]) -> int:
+    if not lines or not RE_FRONT_START.fullmatch(lines[0]):
+        return 0
+    for number, line in enumerate(lines[1:], 2):
+        if RE_FRONT_END.fullmatch(line):
+            return number
+    raise ValueError("Unclosed YAML front matter at line 1")
 
-    Pure function — no I/O. `content` is the full file content (UTF-8 string).
-    Line numbers in the result are 1-based relative to `content`. Thread-safe:
-    all state lives in local variables, no module-level mutation.
-    """
+
+def _reserved_anchor(line: str, number: int) -> re.Match[str] | None:
+    marker = RE_RESERVED.search(line)
+    if not marker:
+        return None
+    for pattern in (RE_PLAN_ANCHOR, RE_SECTION_ANCHOR, RE_CP_ANCHOR):
+        match = pattern.match(line, marker.start())
+        if match and not RE_RESERVED.search(line, match.end()):
+            return match
+    kind = "checkpoint" if RE_CHECKBOX.match(line) else "DCT"
+    raise ValueError(f"Invalid or repeated {kind} anchor at line {number}")
+
+
+def parse_plan(content: str) -> ParseResult:
+    """Line numbers refer to the unmodified source, starting at one."""
     result = ParseResult()
-    lines = content.splitlines()
+    lines = content.removeprefix("\ufeff").splitlines()
+    result.front_matter_end = _front_matter_end(lines)
 
     in_fence = False
     fence_marker: str | None = None
 
-    # Pending anchor from a comment that immediately precedes / follows a heading.
-    # We attach the NEXT non-empty line's anchor to the heading above.
-    last_heading_index: int | None = None  # index into result.sections
-
-    # Stack of (depth, section_index) for parent derivation via nesting.
+    last_heading_index: int | None = None
     heading_stack: list[tuple[int, int]] = []
-
-    # Structural parent derived from nesting — kept local per call (thread-safe).
+    # Anchors can follow headings, so parent IDs are resolved after parsing.
     section_parent_index: dict[int, int | None] = {}
 
     section_counter = 0
     checkpoint_counter = 0
 
-    for i, raw_line in enumerate(lines, start=1):
-        line = raw_line.rstrip("\n")
-
-        # 1. Fence tracking — toggles open/close; skip most rules inside.
+    for i, line in enumerate(lines, start=1):
+        if i <= result.front_matter_end:
+            continue
         fence_match = RE_FENCE.match(line)
         if fence_match:
-            marker = fence_match.group("marker")[:3]  # normalize to first 3 backticks/tildes
+            marker = fence_match.group("marker")[:3]
             if not in_fence:
                 in_fence = True
                 fence_marker = marker
             else:
-                # Close only if same fence kind (``` closes ```, not ~~~)
                 if fence_marker and marker == fence_marker:
                     in_fence = False
                     fence_marker = None
@@ -188,16 +204,20 @@ def parse_plan(content: str) -> ParseResult:
         if in_fence:
             continue
 
-        # 2. Plan anchor — first one wins.
-        plan_match = RE_PLAN_ANCHOR.search(line)
-        if plan_match and result.plan_ulid is None:
-            result.plan_ulid = plan_match.group("ulid")
-            result.plan_anchor_line = i
-            # Don't `continue` — an anchor can share a line with other content,
-            # though the convention is its own line. Keep processing heading/etc.
-
-        # 3. Heading?
+        marker = _reserved_anchor(line, i)
+        checkbox_match = RE_CHECKBOX.match(line)
         heading_match = RE_HEADING.match(line)
+        if marker and marker.re is RE_PLAN_ANCHOR:
+            if result.plan_ulid is not None or checkbox_match:
+                raise ValueError(f"Invalid or repeated plan anchor at line {i}")
+            result.plan_ulid = marker.group("ulid")
+            result.plan_anchor_line = i
+        if marker and marker.re is RE_CP_ANCHOR and not checkbox_match:
+            raise ValueError(f"Misplaced checkpoint anchor at line {i}")
+        if marker and marker.re is RE_SECTION_ANCHOR and (
+            last_heading_index is None or heading_match or checkbox_match
+        ):
+            raise ValueError(f"Misplaced section anchor at line {i}")
         if heading_match:
             hashes = heading_match.group("hashes")
             text = heading_match.group("text").strip()
@@ -214,11 +234,8 @@ def parse_plan(content: str) -> ParseResult:
             )
             section_counter += 1
 
-            # Parent derivation: pop stack until we find a depth < ours.
             while heading_stack and heading_stack[-1][0] >= depth:
                 heading_stack.pop()
-            # We store ULID parents only after anchors are resolved (§ below);
-            # for now, remember the parent section index (for post-pass fill-in).
             parent_section_index = heading_stack[-1][1] if heading_stack else None
 
             result.sections.append(section)
@@ -226,12 +243,10 @@ def parse_plan(content: str) -> ParseResult:
             heading_stack.append((depth, current_index))
             last_heading_index = current_index
 
-            # Stash parent index in a local sidecar for the post-pass.
             section_parent_index[current_index] = parent_section_index
             continue
 
-        # 4. Section anchor (HTML comment attached to the most recent heading).
-        section_anchor_match = RE_SECTION_ANCHOR.search(line)
+        section_anchor_match = marker if marker and marker.re is RE_SECTION_ANCHOR else None
         if section_anchor_match and last_heading_index is not None:
             target = result.sections[last_heading_index]
             if target.ulid is None:
@@ -245,18 +260,14 @@ def parse_plan(content: str) -> ParseResult:
                 )
             continue
 
-        # 5. Checkbox?
-        checkbox_match = RE_CHECKBOX.match(line)
         if checkbox_match:
             state_char = checkbox_match.group("state").lower()
             rest = checkbox_match.group("rest")
 
-            # Checkpoint anchor is embedded inside `rest`, before the text.
-            cp_anchor_match = RE_CP_ANCHOR.search(rest)
-            if cp_anchor_match:
-                cp_ulid = cp_anchor_match.group("ulid")
-                cp_parent = cp_anchor_match.group("parent")
-                text = rest[cp_anchor_match.end():].strip()
+            if marker:
+                cp_ulid = marker.group("ulid")
+                cp_parent = marker.group("parent")
+                text = line[marker.end():].strip()
             else:
                 cp_ulid = None
                 cp_parent = None
@@ -266,15 +277,11 @@ def parse_plan(content: str) -> ParseResult:
                 result.warnings.append(
                     f"orphan_checkpoint at line {i}: no preceding heading"
                 )
-                # Emit it anyway so the caller can still fix the source.
+                # Keep orphans visible so the author can repair the source.
                 parent_section_ulid = None
             else:
                 parent_section_ulid = result.sections[last_heading_index].ulid
-                # parent_section_ulid may still be None if the section has
-                # no anchor yet; the post-pass / writer will fill it in.
 
-            # Cross-check: if the anchor embeds a parent that disagrees with
-            # the structural parent, warn (possible cross-plan copy).
             if (
                 cp_parent is not None
                 and parent_section_ulid is not None
@@ -292,19 +299,17 @@ def parse_plan(content: str) -> ParseResult:
                 ulid=cp_ulid,
                 parent_section_ulid=cp_parent or parent_section_ulid,
                 checkbox_line=i,
+                has_anchor=marker is not None,
             ))
             checkpoint_counter += 1
 
-    # Post-pass: fill `parent_ulid` on sections that have an anchored parent.
     for idx, section in enumerate(result.sections):
         parent_idx = section_parent_index.get(idx)
         if parent_idx is not None:
             parent_section = result.sections[parent_idx]
-            # Only set if the anchor itself didn't specify a different parent.
             if section.parent_ulid is None:
-                section.parent_ulid = parent_section.ulid  # may still be None
+                section.parent_ulid = parent_section.ulid
 
-    # Warnings for missing anchors
     if result.plan_ulid is None:
         result.warnings.append("plan_anchor_missing")
 

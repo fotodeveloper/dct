@@ -18,7 +18,7 @@ in-memory SQLite database with all tables created.
 Suite isolation (#822): the session-scoped, autouse `_suite_isolation` fixture
 points `DCT_DATABASE_URL`, `DCT_CONFIG_PATH` and `DCT_DATA_DIR` at a throwaway
 SQLite file, config and data dir in a session tmp dir, and puts this tree first
-on `PYTHONPATH`. That reaches the suite AND every subprocess it starts: hook
+on `PYTHONPATH`. It also removes inherited `DCT_STATS_DIR` and `DCT_STATS_PILOT_ENDPOINT` before the suite can use a developer's reporting profile. That reaches the suite AND every subprocess it starts: hook
 tests run shell hooks that call the `dct` on `PATH`, which would otherwise read
 the developer's config and migrate their live database with this tree's code.
 Tests that exercise config or URL resolution clear these variables locally with
@@ -136,6 +136,8 @@ SQLite 3.40. `DCT_EXPECT_SQLITE=3.40` arms the sentinel in
 `tests/test_sqlite_floor.py`, which fails when the lane runs on any other
 version. Versions from 3.35 up to the lane's are accepted but not tested.
 
+Tests that build an sdist use the build backend from `pyproject.toml` in the test interpreter. Install that backend alongside wheel, even if pip used an isolated build for the editable package.
+
 To rehearse it locally (`--init`, as in the CI job: without an init process a
 killed child stays a zombie and the process-group tests fail):
 
@@ -144,7 +146,7 @@ docker run --rm --init -v "$PWD":/src:ro debian:bookworm bash -c '
   apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     ca-certificates git jq nodejs python3 python3-venv >/dev/null &&
   cp -r /src /work && cd /work && python3 -m venv /opt/venv &&
-  /opt/venv/bin/pip install -q -e ".[all]" wheel &&
+  /opt/venv/bin/pip install -q -e ".[all]" "setuptools>=84.0.0" wheel &&
   PATH=/opt/venv/bin:$PATH CI=true DCT_EXPECT_SQLITE=3.40 \
     pytest -q -rs -n auto --dist worksteal'
 ```
@@ -166,3 +168,15 @@ which no CI lane runs, and the floor-lane sentinel, which runs only in
 `tests-sqlite-floor`. A new skip therefore needs an entry in the same change,
 and `tests/test_skip_policy.py` fails an entry whose file or reason no longer
 exists.
+
+## Triage display checks
+
+The agreed-row tests exercise the template in Node. To also check rendered text
+in Chromium, make `playwright-core` available to Node and set `DCT_TEST_CHROMIUM`
+to a compatible browser executable. The same tests then exercise both agreement
+lanes in all three reading modes, collapsed and expanded. The browser serves
+only the generated fixture and its plain-language layer from memory.
+
+```sh
+DCT_TEST_CHROMIUM=/path/to/chromium .venv/bin/pytest tests/test_triage_page.py -k agreed_rows_limit
+```

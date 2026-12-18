@@ -42,6 +42,7 @@ dct_changelog_app_files() {
 #   passed (K-33).
 dct_changelog_count() {
   local project="$1" count=""
+  local -x DCT_ACTOR_CLIENT="${DCT_ACTOR_CLIENT:-claude-code}"
   DCT_CL_BRANCH=$(git branch --show-current 2>/dev/null)
   DCT_CL_FALLBACK=0
   if [ -n "$DCT_CL_BRANCH" ]; then

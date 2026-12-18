@@ -47,16 +47,16 @@
   CARDS: K-n, title, chips (class derived by classify() — rubric §4, first match; a coordinator
   override cls + clsWhy keeps the derived class visible —, S O E K, origin, type, card.prev, and
   the marks: after the exchange, spot check, same fix, decided before this verification,
-  recorded in dct (DATA.decided), dependencies), fingerprint, area, source, boxes (what
-  separates the positions — card.diff —, after the exchange — card.exchange and each proposal's
-  revision reason —, verifications — card.verified, card.orig —, dependencies), context, options
+  recorded in dct (DATA.decided), dependencies), area, source, context, boxes (what
+  separates the positions — card.diff —, exchange outcomes
+  and changes of decision or variant, verifications — card.verified, card.orig —, dependencies), fingerprint, options
   (radio variants tagged at the root | hotfix, every position of card.positions as a tag
   "voices: decision" on the variant it names — a position without a variant below the options —
   and each holder's note under it), then at the bottom one accept action per position (D1) and
   the owner's own decision and comment; a comment typed with an acceptance means "accepted with
   changes". A card without positions keeps the coordinator's baseline decision (card.baseline,
   §2.2) marked (data-rec-mark). TICK-OFF ROWS: an agreed card (card.agreed) of agreed_other /
-  agreed_fix is a row (by K-n): title, the plain-language text, the chosen variant in full,
+  agreed_fix is a row (by K-n): title, brief context, the chosen variant in full,
   collapsed "rationale, other variants and full text" and "otherwise or a question", and an
   "agree" tick at the bottom right whose label turns into "own decision" or "noted
   automatically"; the spot check row (card.spot) is expanded. Each of key_agreed / agreed_other
@@ -202,7 +202,7 @@
   .opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
   .opt input { margin-top: 4px; accent-color: var(--accent); }
   .opt .optkey { font-family: "IBM Plex Mono", Menlo, monospace; font-weight: 500; }
-  .opt .tags { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 8px; vertical-align: middle; }
+  .opt .tags { display: inline-flex; flex-wrap: wrap; max-width: calc(100% - 8px); gap: 6px; margin-left: 8px; vertical-align: middle; }
   .opt .optbody { display: grid; gap: 4px; } .opt .why { color: var(--ink-2); font-size: 0.92rem; }
   .decide { display: grid; gap: 10px; }
   .seg { display: inline-flex; flex-wrap: wrap; gap: 6px; }
@@ -216,14 +216,19 @@
   .sugg { display: grid; gap: 8px; padding: 12px 14px; border: 1px dashed var(--line); border-left: 3px dashed var(--accent); border-radius: 5px; background: var(--surface-2); }
   .sugg-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 0.82rem; color: var(--ink-3); }
   .sugg-head b { color: var(--ink); font-weight: 600; }
+  details.baseline { color: var(--ink-2); font-size: 0.9rem; }
+  details.baseline summary { color: var(--ink-3); cursor: pointer; }
+  details.baseline p { margin: 8px 0 0; }
   .sugg-note { color: var(--ink-2); font-size: 0.92rem; }
   .optwrap { display: grid; }
   .optwrap .sugg { margin-left: 34px; border-top: 0; border-radius: 0 0 5px 5px; }
   .loose { display: grid; gap: 8px; }
-  .vtag { display: inline-flex; gap: 5px; align-items: baseline; padding: 1px 8px; border-radius: 999px; font-size: 0.78rem; background: var(--ok-soft); color: var(--ok); margin-left: 6px; white-space: nowrap; }
+  .vtag { display: inline; padding: 1px 8px; border-radius: 12px; font-size: 0.78rem; background: var(--ok-soft); color: var(--ok); margin-left: 6px; }
   .vtag.cx { background: var(--accent-soft); color: var(--accent); } .vtag b { font-weight: 600; }
   .box { padding: 10px 14px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface-2); font-size: 0.94rem; max-width: 100%; }
   .box b { font-weight: 600; } .box.diff { border-left: 3px solid var(--sev-med); } .box.ver { border-left: 3px solid var(--ok); } .box.dep { border-left: 3px solid var(--accent); }
+  .box.ver { display: grid; gap: 5px; }
+  .ver-meta { color: var(--ink-2); font-size: 0.88em; }
   .box.dep.hit { background: var(--sev-med-soft); } .box.closed-basis { border-left: 3px solid var(--accent); }
   a.jump { font-size: 0.86rem; white-space: nowrap; } a.chip.jump { text-decoration: none; } a.chip.jump:hover { text-decoration: underline; }
   .card.jump-hit { outline: 3px solid var(--accent); outline-offset: 2px; transition: outline-color 400ms ease; }
@@ -232,6 +237,17 @@
   .acts button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .acc-state { margin-left: 10px; text-transform: none; letter-spacing: 0; font-size: 0.8rem; font-weight: 600; color: var(--ok); }
   .card.row { gap: 10px; padding: 14px 18px 12px; }
+  /* The same disclosure controls the context above the choice and the alternatives below it. */
+  .row:has(> .row-more[open]) > .row-brief,
+  body:not([data-plain="pelny"]) .row:not(:has(> .row-more[open])) > .row-brief + .card-context,
+  .row:not(:has(> .row-more[open])) > :is(.ver, .diff),
+  .row:not(:has(> .row-more[open])) > .card-context > .section-label,
+  .row:not(:has(> .row-more[open])) .ctx p + p,
+  .row:not(:has(> .row-more[open])) > .plain-block { display: none; }
+  .row-brief, .row:not(:has(> .row-more[open])) .ctx p:first-child {
+    color: var(--ink-2);
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  }
   .row-foot { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: -4px; }
   .card.moot { opacity: 0.55; } .card.moot .tick { border-style: dashed; }
   .card.row.decided { box-shadow: inset 3px 0 0 var(--ok); } .card.row.own { box-shadow: inset 3px 0 0 var(--sev-med); }
@@ -438,6 +454,7 @@
     return { list: list, shown: shown };
   }
   function positions(c) { return Array.isArray(c.positions) ? c.positions : []; }
+  function samePosition(a, b) { return a.dec === b.dec && (a.opt || '') === (b.opt || ''); }
   function plainText(v) { return typeof v === 'string' && v.trim() ? v.trim() : ''; }
   // What an acceptance stores: the position and what each holder said through it, so a rebuild that changes a voice,
   // a revision or a note no longer matches it.
@@ -458,7 +475,7 @@
       if ((participants || []).some(function (p) { return p.withdrawn && p.label === e.by && p.role === e.role; })) return;
       const row = typeof e.rev === 'number' && !e.stale;
       const held = row ? e : e.role === 'coordinator' && isMap(e.baseline) ? e.baseline : null;
-      if (!held || held.dec !== pos.dec || (held.opt || '') !== (pos.opt || '')) return;
+      if (!held || !samePosition(held, pos)) return;
       out.push({ by: e.by, role: e.role, row: row, rev: row ? e.rev : null, note: row && typeof e.note === 'string' ? e.note : '' });
     });
     return out;
@@ -553,7 +570,7 @@
   // The position an accept action took, while the form still holds it.
   function acceptedPosition(c, st, proposals, participants) {
     const p = st && st.acc ? positionOf(c, st.acc, proposals, participants) : null;
-    return p && st.dec === p.dec && (st.opt || '') === (p.opt || '') ? p : null;
+    return p && samePosition(st, p) ? p : null;
   }
   // `text` with each {name} replaced by vars[name]; a parameter without a value stays as written.
   function fill(text, vars) {
@@ -678,19 +695,28 @@
   function vtag(who, dec, counter) { return '<span class="vtag' + (counter ? ' cx' : '') + '"><b>' + escapeHtml(who) + '</b> ' + escapeHtml(decLabel(dec)) + '</span>'; }
   function noteBlocks(c, p) {
     return holders(c.id, p, PROPOSALS, PARTICIPANTS).filter(function (h) { return h.row && plainText(h.note); }).map(function (h) {
-      return '<div class="sugg"><div class="sugg-head"><b>' + escapeHtml(h.by) + '</b></div><div class="sugg-note">' + textHtml(h.note.trim()) + '</div></div>';
+      const label = positions(c).length > 1 ? '<span>' + escapeHtml(posLabel(p)) + '</span>' : '';
+      return '<div class="sugg"><div class="sugg-head"><b>' + escapeHtml(h.by) + '</b>' + label + '</div><div class="sugg-note">' + textHtml(h.note.trim()) + '</div></div>';
     }).join('');
   }
   // A quick link to the source card of a dependency (in-page: no navigation, so it works inside a sandboxed frame).
   function jumpLink(first, html, className) {
     return '<a href="#card-' + escapeHtml(first) + '" class="' + className + '" data-jump="' + escapeHtml(first) + '" aria-label="' + th('dep.jump', { first: first }) + '">' + html + '</a>';
   }
-  // The revisions that say why a voice moved (the exchange round): a reason and the position it replaced.
-  function revisions(c) {
-    return (Array.isArray(PROPOSALS[c.id]) ? PROPOSALS[c.id] : []).filter(function (e) { return typeof e.rev === 'number' && plainText(e.reason) && isMap(e.was) && e.was.dec; });
+  function positionChanges(c) {
+    const changes = { baseline: [], exchange: plainText(c.exchange) ? [textHtml(c.exchange)] : [] };
+    (Array.isArray(PROPOSALS[c.id]) ? PROPOSALS[c.id] : []).forEach(function (e) {
+      // Older clients supplied a reason even for confirmations and note-only revisions.
+      if (typeof e.rev !== 'number' || e.stale || !e.dec || !isMap(e.was) || !e.was.dec ||
+          samePosition(e, e.was) || !plainText(e.reason)) return;
+      const initial = e.role === 'coordinator' && e.rev === 1;
+      const label = th(initial ? 'box.baseline' : 'box.revision', { by: e.by, was: posLabel(e.was), now: posLabel(e) });
+      const reason = plainText(e.reason) === plainText(e.note) ? '' : ' ' + textHtml(e.reason);
+      (initial ? changes.baseline : changes.exchange).push('<b>' + label + '</b>' + reason);
+    });
+    return changes;
   }
-  // Chips as { html, row }: row = also shown on a tick-off row.
-  function cardChips(c) {
+  function cardChips(c, changes) {
     const k = cls(c); const chips = [];
     chips.push({ html: '<span class="chip ' + CLASSES[k].chip + '">' + escapeHtml(classLabel(k)) + (prio(c) ? ' · ' + prio(c) : '') + '</span>' });
     if (c.cls && c.cls !== classify(c)) chips.push({ html: '<span class="chip pre" title="' + escapeHtml(c.clsWhy || '') + '">' + th('card.computed_class', { cls: classLabel(classify(c)) }) + '</span>' });
@@ -701,7 +727,7 @@
     // #992: the same finding (fingerprint) in an earlier round, with that round's K-n and decision.
     if (isMap(c.prev)) chips.push({ html: '<span class="chip owner">' + th('card.recurs', { where: c.prev.cycle + ' ' + c.prev.id }) +
       (DECISION_KEYS.indexOf(c.prev.dec) >= 0 ? ' · ' + escapeHtml(decLabel(c.prev.dec)) : '') + '</span>' });
-    if (plainText(c.exchange) || revisions(c).length) chips.push({ html: '<span class="chip med">' + th('chip.exchange') + '</span>', row: true });
+    if (changes.exchange.length) chips.push({ html: '<span class="chip med">' + th('chip.exchange') + '</span>', row: true });
     if (c.spot) chips.push({ html: '<span class="chip med">' + th('chip.spot') + '</span>', row: true });
     if (plainText(c.same_fix)) chips.push({ html: '<span class="chip low">' + escapeHtml(c.same_fix) + '</span>', row: true });
     if (c.decided_before) chips.push({ html: '<span class="chip med">' + th('chip.decided_before') + '</span>', row: true });
@@ -713,17 +739,26 @@
     });
     return chips;
   }
-  function cardBoxes(c) {
+  function baselineDetails(changes) {
+    if (!changes.baseline.length) return '';
+    return '<details class="baseline"><summary>' + th('box.baseline_details') + '</summary>' +
+      changes.baseline.map(function (line) { return '<p>' + line + '</p>'; }).join('') + '</details>';
+  }
+  function cardBoxes(c, changes) {
     const boxes = [];
     if (isMap(c.diff) && plainText(c.diff.text)) boxes.push('<div class="box diff"><b>' + th('box.diff', { by: c.diff.by || '' }) + '</b> ' + textHtml(c.diff.text) + '</div>');
-    const exchange = plainText(c.exchange) ? [textHtml(c.exchange)] : [];
-    revisions(c).forEach(function (e) { exchange.push('<b>' + th('box.revision', { by: e.by, was: posLabel(e.was), now: posLabel(e) }) + '</b> ' + textHtml(e.reason)); });
-    if (exchange.length) boxes.push('<div class="box diff"><b>' + th('box.exchange') + '</b> ' + exchange.join(' ') + '</div>');
+    if (changes.exchange.length) boxes.push('<div class="box diff"><b>' + th('box.exchange') + '</b>' +
+      changes.exchange.map(function (line) { return '<p>' + line + '</p>'; }).join('') + '</div>');
     (Array.isArray(c.verified) ? c.verified : []).forEach(function (v) {
       const changed = isMap(v.changed) ? Object.keys(v.changed).map(function (f) { return f + ' ' + v.changed[f].from + ' → ' + v.changed[f].to; }) : [];
-      boxes.push('<div class="box ver"><b>' + th('box.verified', { result: resultLabel(v.result), by: v.by, date: v.date }) + '</b> ' + textHtml(v.text) +
-        (v.evidence ? ' <code>' + escapeHtml(v.evidence) + '</code>' : '') + (changed.length ? ' ' + th('box.verified_changed', { changes: changed.join(', ') }) : '') +
-        (plainText(v.reason) ? ' ' + textHtml(v.reason) : '') + '</div>');
+      const evidence = plainText(v.evidence);
+      const reason = plainText(v.reason);
+      const showEvidence = evidence && (isRow(c) || evidence !== plainText(c.area));
+      boxes.push('<div class="box ver"><b>' + th('box.verified', { result: resultLabel(v.result), by: v.by, date: v.date }) + '</b>' +
+        '<p>' + textHtml(v.text) + '</p>' +
+        (showEvidence ? '<div class="ver-meta mono">' + textHtml(evidence) + '</div>' : '') +
+        (changed.length ? '<div class="ver-meta">' + th('box.verified_changed', { changes: changed.join(', ') }) + '</div>' : '') +
+        (reason && reason !== plainText(v.text) ? '<p>' + textHtml(reason) + '</p>' : '') + '</div>');
     });
     DEPS.forEach(function (d, i) { if (d.then === c.id) boxes.push('<div class="box dep" data-dep="' + i + '"></div>'); });
     const a = closedAnswer(c);
@@ -780,26 +815,29 @@
       }
       const st = s(c.id); const art = document.createElement('article'); const row = isRow(c); const ps = positions(c);
       art.className = 'card' + (row ? ' row' : ''); art.id = 'card-' + c.id;
-      const chips = cardChips(c);
+      const changes = positionChanges(c);
+      const chips = cardChips(c, changes);
       const head = '<div class="card-head"><span class="kid">' + escapeHtml(c.id) + '</span><h3>' + textHtml(c.title) + '</h3><div class="meta">' +
         chips.filter(function (x) { return !row || x.row; }).map(function (x) { return x.html; }).join('') +
-        (row ? '' : '<span>' + escapeHtml(c.area) + '</span><span>' + th('card.source', { src: c.src }) + '</span>') + '</div></div>';
-      const full = (c.fp ? '<div class="fp">⌁ ' + escapeHtml(c.fp) + '</div>' : '') +
-        '<div><div class="section-label">' + th('card.context') + '</div><div class="ctx">' + c.ctx.map(function (p) { return '<p>' + textHtml(p) + '</p>'; }).join('') + '</div></div>';
+        (row ? '' : '<span>' + textHtml(c.area) + '</span><span>' + th('card.source', { src: c.src }) + '</span>') + '</div></div>';
+      const context = c.ctx.length ? '<div class="card-context"><div class="section-label">' + th('card.context') + '</div><div class="ctx">' +
+        c.ctx.map(function (p) { return '<p>' + textHtml(p) + '</p>'; }).join('') + '</div></div>' : '';
+      const introduction = head + context + cardBoxes(c, changes).join('');
+      const variants = (c.fp ? '<div class="fp">⌁ ' + escapeHtml(c.fp) + '</div>' : '') + optionsHtml(c, st) + baselineDetails(changes);
       if (row) {
         const p = ps[0]; const chosen = p ? c.opts.find(function (o) { return o.k === p.opt; }) : null;
         const tag = p ? vtag(p.by.join(', '), p.dec, false) : '';
-        art.innerHTML = head + cardBoxes(c).join('') +
+        art.innerHTML = introduction +
           (chosen ? '<div class="chosen" data-ok="' + escapeHtml(chosen.k) + '"><div class="section-label">' + th('row.chosen') + tag + '</div><div><span class="optkey">(' + escapeHtml(chosen.k) + ')</span> <span class="opt-t">' + textHtml(chosen.t) + '</span></div></div>'
             : '<div class="chosen"><div class="section-label">' + th('row.agreed') + tag + '</div></div>') +
-          '<details class="row-more"' + (c.spot ? ' open' : '') + '><summary>' + th('row.more') + '</summary><div>' + full + optionsHtml(c, st) + '</div></details>' +
+          '<details class="row-more"' + (c.spot ? ' open' : '') + '><summary>' + th('row.more') + '</summary><div>' + variants + '</div></details>' +
           '<details class="row-other"><summary>' + th('row.other') + '</summary><div class="decide">' + ownHtml(c, st) + '</div></details>' +
           '<div class="row-foot"><span class="acc-state"></span><label class="tick"><input type="checkbox" data-tick="1"><span></span></label></div>';
       } else {
         const acts = ps.length && !CLOSED ? '<div class="section-label" style="margin:0">' + th('card.accept') + '<span class="acc-state"></span></div><div class="acts">' + ps.map(function (p, i) {
           return '<button type="button" data-pos="' + i + '" aria-pressed="false">' + th('card.accept_position', { by: p.by.join(', '), position: posLabel(p) }) + '</button>';
         }).join('') + '</div>' : '';
-        art.innerHTML = head + cardBoxes(c).join('') + full + optionsHtml(c, st) + '<div class="decide">' + acts + ownHtml(c, st) + '</div>';
+        art.innerHTML = introduction + variants + '<div class="decide">' + acts + ownHtml(c, st) + '</div>';
       }
       root.appendChild(art);
       art.querySelectorAll('input[name="opt-' + c.id + '"]').forEach(function (r) { r.addEventListener('change', function () { s(c.id).opt = r.value; manual(c); }); });
@@ -1096,21 +1134,26 @@
       const p = isMap(cards[c.id]) ? cards[c.id] : null; const art = document.getElementById('card-' + c.id); if (!p || !art) return; n++;
       const h3 = art.querySelector('.card-head h3'); const title = plainText(p.title);
       if (h3 && title) h3.innerHTML = '<span class="p-full">' + h3.innerHTML + '</span><span class="t-plain p-prosty">' + textHtml(title) + '</span>';
-      const ctx = art.querySelector('.ctx'); if (ctx && ctx.parentElement) ctx.parentElement.classList.add('p-full');
+      const ctx = art.querySelector('.ctx');
       const fp = art.querySelector('.fp'); if (fp) fp.classList.add('p-full');
       const opts = isMap(p.opts) ? p.opts : {}; const codex = plainText(p.codex);
-      // plain: the plain texts take the place of the card's own, inside the same controls.
       art.querySelectorAll('.opt').forEach(function (o) {
         const input = o.querySelector('input'); const why = o.querySelector('.why'); if (why) why.classList.add('p-full');
         pairText(o.querySelector('.opt-t'), input ? plainText(opts[input.value]) : '');
       });
       const chosen = art.querySelector('.chosen[data-ok]'); if (chosen) pairText(chosen.querySelector('.opt-t'), plainText(opts[chosen.getAttribute('data-ok')]));
-      // both and plain: one summary block under the head; in both it also lists the options. The proposal in short
-      // is the card's own line, never set under one voice's label: plain.json does not say whose words it sums up.
+      // plain.json does not attribute the summary to a particular voice.
       const paras = [];
       if (plainText(p.problem)) paras.push('<p>' + textHtml(p.problem) + '</p>');
       if (plainText(p.was)) paras.push('<p><b>' + th('plain.was') + '</b> ' + textHtml(p.was) + '</p>');
       if (plainText(p.fix)) paras.push('<p><b>' + th('plain.fix') + '</b> ' + textHtml(p.fix) + '</p>');
+      if (paras.length && ctx && ctx.parentElement) ctx.parentElement.classList.add('p-full');
+      if (paras.length && isRow(c)) {
+        const brief = document.createElement('div');
+        brief.className = 'row-brief p-plain';
+        brief.innerHTML = paras.join('');
+        art.querySelector('.card-head').insertAdjacentElement('afterend', brief);
+      }
       const items = c.opts.filter(function (o) { return plainText(opts[o.k]); }).map(function (o) {
         return '<li><span class="optkey">(' + escapeHtml(o.k) + ')</span> ' + textHtml(opts[o.k]) + (o.rec ? ' <span class="chip ok">' + th('tag.recommended') + '</span>' : '') + '</li>';
       });
@@ -1120,7 +1163,8 @@
       if (paras.length) {
         const b = document.createElement('div'); b.className = 'plain-block p-plain';
         b.innerHTML = '<div class="section-label">' + th('plain.section') + '</div>' + paras.join('');
-        art.querySelector('.card-head').insertAdjacentElement('afterend', b);
+        const anchor = (ctx && ctx.parentElement) || art.querySelector('.card-head');
+        anchor.insertAdjacentElement('afterend', b);
       }
     });
     return n;

@@ -15,8 +15,9 @@ def create_project(
     path: str | None = None,
     description: str | None = None,
     current_version: str | None = None,
+    *, restore_deleted: bool = True,
 ) -> dict:
-    """Create (or undelete) a project row.
+    """Create a project, restoring a deleted slug only when restore_deleted is enabled.
 
     An explicit `current_version` passes the version write contract
     (core.version.storable_version — normalized, refused with ValueError when
@@ -59,7 +60,7 @@ def create_project(
                 }
                 detected_source = None
         else:
-            detected_source = None  # no detection → nothing to report
+            detected_source = None
 
     with engine.begin() as conn:
         existing = conn.execute(
@@ -72,6 +73,9 @@ def create_project(
             sa.select(projects).where(projects.c.slug == slug, projects.c.deleted_at.isnot(None))
         ).first()
         if deleted:
+            if not restore_deleted:
+                raise ValueError(f"Project slug '{slug}' is already in use by a deleted project. "
+                                 "Choose a different --slug or restore the original project.")
             conn.execute(
                 projects.update()
                 .where(projects.c.id == deleted._mapping["id"])

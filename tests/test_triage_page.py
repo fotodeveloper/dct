@@ -53,10 +53,12 @@ an HTML comment).
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 from html.parser import HTMLParser
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -1475,6 +1477,67 @@ def test_the_whole_shipped_page_runs_under_the_stand_in(tmp_path):
 
 
 @pytest.mark.slow
+@pytest.mark.parametrize("lane", ["key_agreed", "agreed_fix", "agreed_other", "dispute", None])
+def test_full_context_precedes_verification_and_choices_in_dom_order(tmp_path, lane):
+    card = _export()["cards"][0]
+    card.update(ctx=["Original context"], area="source.py:42", verified=[{
+        "result": "reproduced", "text": "Observed once", "reason": "Observed once",
+        "by": "Reviewer", "date": "2026-01-01", "evidence": "source.py:42",
+        "changed": {"E": {"from": 2, "to": 3}},
+    }])
+    if lane:
+        card.update(lane=lane, agreed=lane != "dispute",
+                    positions=[{"dec": "fix", "opt": "a", "by": ["Reviewer"]}])
+    page = _shipped_page(_export(cards=[card], cycle={"lanes": bool(lane)}, version=2, digest="ab" * 32))
+    html = next(x["html"] for x in _cards_shown(page, tmp_path) if x["id"] == "card-K-1")
+    assert html.index("Original context") < html.index("Observed once") < html.index("fix it")
+    assert html.count("Original context") == html.count("Observed once") == html.count("source.py:42") == 1
+    assert "E 2 → 3" in html
+    if lane in ("agreed_fix", "agreed_other"):
+        assert html.index("Original context") < html.index('class="chosen"') < html.index('class="row-more"')
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("lane", ["agreed_fix", "agreed_other"])
+def test_agreed_rows_limit_summaries_and_open_only_the_spot_check(tmp_path, lane):
+    cards = [{**_export()["cards"][0], "id": f"K-{n}", "ctx": ["Original context", "Technical detail"],
+              "agreed": True, "lane": lane, "spot": n == 1,
+              "positions": [{"dec": "fix", "opt": "a", "by": ["Reviewer"]}]}
+             for n in (1, 2, 3)]
+    page = _shipped_page(_export(cards=cards, cycle={"lanes": True}, version=2, digest="ab" * 32))
+    plain = {"cards": {"K-1": {"problem": "Brief"}, "K-2": {"was": "Before", "fix": "After"}, "K-3": {}}}
+    for data in plain["cards"].values():
+        data.update(codex="Proposal", opts={"a": "Option"})
+    shown = _cards_shown(page, tmp_path, plain=plain)
+    rows = [x["html"] for x in shown if x["tag"] == "ARTICLE"]
+    assert ['class="row-more" open' in row for row in rows] == [True, False, False]
+    briefs = _run_page(page, """report(() => ALL.filter(e => e.className.split(' ').includes('row-brief'))
+                              .map(e => [e.className, e.innerHTML]));""", tmp_path, plain=plain)
+    if os.environ.get("DCT_TEST_CHROMIUM"):
+        runner = Path(__file__).with_name("triage_visibility.cjs")
+        result = subprocess.run(["node", str(runner)], text=True, capture_output=True, timeout=60,
+                                input=json.dumps({"html": page, "plain": plain}), check=False)
+        assert result.returncode == 0, result.stderr
+    assert len(briefs) == 2
+    assert all("p-plain" in classes.split() and "Proposal" not in text for classes, text in briefs)
+    assert briefs[0][1] == "<p>Brief</p>"
+    assert "Before" in briefs[1][1] and "After" in briefs[1][1]
+
+
+@pytest.mark.slow
+def test_verification_keeps_distinct_reason_and_evidence(tmp_path):
+    card = _export()["cards"][0]
+    card.update(area="first.py:1", verified=[{
+        "result": "reproduced", "text": "Observation", "reason": "Independent reason",
+        "by": "Reviewer", "date": "2026-01-01", "evidence": "second.py:2",
+    }])
+    shown = _cards_shown(_shipped_page(_export(cards=[card])), tmp_path)
+    html = next(x["html"] for x in shown if x["id"] == "card-K-1")
+    for value in ("Observation", "Independent reason", "first.py:1", "second.py:2"):
+        assert html.count(value) == 1
+
+
+@pytest.mark.slow
 def test_without_proposals_the_coordinators_baseline_is_the_marked_decision(engine, tmp_path):
     """K-21: a decide finding (spec-gap) with a recommended option; its
     class would say discuss, the coordinator's baseline (§2.2) is fix (a)."""
@@ -1636,3 +1699,71 @@ def test_the_plain_proposal_summary_is_the_cards_own_line(tmp_path):
         tmp_path, plain={"cards": {"K-1": {"codex": "SUMMARY-X"}}})
     assert [x["cls"] for x in out] == ["plain-block p-plain"]
     assert re.search(r'<p><b>[^<]+</b> SUMMARY-X</p>', out[0]["html"])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_note_only_revisions_keep_arguments_without_claiming_movement(tmp_path, lang):
+    card = {**_export()["cards"][0], "lane": "dispute", "diff": {"by": "Lead", "text": "Timing only"},
+            "positions": [{"dec": "fix", "opt": "a", "by": ["Lead"], "coordinator": True},
+                          {"dec": "backlog", "opt": "a", "by": ["Peer"]}]}
+    entries = [
+        {"by": "Lead", "role": "coordinator", "dec": "fix", "opt": "a", "rev": 1,
+         "was": {"dec": "fix", "opt": "a"}, "note": "Act now", "reason": "Generic filler"},
+        {"by": "Peer", "role": "counter", "dec": "backlog", "opt": "a", "rev": 2,
+         "was": {"dec": "backlog", "opt": "a"}, "note": "Defer until later", "reason": "Repeated rationale"},
+        {"by": "Other", "role": "counter", "dec": "note", "rev": 2,
+         "was": {"dec": "note", "opt": ""}, "reason": "No variant"},
+    ]
+    page = _shipped_page(_export(cards=[card], version=2, cycle={"language": lang, "lanes": True},
+                                 digest="ab" * 32, proposals={"K-1": entries}))
+    html = next(x["html"] for x in _cards_shown(page, tmp_path) if x["id"] == "card-K-1")
+    for value in ("Timing only", "Act now", "Defer until later"):
+        assert html.count(value) == 1
+    for value in ("Generic filler", "Repeated rationale", "No variant",
+                  strings(lang)["box.exchange"], strings(lang)["chip.exchange"]):
+        assert value not in html
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_real_movement_keeps_changes_of_decision_or_option_and_explicit_exchange(tmp_path, lang):
+    card = {**_export()["cards"][0], "exchange": "Exchange summary"}
+    entries = [
+        {"by": "Lead", "role": "coordinator", "dec": "fix", "opt": "b", "rev": 1,
+         "was": {"dec": "fix", "opt": "a"}, "reason": "Baseline difference"},
+        {"by": "A", "role": "counter", "dec": "fix", "opt": "b", "rev": 2,
+         "was": {"dec": "fix", "opt": "a"}, "reason": "New variant"},
+        {"by": "B", "role": "counter", "dec": "note", "rev": 3,
+         "was": {"dec": "backlog"}, "reason": "New decision"},
+        {"by": "C", "role": "counter", "dec": "note", "rev": 2, "stale": True,
+         "was": {"dec": "fix"}, "reason": "Obsolete argument"},
+    ]
+    page = _shipped_page(_export(cards=[card], version=2, cycle={"language": lang},
+                                 digest="ab" * 32, proposals={"K-1": entries}))
+    html = next(x["html"] for x in _cards_shown(page, tmp_path) if x["id"] == "card-K-1")
+    for value in ("New variant", "New decision", "Exchange summary", "Baseline difference"):
+        assert html.count(value) == 1
+    assert "Obsolete argument" not in html
+    assert html.index(strings(lang)["box.exchange"]) < html.index("Baseline difference")
+    assert html.count(strings(lang)["box.exchange"]) == 1
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_automatic_baseline_stays_in_closed_details_below_current_positions(tmp_path, lang):
+    card = {**_export()["cards"][0], "type": "spec-gap", "lane": "key_agreed", "agreed": True,
+            "ctx": ["What happened"], "positions": [{"dec": "backlog", "opt": "a",
+                                                        "by": ["Lead", "Peer"], "coordinator": True}]}
+    proposals = [{"by": "Lead", "role": "coordinator", "dec": "backlog", "opt": "a", "rev": 1,
+                  "was": {"dec": "fix", "opt": "a"}, "note": "Wait for pilot", "reason": "Initial reason"},
+                 {"by": "Peer", "role": "counter", "dec": "backlog", "opt": "a", "rev": 1,
+                  "note": "Still collecting"}]
+    page = _shipped_page(_export(cards=[card], version=2, cycle={"language": lang, "lanes": True},
+                                 digest="ab" * 32, proposals={"K-1": proposals}))
+    html = next(x["html"] for x in _cards_shown(page, tmp_path) if x["id"] == "card-K-1")
+    assert html.index("What happened") < html.index("Wait for pilot") < html.index("Initial reason")
+    details = re.search(r'<details class="baseline"><summary>(.*?)</summary>(.*?)</details>', html, re.DOTALL)
+    assert details and "DCT" in details[1] and "Initial reason" in details[2]
+    assert strings(lang)["decision.fix"] in details[2]
+    assert strings(lang)["box.exchange"] not in html

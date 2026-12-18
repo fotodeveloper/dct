@@ -87,7 +87,7 @@ Run `dct release plan --json`.
   Codex, then run $release again." Do NOT fall back to the MCP tools:
   the ledger tools alone cannot verify the changelog file, the version
   files, the commit, the tag or the push.
-- Exit 1 → one plain sentence with its next step, then STOP; never retry
+- Exit 1 → briefly explain the refusal and the next step, then STOP; never retry
   from another directory. Project not found: "This folder isn't registered
   with dct yet. Register it with `dct project add <slug> .` (a short name
   of your choice), then run $release again." A checkout that could not be
@@ -422,7 +422,7 @@ shown with no question after it is the final text of the turn.
 ### A project released with its own tool
 
 dct's `prepare` / `apply` / `resume` refuse a new release of an `own`
-project before any write (`details.executor`). Say ONE sentence and STOP:
+project before any write (`details.executor`). Explain the handover briefly and STOP:
 "proj-a is released with its own tool, not by dct. Ready for it: #3, #4;
 waiting: #1, #2. Run that tool; it records the release in dct." (the ids
 from the plan's `entries.proven` and `entries.unproven`). Its tool follows
@@ -466,10 +466,10 @@ release cannot be finished here. `pending_consent.blocked` says why
 By `blocked.why`:
 
 - `other_checkout` (`pending_consent.checkout_root` is not this checkout)
-  → ONE sentence and STOP: "The release you approved earlier was started
+  → explain where to resume and STOP: "The release you approved earlier was started
   in <checkout_root> — run $release again in that folder."
 - `branch_switched` (HEAD is on another branch than at the preview, or
-  detached where a branch was, or the reverse) → ONE sentence,
+  detached where a branch was, or the reverse) → explain the branch change, give
   `blocked.next_step` in plain words with the command it names exactly as
   written, and STOP. It is never a new preview on the switched branch: that would replace the
   release the owner approved and leave its commit behind. The owner takes
@@ -678,7 +678,8 @@ plan again from Step 0. By problem:
 
 ### When a command refuses
 
-Every refusal is one plain sentence with a true next step; `details` only
+For every refusal, explain the cause and the next step in plain language. Use another
+short sentence when the release state or recovery action needs it. Show `details` only
 under "Technical details". Find its row in this order: first the four
 bullets below (in their order), then the table of preview and apply
 refusals, then the table of the release's own refusals. A bullet or a row
@@ -688,8 +689,8 @@ after the stamp); the first match wins — each table lists its most
 specific rows first. Nothing matches → the CLI's message in plain words,
 and stop.
 
-One rule for every sentence: every refusal of apply carries
-`details.made`; when `details.made` holds a commit, the sentence names it
+Every refusal of apply carries
+`details.made`; when `details.made` holds a commit, the explanation names it
 — "your changes are already committed as abc1234" (`made.work_commit`), or
 "#1, #2 were marked as done in abc1234" (only `made.attest_commit`) — and
 never says "nothing was changed"; the error text "commit made, release not
@@ -766,7 +767,7 @@ the other refusals of the list above):
 
 Preview and apply refusals, in plain words — one row per key:
 
-| refusal | say (one plain sentence) | then |
+| refusal | what to tell the owner | then |
 | --- | --- | --- |
 | `in_progress`, `conflicted` | "A merge is in progress — finish it (`git merge --continue`) or cancel it (`git merge --abort`), then run $release again." (a rebase, cherry-pick or revert: its own `--continue` / `--abort`) | stop |
 | `intent_to_add` | "notes.txt is marked to be added, but git has no content for it yet. Commit it with $commit, or unmark it (`git rm --cached notes.txt`), then run $release again." | stop |
@@ -791,10 +792,10 @@ Preview and apply refusals, in plain words — one row per key:
 | `message_contract` | "Your commit-msg hook changed the first line of the commit (or its Changelog: line), so it is no longer the commit you approved. Nothing was committed. Commit the changes yourself with $commit, then run $release again." (the release commit's first line, "release: v0.2.0", must stay as dct writes it too — a hook that rewrites every first line has to leave dct's commits alone) | stop — a new screen would meet the same hook |
 
 Refusals of the release itself (the keys are the workflow's own,
-`dct/workflows/release/effects.py`); the one plain sentence comes from the
+`dct/workflows/release/effects.py`); the explanation comes from the
 middle column, the identifiers only under Technical details:
 
-| details | what it means — say it in one plain sentence | next action |
+| details | what it means to the owner | next action |
 | --- | --- | --- |
 | `details.process_groups`, `details.process_group` | a dct that was killed left processes running (`process_groups`, beside `lock` and `holder`; `[]` = it cannot be verified), or a version script could not be stopped (`process_group`) — the repository may still be written to | never loop and never clear it yourself: show the groups and the hint of `details.error`; the owner decides (ends those processes and clears the lock file as the message says); only then the same command once |
 | `details.lock` WITH `details.reason` | `lock: null` — the lock's identity cannot be determined: the project has no registered path (`reason: "no_path"`) or its path cannot be verified (`"unverifiable_path"`, with its `path`); dct never locks on a substitute key: "dct doesn't know where proj-a lives on this computer." | this is not a busy lock: the owner registers or corrects the path (`dct project rename <slug> --path <dir>`), or the command is run where the registered path exists; then the same command once |
@@ -818,7 +819,7 @@ middle column, the identifiers only under Technical details:
 | `details.git_error` WITH `details.push_target` | a failed push → the record stays `tagged` (the commit and the tag exist locally): "Release 0.2.0 is half-done: commit and tag made here, the push failed: <git error>." | fix the cause, then resume — it retries ONLY the push, to the approved URL |
 | `details.url` WITH `details.rewrite_rule` or `details.remote_name` (a `url` with only `git_error` = the remote could not be read — "The one automatic re-run" before the stamp, the Resume path after it) | git would not send the approved address `url` to the repository it names: an `insteadOf` / `pushInsteadOf` rule (`rewrite_rule`) would rewrite it, or the string is also the name of a git remote (`remote_name` — any config scope; a slash does not make it a path) — dct pushes only to the exact approved URL: "git would push to a different place than the one you approved." | the owner removes that rule (or points the remote at the final address); for a remote name BEFORE the stamp: writes the remote's push URL explicitly (`./name`, an absolute path or a real URL) or renames the colliding remote, then preview again; AFTER the stamp the consent keeps the approved string, so only renaming or removing the colliding remote works, then resume (or abandon) |
 | `details.foreign_staged` | after a commit dct made: the owner's own staged version of a file was preserved: "You have other staged changes in <file>." | the owner unstages or commits it, then resume (before the stamp: run $release again) |
-| `details.git_error`, `details.hook`, `details.head`, `details.expected_parent`, `details.tree`, `details.expected_tree`, `details.changed`, `details.subject`, `details.unpublished_commit`, `details.pinned_ref`, `details.head_ref`, `details.signed` | the release commit (or the work or marking commit) was stopped and nothing was published — no ref moved: a hook refused it (`hook`, `git_error`), a hook changed the approved content (`changed`, `tree` ≠ `expected_tree`) or the message outside its contract (`subject`; `unpublished_commit` = an unreferenced object git removes), signing failed (`signed`), or HEAD moved / the branch was switched meanwhile (`head` ≠ `expected_parent`, `pinned_ref` ≠ `head_ref`) — or, refused by apply BEFORE the stamp (`git_error` alone, nothing released), git cannot name the commit identity. One sentence per cause, the one that is true: `hook` → "Your pre-commit hook stopped the release commit: <output>."; `changed` or `tree` ≠ `expected_tree` → "Your pre-commit hook changed the files of the release commit: <paths>."; `subject` → "Your commit-msg hook changed the first line of the release commit."; `signed` → "git couldn't sign the release commit: <its error>."; `head` ≠ `expected_parent` or `pinned_ref` ≠ `head_ref` → "Your branch moved (or you switched branches) while dct was committing, so it stopped."; `git_error` alone before the stamp → "git doesn't know who you are, so it can't make the commit." — each, with `made` set, adds "(your changes are already committed as abc1234)". `git_error` with `url` and none of `hook` / `rewrite_rule` / `remote_name` is not this row: the push destination could not be read ("The one automatic re-run") | show the hook output; the owner fixes the hook or puts the files back as approved (after a branch switch: switches back), then resume on the same candidate (a work or marking commit before the stamp: run $release again) — no branch has to be moved back; signing: the owner fixes the signing setup (the key, or `commit.gpgsign`), then resume (before the stamp: run $release again); the identity: the owner sets `user.name` / `user.email`, then run $release again |
+| `details.git_error`, `details.hook`, `details.head`, `details.expected_parent`, `details.tree`, `details.expected_tree`, `details.changed`, `details.subject`, `details.unpublished_commit`, `details.pinned_ref`, `details.head_ref`, `details.signed` | the release commit (or the work or marking commit) was stopped and nothing was published — no ref moved: a hook refused it (`hook`, `git_error`), a hook changed the approved content (`changed`, `tree` ≠ `expected_tree`) or the message outside its contract (`subject`; `unpublished_commit` = an unreferenced object git removes), signing failed (`signed`), or HEAD moved / the branch was switched meanwhile (`head` ≠ `expected_parent`, `pinned_ref` ≠ `head_ref`) — or, refused by apply BEFORE the stamp (`git_error` alone, nothing released), git cannot name the commit identity. Report the cause supported by the result: `hook` → "Your pre-commit hook stopped the release commit: <output>."; `changed` or `tree` ≠ `expected_tree` → "Your pre-commit hook changed the files of the release commit: <paths>."; `subject` → "Your commit-msg hook changed the first line of the release commit."; `signed` → "git couldn't sign the release commit: <its error>."; `head` ≠ `expected_parent` or `pinned_ref` ≠ `head_ref` → "Your branch moved (or you switched branches) while dct was committing, so it stopped."; `git_error` alone before the stamp → "git doesn't know who you are, so it can't make the commit." — each, with `made` set, adds "(your changes are already committed as abc1234)". `git_error` with `url` and none of `hook` / `rewrite_rule` / `remote_name` is not this row: the push destination could not be read ("The one automatic re-run") | show the hook output; the owner fixes the hook or puts the files back as approved (after a branch switch: switches back), then resume on the same candidate (a work or marking commit before the stamp: run $release again) — no branch has to be moved back; signing: the owner fixes the signing setup (the key, or `commit.gpgsign`), then resume (before the stamp: run $release again); the identity: the owner sets `user.name` / `user.email`, then run $release again |
 | `details.index_lock` | before the stamp (apply): another git process holds `index.lock` (never removed by dct) — refused, nothing stamped or recorded, so `dct release resume` only warns "nothing to resume": "Another git command is running." | stop with the sentence; the same `dct release apply` again only when the owner says the other git command has ended ("run $release again" → the Finish question when a commit was made, else a new preview) — never on your own |
 | `details.index_lock` | after the stamp (the commit step of apply or resume): another git process holds `index.lock` (never removed by dct) — the record stays as it is: "Another git command is running — release 0.2.0 is half-done. When it has finished, say 'finish the release'." | stop with the sentence; when the owner says it has finished, `dct release resume` once (it continues the recorded release) |
 | `details.remote_tags` | the push destination already has a tag of V. BEFORE the stamp (apply's check before any write; no `release` record, nothing released): "v0.2.0 already exists on origin." — with `made` set, add "(your changes are already committed as abc1234)". AFTER the stamp (the push step of apply or resume; the refusal carries the `release` record — V is stamped and tagged here): "Release 0.2.0 is half-done: origin already has v0.2.0 at another commit." | before the stamp: the owner picks another version → `dct release prepare --preview --version <V2>` with every earlier flag ("Previewing again after a commit was made" when one was) and the screen again; or the owner sorts out the remote's tag, then run $release again. After the stamp: never another version (V is taken) — the owner sorts out the remote's tag; when the owner says it is done, `dct release resume` |
@@ -1075,5 +1076,5 @@ Codex uses only an eligible question UI that is available and allowed in the cur
   ("run $release again").
 - `dct release abandon` only with the owner's reason and explicit
   confirmation.
-- Every refusal is one plain sentence with a true next step; identifiers
+- For every refusal, explain the cause and the next step in plain language. Put identifiers
   only on the final "Technical details" line.
