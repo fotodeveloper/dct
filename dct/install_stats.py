@@ -21,6 +21,8 @@ from dct import paths, privacy
 CLIENTS = ("claude", "codex")
 COHORTS = ("first", "consecutive", "returning")
 RETENTION_DAYS = 30
+_MILESTONE_WINDOW = timedelta(days=7)
+_SCHEMA_VERSION = 9
 _RETRY_SECONDS = 60
 _EDGE_RETRY_SECONDS = 3600
 _RETIRED_STATUSES = frozenset({400, 409, 413, 415})
@@ -31,8 +33,12 @@ SETUP_RETRY_WINDOW = 600
 _SEND_BATCH = 3
 
 
+def _utcnow():
+    return datetime.now(UTC)
+
+
 def _today():
-    return datetime.now(UTC).date()
+    return _utcnow().date()
 
 
 def _now():
@@ -43,8 +49,8 @@ def _week(day):
     return (day - timedelta(days=day.weekday())).isoformat()
 
 
-def _cutoff():
-    return (_today() - timedelta(days=RETENTION_DAYS)).isoformat()
+def _cutoff(day):
+    return (day - timedelta(days=RETENTION_DAYS)).isoformat()
 
 
 def _present(path):
@@ -190,7 +196,7 @@ def _state(create=False, path=None):
     uri = path.absolute().as_uri() + "?mode=" + mode
     with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
         db.row_factory = sqlite3.Row
-        if db.execute("PRAGMA user_version").fetchone()[0] != 8:
+        if db.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA_VERSION:
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -247,15 +253,25 @@ def _state(create=False, path=None):
                 if version == 7:
                     db.execute("ALTER TABLE snapshots ADD COLUMN setup_token TEXT")
                     db.execute("ALTER TABLE snapshots ADD COLUMN retry_until INTEGER NOT NULL DEFAULT 0")
-                    db.execute("PRAGMA user_version=8")
-                elif version != 8:
+                    version = 8
+                if version == 8:
+                    db.execute("ALTER TABLE snapshots ADD COLUMN milestone_until REAL")
+                    # An older profile has no per-attempt start time. Its latest
+                    # consent may belong to another client. Keep its original cutoff.
+                    db.execute("""UPDATE snapshots SET milestone_until=CAST(strftime('%s', week, '+7 days') AS INTEGER)
+                                  WHERE client IS NOT NULL AND active=1 AND frozen=0""")
+                    db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
+                elif version != _SCHEMA_VERSION:
                     raise sqlite3.DatabaseError("Unknown installation statistics schema")
         yield db
 
 
 def _maintain(db):
-    db.execute("DELETE FROM snapshots WHERE week<=?", (_cutoff(),))
-    db.execute("UPDATE snapshots SET frozen=1,active=0 WHERE frozen=0 AND week<?", (_week(_today()),))
+    now = _utcnow()
+    db.execute("DELETE FROM snapshots WHERE week<=?", (_cutoff(now.date()),))
+    db.execute("""UPDATE snapshots SET frozen=1, active=0, milestone_until=NULL
+                  WHERE frozen=0 AND ((client IS NULL AND week<?) OR milestone_until<=?)""",
+               (_week(now.date()), now.timestamp()))
 
 
 def consent_scope(endpoint):
@@ -365,19 +381,22 @@ def begin(clients, endpoint, *, expected_revision=None, locale="en", method="fla
         if previous and (previous != endpoint or status == "renewal"):
             db.execute("DELETE FROM snapshots")
             db.execute("DELETE FROM consent")
+        started = _utcnow()
         db.execute("""INSERT INTO consent(singleton,endpoint,granted_at,locale,method,notice,scope)
                       VALUES(1,?,?,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET
                       granted_at=excluded.granted_at, locale=excluded.locale, method=excluded.method,
                       notice=excluded.notice, scope=excluded.scope, offered_scope=NULL""",
-                   (endpoint, datetime.now(UTC).isoformat(timespec="seconds"), locale, method,
+                   (endpoint, started.isoformat(timespec="seconds"), locale, method,
                     privacy.VERSION, consent_scope(endpoint)))
         _maintain(db)
         db.execute("UPDATE preference SET declined=0, notice=1, sender_after=0")
         db.execute("UPDATE snapshots SET setup_token=NULL, retry_until=0 WHERE setup_token IS NOT NULL")
         for client in clients:
-            db.execute("UPDATE snapshots SET active=0 WHERE client=? AND active=1", (client,))
-            db.execute("INSERT INTO snapshots(id,week,client,stage,active,setup_token) VALUES(?,?,?,1,1,?)",
-                       (uuid4().hex, _week(_today()), client, setup_token))
+            db.execute("UPDATE snapshots SET active=0, milestone_until=NULL WHERE client=? AND active=1", (client,))
+            db.execute("""INSERT INTO snapshots(id,week,client,stage,active,setup_token,milestone_until)
+                          VALUES(?,?,?,1,1,?,?)""",
+                       (uuid4().hex, _week(started.date()), client, setup_token,
+                        (started + _MILESTONE_WINDOW).timestamp()))
     if setup_token is None:
         _schedule_if_due()
     return True
@@ -401,13 +420,23 @@ def enabled():
         return False
 
 
+# An MCP server can keep an attempt ID across the deadline. The write
+# must enforce the same half-open interval as the initial lookup.
+_OPEN_ATTEMPT = """active=1 AND frozen=0 AND milestone_until>:now AND milestone_until<=:latest"""
+
+
+def _milestone_bounds():
+    now = _utcnow()
+    return {"now": now.timestamp(), "latest": (now + _MILESTONE_WINDOW).timestamp()}
+
+
 def current(client):
     if client in CLIENTS:
         try:
             with _state() as db:
                 if db is not None and _decision(db)[0] == "enabled":
-                    row = db.execute("SELECT id FROM snapshots WHERE client=? AND active=1 AND frozen=0 AND week=?",
-                                     (client, _week(_today()))).fetchone()
+                    row = db.execute(f"SELECT id FROM snapshots WHERE client=:client AND {_OPEN_ATTEMPT}",
+                                     dict(_milestone_bounds(), client=client)).fetchone()
                     if row:
                         return row["id"]
         except (OSError, ValueError, sqlite3.Error):
@@ -426,9 +455,9 @@ def reached(attempt, stage):
                 db.execute("BEGIN IMMEDIATE")
                 if _decision(db)[0] != "enabled":
                     return
-                changed = db.execute("""UPDATE snapshots SET stage=?, revision=?
-                              WHERE id=? AND active=1 AND frozen=0 AND stage<? AND week=?""",
-                           (stage, stage, attempt, stage, _week(_today()))).rowcount
+                changed = db.execute(f"""UPDATE snapshots SET stage=:stage, revision=:stage
+                                         WHERE id=:id AND stage<:stage AND {_OPEN_ATTEMPT}""",
+                                     dict(_milestone_bounds(), id=attempt, stage=stage)).rowcount
                 if changed:
                     db.execute("UPDATE preference SET sender_after=0")
         _schedule_if_due()
@@ -459,7 +488,7 @@ def activity(client):
             row = db.execute("""SELECT claude_mask, codex_mask,
                                        EXISTS(SELECT 1 FROM snapshots WHERE week<=?) AS expired
                                 FROM snapshots WHERE cohort IS NOT NULL AND week=?""",
-                             (_cutoff(), week)).fetchone()
+                             (_cutoff(day), week)).fetchone()
             if not row or row["expired"] or (row[0] & claude) != claude or (row[1] & codex) != codex:
                 with db:
                     db.execute("BEGIN IMMEDIATE")
@@ -509,7 +538,7 @@ _ELIGIBLE = """revision>sent AND refused=0 AND week>:cutoff AND week<=:week
 def _window():
     day = _today()
     return {"day": day.isoformat(), "week": _week(day),
-            "cutoff": (day - timedelta(days=RETENTION_DAYS)).isoformat(), "now": _now()}
+            "cutoff": _cutoff(day), "now": _now()}
 
 
 def _next_due(db):

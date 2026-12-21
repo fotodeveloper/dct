@@ -8,7 +8,7 @@ from dct.assets import assets_dir
 
 # Change SCOPE for material changes to the consent, VERSION for every notice revision.
 SCOPE = "usage-2"
-VERSION = "2026-12-17.4"
+VERSION = "2026-12-21.1"
 ENDPOINT = "https://stats.dctools.dev/attempts"
 CONTACT = "privacy@dctools.dev"
 

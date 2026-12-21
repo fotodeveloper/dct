@@ -454,6 +454,7 @@ def test_upgrade_preserves_the_queue_without_granting_a_retry(wizard, monkeypatc
     attempt, = install_stats.rows()
     with sqlite3.connect(install_stats._path()) as db:
         db.executescript("""
+            ALTER TABLE snapshots DROP COLUMN milestone_until;
             ALTER TABLE snapshots DROP COLUMN setup_token;
             ALTER TABLE snapshots DROP COLUMN retry_until;
             PRAGMA user_version=7;

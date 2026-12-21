@@ -3,7 +3,7 @@
   "languages": {
     "pl": {
       "title": "Polityka prywatności DCT",
-      "updated": "Ostatnia aktualizacja: 17 grudnia 2026 r.",
+      "updated": "Ostatnia aktualizacja: 21 grudnia 2026 r.",
       "sections": [
         {
           "key": "controller",
@@ -71,6 +71,7 @@
           "title": "Kiedy przesyłane są dane?",
           "lines": [
             "Zbieranie statystyk rozpoczyna się dopiero po wyrażeniu zgody. DCT nie odtwarza wcześniejszej aktywności.",
+            "DCT uwzględnia etapy osiągnięte w ciągu 7 dni (168 godzin) od rozpoczęcia konfiguracji, również po zmianie tygodnia. Termin sprawdza lokalnie. Raport zawiera tydzień rozpoczęcia konfiguracji, bez dokładnej daty i godziny.",
             "Informacje o przebiegu instalacji oraz pierwszym użyciu DCT w danym tygodniu są przesyłane na bieżąco.",
             "Każde tygodniowe zestawienie aktywności jest aktualizowane najwyżej raz dziennie. Późniejsze zmiany mogą zostać przesłane przy kolejnym korzystaniu z DCT.",
             "W przypadku braku połączenia z internetem DCT może ponowić wysyłkę.",
@@ -183,7 +184,7 @@
     },
     "en": {
       "title": "DCT privacy policy",
-      "updated": "Last updated December 17, 2026",
+      "updated": "Last updated December 21, 2026",
       "sections": [
         {
           "key": "controller",
@@ -248,6 +249,7 @@
           "title": "When is data sent?",
           "lines": [
             "Collection starts only after consent. DCT does not reconstruct earlier activity.",
+            "DCT counts milestones reached within 7 days (168 hours) of starting setup, even across a week boundary. DCT checks the deadline on your device. The report includes the week setup started, without the exact date or time.",
             "DCT sends setup progress and the first use of each week as they happen. Each weekly activity summary is updated at most once a day. Later changes may be sent the next time you use DCT.",
             "DCT can retry if you are offline. Reports go to the DCT statistics server at {endpoint}."
           ]
@@ -350,7 +352,7 @@
     },
     "de": {
       "title": "Datenschutzerklärung für DCT",
-      "updated": "Zuletzt aktualisiert am 17. Dezember 2026",
+      "updated": "Zuletzt aktualisiert am 21. Dezember 2026",
       "sections": [
         {
           "key": "controller",
@@ -415,6 +417,7 @@
           "title": "Wann sendet DCT Daten?",
           "lines": [
             "Die Erfassung beginnt erst mit deiner Einwilligung. Frühere Aktivitäten werden nicht rekonstruiert.",
+            "DCT erfasst die innerhalb von 7 Tagen (168 Stunden) ab Beginn der Einrichtung erreichten Schritte, auch über einen Wochenwechsel hinweg. DCT prüft die Frist auf deinem Gerät. Der Bericht enthält die Woche, in der die Einrichtung begann, ohne genaues Datum oder genaue Uhrzeit.",
             "DCT meldet die Einrichtungsschritte und die erste Nutzung jeder Woche sofort. Jeder Wochenbericht wird höchstens einmal pro Tag aktualisiert. Spätere Änderungen können bei der nächsten Nutzung übertragen werden.",
             "Bei fehlender Internetverbindung kann DCT den Versand wiederholen. Die Berichte gehen an den DCT-Statistikserver unter {endpoint}."
           ]
@@ -516,7 +519,7 @@
     },
     "fr": {
       "title": "Politique de confidentialité de DCT",
-      "updated": "Dernière mise à jour le 17 décembre 2026",
+      "updated": "Dernière mise à jour le 21 décembre 2026",
       "sections": [
         {
           "key": "controller",
@@ -581,6 +584,7 @@
           "title": "Quand les données sont-elles envoyées ?",
           "lines": [
             "La collecte commence après votre accord. DCT ne reconstitue pas l’activité antérieure.",
+            "DCT comptabilise les étapes franchies dans les 7 jours (168 heures) suivant le début de la configuration, même si une nouvelle semaine commence. DCT vérifie ce délai sur votre appareil. Le rapport indique la semaine de début de la configuration, sans préciser la date ni l’heure exactes.",
             "DCT signale les étapes d’installation et la première utilisation de la semaine dès qu’elles ont lieu. Chaque bilan hebdomadaire est actualisé au plus une fois par jour. Les changements ultérieurs peuvent être transmis à la prochaine utilisation.",
             "En l’absence de connexion, DCT peut réessayer l’envoi. Les rapports sont envoyés au serveur de statistiques de DCT à l’adresse {endpoint}."
           ]
@@ -682,7 +686,7 @@
     },
     "es": {
       "title": "Política de privacidad de DCT",
-      "updated": "Última actualización el 17 de diciembre de 2026",
+      "updated": "Última actualización el 21 de diciembre de 2026",
       "sections": [
         {
           "key": "controller",
@@ -747,6 +751,7 @@
           "title": "¿Cuándo se envían los datos?",
           "lines": [
             "La recopilación empieza al dar tu consentimiento. DCT no reconstruye la actividad anterior.",
+            "DCT registra las etapas alcanzadas en los 7 días (168 horas) siguientes al inicio de la configuración, aunque empiece otra semana. DCT comprueba el plazo en tu dispositivo. El informe indica la semana en que empezó la configuración, sin la fecha ni la hora exactas.",
             "DCT comunica al momento los avances de instalación y el primer uso de cada semana. Actualiza cada resumen semanal como máximo una vez al día. Los cambios posteriores pueden enviarse la próxima vez que uses DCT.",
             "Si no hay conexión, DCT puede reintentar el envío. Los informes se envían al servidor de estadísticas de DCT en {endpoint}."
           ]
@@ -848,7 +853,7 @@
     },
     "pt": {
       "title": "Política de privacidade do DCT",
-      "updated": "Última atualização em 17 de dezembro de 2026",
+      "updated": "Última atualização em 21 de dezembro de 2026",
       "sections": [
         {
           "key": "controller",
@@ -913,6 +918,7 @@
           "title": "Quando são enviados os dados?",
           "lines": [
             "A recolha só começa após o consentimento. O DCT não reconstitui atividades anteriores.",
+            "O DCT contabiliza as etapas concluídas nos 7 dias (168 horas) após o início da configuração, mesmo que entretanto comece outra semana. O prazo é verificado no seu dispositivo. O relatório indica a semana em que a configuração se iniciou, sem a data nem a hora exatas.",
             "O DCT comunica de imediato o progresso da instalação e a primeira utilização de cada semana. Atualiza cada resumo semanal no máximo uma vez por dia. Alterações posteriores podem ser enviadas na utilização seguinte.",
             "Se não houver ligação à internet, o DCT pode repetir o envio. Os relatórios seguem para o servidor de estatísticas do DCT em {endpoint}."
           ]
@@ -1014,7 +1020,7 @@
     },
     "it": {
       "title": "Informativa sulla privacy di DCT",
-      "updated": "Ultimo aggiornamento il 17 dicembre 2026",
+      "updated": "Ultimo aggiornamento il 21 dicembre 2026",
       "sections": [
         {
           "key": "controller",
@@ -1079,6 +1085,7 @@
           "title": "Quando vengono inviati i dati?",
           "lines": [
             "La raccolta inizia solo dopo il consenso. DCT non ricostruisce attività precedenti.",
+            "DCT conta le fasi raggiunte entro 7 giorni (168 ore) dall’inizio della configurazione, anche se nel frattempo inizia una nuova settimana. DCT verifica la scadenza sul tuo dispositivo. Il rapporto indica la settimana di inizio della configurazione, senza data e ora esatte.",
             "DCT comunica subito i progressi dell’installazione e il primo utilizzo della settimana. Aggiorna ogni riepilogo settimanale al massimo una volta al giorno. Le modifiche successive possono essere inviate al prossimo utilizzo.",
             "In assenza di connessione DCT può riprovare l’invio. I rapporti vengono inviati al server delle statistiche di DCT all’indirizzo {endpoint}."
           ]
@@ -1180,7 +1187,7 @@
     },
     "uk": {
       "title": "Політика конфіденційності DCT",
-      "updated": "Останнє оновлення 17 грудня 2026 року",
+      "updated": "Останнє оновлення 21 грудня 2026 року",
       "sections": [
         {
           "key": "controller",
@@ -1245,6 +1252,7 @@
           "title": "Коли надсилаються дані?",
           "lines": [
             "Збір починається лише після вашої згоди. DCT не відтворює попередньої активності.",
+            "DCT враховує етапи, досягнуті протягом 7 днів (168 годин) від початку налаштування, навіть якщо почався новий тиждень. DCT перевіряє строк на вашому пристрої. Звіт містить тиждень початку налаштування без точної дати й часу.",
             "DCT одразу повідомляє про етапи встановлення та перше використання за тиждень. Кожен тижневий звіт оновлюється щонайбільше раз на день. Пізніші зміни можуть надійти під час наступного використання DCT.",
             "За відсутності інтернету DCT може повторити надсилання. Звіти надходять на сервер статистики DCT за адресою {endpoint}."
           ]
@@ -1346,7 +1354,7 @@
     },
     "ja": {
       "title": "DCT プライバシーポリシー",
-      "updated": "最終更新日 2026年12月17日",
+      "updated": "最終更新日 2026年12月21日",
       "sections": [
         {
           "key": "controller",
@@ -1411,6 +1419,7 @@
           "title": "データの送信時期",
           "lines": [
             "収集は同意後にのみ始まります。それ以前の活動をさかのぼって記録することはありません。",
+            "DCT は週が替わっても、設定開始から 7 日間（168 時間）に到達した段階を集計します。期限は端末上で確認します。レポートには設定を開始した週が含まれますが、正確な日時は含まれません。",
             "設定の進捗と週の最初の利用はその都度送信します。各週の集計の更新は 1 日 1 回までです。その後の変更は次回利用時に送信することがあります。",
             "インターネットに接続できない場合は再送することがあります。送信先は DCT の統計サーバー {endpoint} です。"
           ]
@@ -1512,7 +1521,7 @@
     },
     "ko": {
       "title": "DCT 개인정보 처리방침",
-      "updated": "최종 업데이트 2026년 12월 17일",
+      "updated": "최종 업데이트 2026년 12월 21일",
       "sections": [
         {
           "key": "controller",
@@ -1577,6 +1586,7 @@
           "title": "데이터 전송 시점",
           "lines": [
             "동의해야 수집을 시작합니다. 이전 활동은 소급해 기록하지 않습니다.",
+            "DCT는 주가 바뀌어도 설정 시작 후 7일(168시간) 이내에 도달한 단계를 집계합니다. 기기에서 기한을 확인합니다. 보고서에는 설정을 시작한 주가 포함되며 정확한 날짜와 시간은 포함되지 않습니다.",
             "설치 진행 상황과 매주 첫 사용은 바로 전송합니다. 각 주간 활동 요약은 하루에 최대 한 번 업데이트하며 이후 변경 사항은 다음에 DCT를 사용할 때 보낼 수 있습니다.",
             "인터넷에 연결되지 않으면 다시 전송할 수 있습니다. 보고서는 DCT 통계 서버 {endpoint} 주소로 전송됩니다."
           ]
@@ -1678,7 +1688,7 @@
     },
     "zh": {
       "title": "DCT 隐私政策",
-      "updated": "最后更新于 2026 年 12 月 17 日",
+      "updated": "最后更新于 2026 年 12 月 21 日",
       "sections": [
         {
           "key": "controller",
@@ -1743,6 +1753,7 @@
           "title": "何时发送数据？",
           "lines": [
             "仅在你同意后开始收集。DCT 不会追溯之前的活动。",
+            "即使跨周，DCT 也会统计从开始配置起 7 天（168 小时）内达到的阶段。DCT 在您的设备上检查期限。报告包含开始配置的周次，不包含确切的日期和时间。",
             "安装进度和每周首次使用情况会及时发送。每份周活动摘要每天最多更新一次。之后的变化可能在你下次使用 DCT 时发送。",
             "如果没有网络连接，DCT 可能会重试。报告发送至 DCT 统计服务器 {endpoint}。"
           ]

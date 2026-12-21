@@ -2,7 +2,7 @@ import json
 import re
 import sqlite3
 import sys
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -19,7 +19,7 @@ def local(monkeypatch, tmp_path):
     monkeypatch.delenv(consent.PILOT_ENV, raising=False)
     monkeypatch.setattr(consent, "human_terminal", lambda: True)
     monkeypatch.setattr(consent_ui, "language", lambda: "pl")
-    monkeypatch.setattr(stats, "_today", lambda: day[0])
+    monkeypatch.setattr(stats, "_utcnow", lambda: datetime.combine(day[0], datetime.min.time(), UTC))
     monkeypatch.setattr(stats, "_launch_sender", lambda: None)
     monkeypatch.setattr(install_collector, "post", lambda *_: pytest.fail("unwanted delivery"))
     return day
@@ -132,6 +132,7 @@ def test_version_five_has_no_assumed_consent(local, monkeypatch):
             CREATE TABLE consent(singleton INTEGER PRIMARY KEY, endpoint TEXT NOT NULL, last_week TEXT);
             INSERT INTO consent SELECT singleton,endpoint,last_week FROM new_consent;
             DROP TABLE new_consent;
+            ALTER TABLE snapshots DROP COLUMN milestone_until;
             ALTER TABLE snapshots DROP COLUMN setup_token;
             ALTER TABLE snapshots DROP COLUMN retry_until;
             ALTER TABLE snapshots DROP COLUMN offered_day;
@@ -165,6 +166,10 @@ def test_policy_is_complete_in_every_dialog_language():
             count = {"collection": 7, "exclusions": 9, "retention": 4, "providers": 2,
                      "basis": 4, "controls": 5, "rights": 8}.get(section["key"], 0)
             assert sum(line.startswith("- ") for line in section["lines"]) == count, (lang, section["key"])
+        delivery = " ".join(words["sections"][5]["lines"])
+        assert "168" in delivery and "7" in delivery, lang
+        for key in ("milestones", "setup_info"):
+            assert "7" in consent_ui._catalog()[lang][key], (lang, key)
         text = privacy.notice(lang)
         assert re.findall(r"^(\d+)\. ", text, re.MULTILINE) == [str(i) for i in range(1, 15)], lang
         assert text.index(privacy.ENDPOINT) > text.index("6. ")
@@ -251,6 +256,7 @@ def test_closed_week_consent_never_enables_immediate_updates(local, monkeypatch)
         stats.activity("codex")
     with sqlite3.connect(stats._path()) as db:
         db.executescript("""
+            ALTER TABLE snapshots DROP COLUMN milestone_until;
             ALTER TABLE snapshots DROP COLUMN setup_token;
             ALTER TABLE snapshots DROP COLUMN retry_until;
             ALTER TABLE snapshots DROP COLUMN offered_day;

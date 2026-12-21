@@ -3,7 +3,7 @@ import os
 import sqlite3
 import stat
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -14,7 +14,7 @@ from dct import install_collector, install_stats
 def setup(monkeypatch):
     today = [date(2026, 11, 16)]
     sent = []
-    monkeypatch.setattr(install_stats, "_today", lambda: today[0])
+    monkeypatch.setattr(install_stats, "_utcnow", lambda: datetime.combine(today[0], datetime.min.time(), UTC))
     monkeypatch.setattr(install_stats, "_launch_sender", lambda: None)
     monkeypatch.setattr(install_collector, "post", lambda url, body: sent.append((url, body)) or (204, None))
     return today, sent
@@ -106,6 +106,118 @@ def test_expired_queue_rejected_at_exact_30_day_boundary(setup, monkeypatch):
     for body in pending:
         with pytest.raises(ValueError):
             install_stats.validate(body)
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_friday_installation_can_finish_on_monday_without_moving_the_install_week(setup, client):
+    today, sent = setup
+    today[0] = date(2026, 12, 18)
+    install_stats.begin([client], URL)
+    attempt = install_stats.current(client)
+    assert attempt
+    install_stats.reached(attempt, 2)
+    assert install_stats.sync().delivered == 1
+    today[0] = date(2026, 12, 21)
+    install_stats.activity(client)
+    assert install_stats.current(client) == attempt
+    install_stats.reached(attempt, 3)
+    assert install_stats.sync().delivered == 2
+    assert [row for _, row in sent if "attempt" in row] == [
+        {"attempt": attempt, "week": "2026-12-14", "client": client, "stage": stage} for stage in (2, 3)
+    ]
+    report, = weekly()
+    assert report["week"] == "2026-12-21" and report["report"] != attempt
+    assert report[client + "_days"] == 1 and report["cohort"] == "first"
+
+
+@pytest.mark.parametrize("elapsed, highest", [(604799, 3), (604800, 2), (604801, 2)])
+def test_installation_deadline_also_applies_to_cached_attempts(setup, monkeypatch, elapsed, highest):
+    _, sent = setup
+    start = datetime(2026, 12, 20, 23, 59, 59, 123456, tzinfo=UTC)
+    now = [start]
+    monkeypatch.setattr(install_stats, "_utcnow", lambda: now[0])
+    install_stats.begin(["codex"], URL)
+    attempt = install_stats.current("codex")
+    assert attempt
+    now[0] = start + timedelta(seconds=1)
+    install_stats.reached(attempt, 2)
+    now[0] = start + timedelta(seconds=elapsed)
+    assert install_stats.current("codex") == (attempt if highest == 3 else None)
+    install_stats.reached(attempt, 3)
+    now[0] = start + timedelta(days=9)
+    assert install_stats.sync().delivered == 1
+    assert sent == [(URL, {"attempt": attempt, "week": "2026-12-14", "client": "codex", "stage": highest})]
+    assert install_stats.current("codex") is None
+
+
+def test_new_setup_does_not_extend_another_client_or_revive_a_replaced_attempt(setup):
+    today, _ = setup
+    today[0] = date(2026, 12, 31)
+    install_stats.begin(["claude", "codex"], URL)
+    first, other = (install_stats.current(client) for client in ("codex", "claude"))
+    assert first and other and first != other
+    today[0] += timedelta(days=5)
+    install_stats.begin(["codex"], URL)
+    replacement = install_stats.current("codex")
+    assert replacement and replacement != first
+    assert install_stats.current("claude") == other
+    install_stats.reached(first, 3)
+    today[0] += timedelta(days=2)
+    assert install_stats.current("claude") is None
+    install_stats.reached(other, 3)
+    install_stats.reached(replacement, 3)
+    assert {r["attempt"]: r["stage"] for r in install_stats.rows()} == {first: 1, other: 1, replacement: 3}
+
+
+def test_v8_attempt_keeps_original_monday_cutoff_and_can_still_send(setup):
+    today, sent = setup
+    today[0] = date(2026, 12, 18)
+    install_stats.begin(["codex"], URL)
+    attempt = install_stats.current("codex")
+    install_stats.reached(attempt, 2)
+    with sqlite3.connect(install_stats._path()) as db:
+        db.executescript("""
+            ALTER TABLE snapshots DROP COLUMN milestone_until;
+            PRAGMA user_version=8;
+        """)
+    today[0] += timedelta(days=2)
+    for _ in range(3):
+        assert install_stats.current("codex") == attempt
+    today[0] += timedelta(days=1)
+    assert install_stats.current("codex") is None
+    install_stats.reached(attempt, 3)
+    assert install_stats.sync().delivered == 1
+    assert sent == [(URL, {"attempt": attempt, "client": "codex", "week": "2026-12-14", "stage": 2})]
+
+
+def test_cross_week_first_task_from_an_open_mcp_session(setup, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from dct.integrations.install_measurement import installation_middleware
+
+    today, sent = setup
+    today[0] = date(2026, 12, 18)
+    monkeypatch.setenv("DCT_ACTOR_CLIENT", "codex")
+    install_stats.begin(["codex"], URL)
+    attempt = install_stats.current("codex")
+
+    async def exercise():
+        async def handler(ctx):
+            return {"content": [{"text": '{"id":1}'}]}
+
+        measure = installation_middleware()
+        await measure(SimpleNamespace(method="initialize", params={}), handler)
+        assert install_stats.sync().delivered == 1
+        today[0] += timedelta(days=3)
+        await measure(SimpleNamespace(method="tools/call", params={"name": "create_item"}), handler)
+
+    asyncio.run(exercise())
+    assert install_stats.sync().delivered == 2
+    stages = [row for _, row in sent if row.get("attempt") == attempt]
+    assert [row["stage"] for row in stages] == [2, 3]
+    assert {row["week"] for row in stages} == {"2026-12-14"}
+    assert weekly()[0]["week"] == "2026-12-21"
 
 
 def test_freeze_and_status_specific_retries(setup, monkeypatch):
@@ -285,7 +397,6 @@ def test_invalid_destination_refused_before_consent(setup, url):
 
 
 def test_retry_after_seconds_or_http_date():
-    from datetime import UTC, datetime
     from email.utils import format_datetime
 
     assert install_collector._retry_after("120") == 120
@@ -303,7 +414,6 @@ def test_retry_after_seconds_or_http_date():
 def test_detached_sender_delivers_closed_week_after_short_lived_cli_exits(setup):
     import subprocess
     import sys
-    from datetime import UTC, datetime
     from http.server import BaseHTTPRequestHandler, HTTPServer
     from pathlib import Path
     from threading import Event, Thread
@@ -505,7 +615,7 @@ def test_real_retry_header_delays_frozen_report(monkeypatch, status):
 
     clock = [1000]
     day = [date(2026, 11, 16)]
-    monkeypatch.setattr(install_stats, "_today", lambda: day[0])
+    monkeypatch.setattr(install_stats, "_utcnow", lambda: datetime.combine(day[0], datetime.min.time(), UTC))
     monkeypatch.setattr(install_stats, "_now", lambda: clock[0])
     monkeypatch.setattr(install_stats, "_launch_sender", lambda: None)
     with HTTPServer(("127.0.0.1", 0), Handler) as server:

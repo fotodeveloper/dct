@@ -73,8 +73,12 @@ The default destination for users who opt in is `https://stats.dctools.dev/attem
 
 | Report | Fields | Measurement |
 |---|---|---|
-| Installation | `attempt`, `week`, `client`, `stage` | Random ID per setup attempt and client, UTC Monday, client, and the highest stage reached in its starting week (started, connected, first task). |
+| Installation | `attempt`, `week`, `client`, `stage` | Random ID per setup attempt and client, UTC Monday of the starting week, client, and the highest stage reached within 7 days (168 hours) of starting setup (started, connected, first task). |
 | Usage | `report`, `week`, `cohort`, `claude_days`, `codex_days` | New random ID per profile per UTC week, its Monday, first / consecutive / returning week, and active days per client. Both counts zero represents CLI-only activity. |
+
+For a new consenting installation, the local clock starts when DCT creates the first setup report. A Sunday setup can reach the connection and first-task milestones on Monday. It keeps its original attempt ID and starting week. At exactly 168 hours progress stops, including for an already open session. The deadline stays on the device. Earlier installations without a per-attempt deadline keep their original end-of-week cutoff. DCT never reconstructs past milestones from tasks.
+
+Weekly activity still uses the week of the actual operation. A first task on Monday can update the previous week’s installation and count as activity for the new week. An offline milestone recorded in time can still be delivered during the usual 30-day delivery window.
 
 A successful tracking read or write counts, including a hook checking the changelog, rescanning a plan or recording new checkpoints. Empty or replayed task events, configuration probes, client startup and failed operations do not count. One profile using both clients contributes one weekly report. After a fresh opt-in, DCT schedules setup milestones immediately, combining rapid changes into the highest stage reached. First use each week schedules the initial usage report, including returns. Each weekly ID gets at most one new usage snapshot per UTC day, including the first one. Later activity remains local until another opportunity on a later day and can be missed if DCT is never used again. The previous week's final changes may arrive alongside the new week's first report. Retries can repeat an update. Connection times can reveal usage timing. The new scope pauses earlier grants until renewed and preserves refusals. Hybrid POSTs use `X-DCT-Delivery: hybrid-1`. Self-hosted receivers must support cumulative updates. The previous receiver protocol cannot handle them. The receiver observes the delivery time and source IP. Payloads omit individual operation dates, paths, task contents, database URLs and a permanent profile ID.
 
@@ -91,20 +95,22 @@ integration installers, `dct integrate`, `dct doctor`, and packaged workflow
 skills for both clients. Native Codex hooks remain experimental and require
 the host capabilities and explicit trust described below.
 
-Install DCT 1.6.0 or later, then configure the integration:
+For DCT 1.9.0, start with [guided setup](#first-installation). For a manual
+installation with Codex, use the commands below. If DCT already has MCP support,
+skip the first command.
 
 ```sh
-uv tool install 'dctracker[mcp]>=1.6.0'
+uv tool install 'dctracker[mcp]>=1.9.0'
 dct integrate install codex
 dct integrate status codex --json
 dct doctor --client codex --json
 ```
 
-Use `dct init` for the Claude setup or register `dct server` manually in
-another client's MCP configuration. The capability matrix below distinguishes
+Use `dct setup` to configure Claude Code, Codex or both. For other MCP clients,
+register `dct server` manually. The capability matrix below distinguishes
 packaged integrations from experimental hooks and generic MCP support.
 
-Integration commands never initialize or migrate the database. Use the default
+The `dct integrate` commands do not initialize or migrate the database. Use the default
 SQLite configuration or create `dct.toml` as described in the
 [configuration reference](architecture.md). Register a project if it is not
 already tracked with `dct project add myproj /path/to/myproj`; normal tracking
@@ -244,21 +250,22 @@ upgrades, model calls or network requests.
 
 ## Capability matrix
 
-This matrix describes DCT 1.6.0 and later. **Established** is the existing
-Claude integration; **packaged** denotes the shared Codex workflow inventory;
-**experimental** requires the stated native-host conditions; **generic** denotes
-manual protocol integration, without a claim of client-specific acceptance.
+This table describes DCT 1.9.0. Claude Code and Codex can use the same
+database and the same 14 workflows. A handoff saved in one client is
+available to the other when both use the same project and database.
+Hook support depends on the client and the events it exposes.
 
-| Capability | Claude Code — established | Codex — packaged | Other clients — generic MCP |
+| Capability | Claude Code | Codex | Other MCP clients |
 |---|---|---|---|
-| Shared tracking/session MCP tools | Available | Available | Manual stdio registration; host-dependent discovery |
-| Integration installer | `init`; `integrate install/repair` | `integrate install/repair` | Manual |
-| Managed workflow skills | Existing collection of 14, including triage | Packaged: clog, commit, dct-import, dct-init, handoff, pickup, plan-resolve-uncertain, plan-status, release, track, track-list, track-resolve, track-update, triage | Supply client-specific instructions manually |
-| Changelog checks / stop reminders | Claude hooks | Experimental native hooks; review/trust and dependencies required | No packaged adapter |
+| Shared tracking and session tools | 81 MCP tools | The same 81 MCP tools | Register the server over stdio. Discovery depends on the host. |
+| Guided setup | `dct setup` in the terminal or conversation | `dct setup` in the terminal or conversation | Manual registration |
+| Add or repair an integration | `dct integrate install claude` or `dct integrate repair claude` | `dct integrate install codex` or `dct integrate repair codex` | Client-specific configuration |
+| Managed workflow skills | Shared collection of 14, including triage | Packaged: clog, commit, dct-import, dct-init, handoff, pickup, plan-resolve-uncertain, plan-status, release, track, track-list, track-resolve, track-update, triage | Supply client-specific instructions manually |
+| Changelog checks and reminders | Claude Code hooks | Experimental native hooks. Review and trust them in `/hooks`. | No packaged adapter |
 | Plan-file autoscan | Claude edit/write events | Experimental `apply_patch` events; shell edits need explicit rescan | CLI rescan or MCP `ingest_plan_file` |
 | Native plan mirroring | Claude TaskCreate/TodoWrite | Experimental and conditional on actual `update_plan` events | No packaged mirror |
 | Managed instructions | CLAUDE.md pointer + shared reference; owned legacy alias retained | AGENTS.md pointer + shared reference; conflicts reported | Manual |
-| Integration diagnostics | `doctor` | `doctor`; runtime trust checked separately | Core runtime checks only |
+| Integration diagnostics | `dct doctor --client claude` | `dct doctor --client codex`. Check hook trust separately. | Core runtime checks only |
 
 Hook installation and trust are separate from explicit skills. Treat each
 client/host version as its own integration surface; do not infer hook parity

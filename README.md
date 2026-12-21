@@ -5,20 +5,19 @@
 [![CI](https://github.com/fotodeveloper/dct/actions/workflows/ci.yml/badge.svg)](https://github.com/fotodeveloper/dct/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/fotodeveloper/dct/blob/main/LICENSE)
 
-**Pick up a project in Claude Code or Codex where the last session left off.** DCT keeps tasks, decisions, plans and handoffs in one database across your projects. Start with local SQLite or connect to PostgreSQL. You can also use the CLI or connect another client through 81 MCP tools.
+**Pick up where you left off, whether it’s been a day or a month.**
+
+DCT keeps tasks, decisions, plans and handoffs in one database across your projects. Ask Claude Code or Codex what was left open, why you made a decision and what to do next. You can start in one assistant and continue in the other.
+
+Start with local SQLite or connect to PostgreSQL. DCT also provides a CLI and 81 MCP tools.
 
 [Install DCT](https://github.com/fotodeveloper/dct#quickstart-for-claude-code-and-codex) · [Compare client features](https://github.com/fotodeveloper/dct/blob/main/docs/integrations.md#capability-matrix) · [Visit dctools.dev](https://dctools.dev)
 
-## What's new in 1.9.0
-
-- **Guided setup in 11 languages.** Configure one or both assistants in the terminal or in your conversation. Run `dct doctor` to check the installation.
-- **Preview a Markdown plan before importing it.** See which headings become sections, which checkboxes become checkpoints and where DCT will add invisible markers.
-- **Review triage.** See the context and proposed action together. Expand a finding to compare the evidence and see when a reviewer changed their recommendation.
-- **Optional usage statistics.** You decide whether to share installation progress and weekly activity counts. Read the [privacy notice](https://dctools.dev/privacy/#en) online or run `dct privacy` offline.
-
 ## Why dct?
 
-Suppose a release is waiting for a manual check. Record the decision, add an approval checkpoint and save a handoff. In the next session, either assistant can look up the issue, explain why it is still open and show what needs to happen next. DCT blocks resolution until the required check passes.
+When you switch between projects, the details fade. You might remember picking SQLite over PostgreSQL but forget why, how far the migration got or which test you wanted to run before shipping.
+
+The reasoning may be buried in an old conversation. DCT stores the decisions you record alongside your tasks, plans and checkpoints. Your assistant can look them up in a fresh session, even if you’ve switched tools.
 
 | Ask your assistant | What DCT can show or do |
 |---|---|
@@ -28,29 +27,33 @@ Suppose a release is waiting for a manual check. Record the decision, add an app
 | “What changed since the last release?” | List unreleased changelog entries and narrow them to a branch or worktree. |
 | “Where did we stop?” | Retrieve the handoff, current sprint and pending checkpoints in one request. |
 
-Ask your assistant to "track this", "record what changed" or "show the next checkpoint". The Claude Code integration comes with 14 slash-command skills and four automation hooks. The Codex integration includes the same 14 workflows and experimental native hooks. Other MCP clients need their own workflow instructions.
+Once you’ve set up DCT, Claude Code and Codex can usually tell from the conversation when to use it. Simple requests like “track this”, “record what changed” or “show the next checkpoint” are often enough. You don’t need to mention DCT or memorize commands.
 
-## What a session looks like
+For a specific workflow such as importing a plan, ask for `dct-import` by name.
 
-Tracking happens in the conversation you're already having — one working session, and the morning after:
+## Try it in two sessions
+
+Use the same project and DCT database in both sessions. Here is an example of how the conversation might go.
 
 ```text
-> track this: parser crashes on empty frontmatter
-Created issue #12 in myproj (P2, open)
+Claude Code · today
 
-> I fixed the frontmatter crash
-Changelog entry added (unreleased) — issue #12 resolved
+> Add a bug. When I go back from a product, the list jumps to the top.
+  Issue #12 added. Restore the scroll position on return.
 
-> /handoff
-Sprint preserved; handoff prompt stored for the next session
+> Keep it open until I’ve checked it on my phone.
+  Added a manual approval checkpoint to #12.
 
-# next morning, new session
-> /pickup
-Handoff: "Frontmatter crash is fixed; release when CI is green."
-Proposed first action: /release
+Codex · tomorrow
+
+> What do I still need to check?
+  #12 is waiting for you. Open a product on your phone, go back
+  and check that the list stays where you left it.
 ```
 
-No forms, no context switch. Handoff and pickup workflows are packaged as skills for Claude Code and Codex; other MCP clients can use the `handoff_work` and `pickup_work` tools directly. The example uses Claude Code skills, including `/release`; Codex currently packages `clog`, `commit`, `dct-import`, `dct-init`, `handoff`, `pickup`, `plan-resolve-uncertain`, `plan-status`, `release`, `track`, `track-list`, `track-resolve`, `track-update`, `triage`. The tracking, session, and release workflows are described below.
+You can run both sessions in the same assistant, too.
+
+Claude Code and Codex can both save a handoff, track a task and look up a decision. Claude Code comes with 14 slash-command skills and four automation hooks. Codex supports the same 14 workflows and has experimental native hooks. See the [client comparison](https://github.com/fotodeveloper/dct/blob/main/docs/integrations.md#capability-matrix) for setup requirements.
 
 ## Installation
 
@@ -94,10 +97,9 @@ The PyPI package is `dctracker` and the command is `dct`. If you manage your own
 
 ### Codex integration
 
-Select Codex during setup and start a fresh Codex session to load the integration. The adapter installs MCP configuration,
-`clog`, `commit`, `dct-import`, `dct-init`, `handoff`, `pickup`, `plan-resolve-uncertain`, `plan-status`, `release`, `track`, `track-list`, `track-resolve`, `track-update`, `triage` skills, and managed `AGENTS.md`
-instructions. It preserves existing configuration and reports conflicting
-files. The 14 packaged workflows share complete contracts; their availability is separate from client/runtime acceptance evidence. `dct-init`, `dct-import` and `plan-resolve-uncertain` require explicit invocation. Both clients receive their complete workflow contracts from one authored source.
+Select Codex during setup and start a fresh session. The adapter installs MCP configuration and the skills DCT for Codex currently packages — `clog`, `commit`, `dct-import`, `dct-init`, `handoff`, `pickup`, `plan-resolve-uncertain`, `plan-status`, `release`, `track`, `track-list`, `track-resolve`, `track-update`, `triage`.
+
+DCT preserves existing settings, adds its instructions to `AGENTS.md` and reports conflicts. The 14 packaged workflows use the same definitions as in Claude Code. Request `dct-init`, `dct-import` and `plan-resolve-uncertain` explicitly.
 
 Native hooks are **experimental**: changelog checks, stop reminders and
 apply-patch autoscan require the supported host events, runtime dependencies,
@@ -134,15 +136,24 @@ Provide workflow instructions for your assistant to select and combine these too
 - **MCP tools don't show up in your client** — the MCP server is a per-session subprocess, so newly registered tools (or a reinstall) appear only after you **restart the session** — in Claude Code and any other MCP client alike. Start a fresh session and they'll be there.
 - **Plans/decisions tools fail with `No module named 'ulid'`** — your installed tool environment predates the `python-ulid` dependency. Upgrade it: `uv tool upgrade dctracker` (or reinstall via your chosen option above).
 
-### Updating
+### Updating DCT
 
-dct runs a passive, offline-safe update check — a cached PyPI probe (refreshed at most once a day, never blocking) surfaces a one-line "newer release available" nudge on the CLI and in the MCP server instructions. Opt out with `[update] check = false` in the dct config file (`dct config path` shows where it lives). When a newer version exists:
+DCT checks PyPI in the background and caches the result for 24 hours. When a newer version is available, the CLI and MCP server instructions can show a notice. To disable the check, set `check = false` under `[update]` in the configuration file shown by `dct config path`.
 
-```bash
-dct upgrade    # detects install method (uv tool / pipx / pip), upgrades, re-links skills + hooks
+To update DCT itself, run this command between sessions.
+
+```sh
+dct upgrade
 ```
 
-`dct upgrade` refreshes the skill/hook symlinks and prunes any that the new package dropped. Editable/dev checkouts print `git pull` guidance instead (no package to upgrade). Run it at a session boundary — skill descriptions and the MCP server pick up the new code on the next session, migrations on the next engine bootstrap.
+DCT detects uv, pipx or pip and refreshes the installed integrations. For an editable checkout it gives instructions for updating the source. Start a new assistant session to load the updated MCP server and skill descriptions.
+
+## What's new in 1.9.0
+
+- **Guided setup in 11 languages.** Configure one or both assistants in the terminal or in your conversation. Run `dct doctor` to check the installation.
+- **Markdown plans.** Check how DCT will organize a plan into sections and checkpoints before importing it.
+- **Review triage.** See the context and proposed action together. Expand a finding to compare the evidence and see when a reviewer changed their recommendation.
+- **Optional usage statistics.** You decide whether to share installation progress and weekly activity counts. Read the [privacy notice](https://dctools.dev/privacy/#en) online or run `dct privacy` offline.
 
 ## The tracking loop: `/track` → work → `/track-resolve`
 
@@ -169,16 +180,11 @@ when the database says so, not when the conversation has moved on.
 
 ## The session loop: `/handoff` → `/pickup`
 
-AI coding sessions end; your context shouldn't.
+To leave work for another session, say “Let’s wrap up for today.” The assistant can draft a handoff with the next step. Review it before saving. Your sprint stays as it is unless you ask to change it.
 
-**Ending a session — `/handoff`** stores a short prompt for whoever comes next
-(usually you, tomorrow). Sprint membership changes only when explicitly
-requested; otherwise it is preserved. **Starting a session — `/pickup`** reads the newest unconsumed
-handoff, shows the sprint with checkpoint progress, and proposes the first
-action, so the session starts in the middle of the work rather than from a
-cold "what were we doing?" The sprint is the durable set of what's in flight
-right now: it survives between sessions. Resolving an item removes it from the open-work
-view while retaining its sprint membership as completion history. Illustrative session start:
+In the next session, say “Let’s continue.” If one handoff matches, DCT can pick it up directly. If several match, choose one. Asking for a status update leaves the handoffs available.
+
+You can also use `/handoff` and `/pickup` in Claude Code. Here is an example.
 
 ```text
 > /pickup
@@ -198,9 +204,9 @@ the CLI — full catalogue in
 
 ## Review triage
 
-Suppose two reviewers flag the same rounding error. One recommends an immediate
-fix and the other wants a failing test first. Ask the assistant to use `triage`
-to record the finding, collect both proposals and show the evidence side by side.
+Two reviewers agree that the product list jumps to the top. One suggests saving the scroll position. The other suggests remembering the last product you opened because the list can change while you are away.
+
+Use `triage` to compare their reasoning and decide what should happen when the filters change.
 
 1. Open the generated HTML page to compare proposals, inspect dependencies and see how a recommendation changed.
 2. Choose an action or leave the question open. Return your answers to the assistant so DCT can record them.
@@ -211,32 +217,27 @@ See the [triage tools](https://github.com/fotodeveloper/dct/blob/main/docs/mcp-t
 
 ## From changelog to release
 
-Use `/clog` in Claude Code or ask your assistant to record a changelog entry while the change is fresh. For example, ask the
-assistant to add “Fix rounding on invoices with partial refunds” and link it to
-the issue. You can edit or withdraw unreleased entries, filter them by branch
-or worktree and export a [Keep a Changelog](https://keepachangelog.com) file.
+Remember the scrolling bug from the two-session example? Once it’s fixed, your assistant can link the changelog entry to issue #12 and describe what changed for users.
 
-With the relevant hook active, DCT can block a recognized agent commit if a
-tracked project has no matching unreleased entry. The `/release` workflow checks
-which entries the commits actually cover. Review the proposed version, changes,
-files and push destination before approving the release. If a step is interrupted,
-the workflow can verify what finished and resume.
+> Fixed a bug that sent you back to the top of the list when you returned from a product page.
 
-## Plans: your markdown, indexed
+You usually don’t need to ask for a changelog entry after every fix. With the hooks active, DCT can remind the assistant when application code has changed without an entry. It can also block a recognized commit attempt if the project has no eligible entry and no changelog file is staged. The assistant writes the entry. The hooks check for it.
 
-Ask your assistant to use `dct-import` to preview a Markdown plan. For example,
-a heading called “Refunds” and a checkbox called “Test partial refunds” appear
-as a section and a checkpoint. The preview shows which lines will get HTML comments. It leaves the file and database unchanged.
-You can edit the file yourself and request another preview. On import, DCT
-adds stable ULID anchors to the file and keeps progress in the database.
-If the inputs change, the approval from the previous preview no longer applies.
+You can edit or withdraw unreleased entries and filter them by branch or worktree. DCT can export them to a Markdown file grouped by version and type of change, following the [Keep a Changelog](https://keepachangelog.com) format.
 
-With the Claude Code autoscan hook enabled, edits to plan files trigger a rescan.
-You can also run
-`dct plan rescan <file>`. Local classification rules are the default and leave unknown headings
-unresolved; a configured command can optionally enrich them. A plan checkpoint
-can be promoted to a tracked item, a section to an item or a whole sprint —
-planning and tracking stay one system.
+### Versioning your project
+
+DCT checks which changes the commits cover and suggests a version based on the selected entries. For example, a set of fixes might take your app from 1.4.0 to 1.4.1. You can choose another version.
+
+Review the changelog, version files and Git destination before approving the release. DCT can then update the configured files, create the release commit and tag, and push to the approved destination. If the process stops partway through, DCT can verify completed steps and resume.
+
+## Plans, roadmaps and decisions in Markdown
+
+If you already keep your plans, specifications, roadmaps or architecture decisions in Markdown, you can keep working in those same files. DCT indexes the headings and checkboxes so you can ask “What’s left in the checkout plan?” or “Which sections are ready for the next sprint?”
+
+The text stays in your files. DCT adds stable identifiers in HTML comments and tracks progress in the database. You can turn a checkpoint into a task or promote a whole section to a task or sprint. The new record links back to the plan.
+
+Use `dct-import` to review the proposed structure before importing a plan. With the relevant hooks active, Claude Code and Codex can rescan the plan after supported edits. You can also run `dct plan rescan <file>`. Local rules classify headings by default. You can resolve ambiguous headings yourself or configure a command to help.
 
 Full guide — concepts, ULID anchors, ingest pipeline, classification rules,
 and promotion to items/sprints: **[docs/plans.md](https://github.com/fotodeveloper/dct/blob/main/docs/plans.md)**.
@@ -461,4 +462,4 @@ tools or skills.
 
 ## License
 
-MIT — see [LICENSE](https://github.com/fotodeveloper/dct/blob/main/LICENSE).
+See [LICENSE](https://github.com/fotodeveloper/dct/blob/main/LICENSE) for the terms that apply to this release. Bundled third-party components retain their own licenses.
