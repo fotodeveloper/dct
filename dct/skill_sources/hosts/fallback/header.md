@@ -11,5 +11,3 @@ The native workflows for the current client are preferred. When a named skill is
 {{shared.identity}}
 
 {{shared.read-schema}}
-
-{{shared.changelog-proof}}

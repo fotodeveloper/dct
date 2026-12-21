@@ -525,3 +525,29 @@ def test_handoff_work_foreign_and_unknown_item_id_report_identically(srv):
     # Nothing written for either attempt, and proj-b is untouched.
     assert core_list_handoffs(eng, "test", unconsumed_only=False) == []
     assert core_get_current_sprint(eng, "proj-b") is None
+
+
+def test_any_item_question_in_one_scoped_read(srv, monkeypatch, tmp_path):
+    from dct.core.items import delete_item, resolve_item
+
+    engine = srv._get_engine()
+    project = tmp_path / "example"
+    project.mkdir()
+    create_project(engine, "example", "Example", str(project))
+    core_create_item(engine, "test", "todo", "Other project")
+    monkeypatch.chdir(tmp_path)
+    assert "error" in srv.get_context_snapshot(include="recent_changes", since="all")
+    monkeypatch.chdir(project)
+
+    def exists():
+        snapshot = srv.get_context_snapshot(include="recent_changes", since="all")
+        assert snapshot["project"] == "example"
+        return bool(snapshot["recent_changes"]["items_changed"]["rows"])
+
+    assert not exists()
+    item = core_create_item(engine, "example", "todo", "Only item")
+    assert exists()
+    resolve_item(engine, item["id"], resolution="Done")
+    assert exists()
+    delete_item(engine, item["id"])
+    assert not exists()

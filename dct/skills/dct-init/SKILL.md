@@ -8,14 +8,14 @@ disable-model-invocation: true
 # /dct-init — bootstrap or register
 
 Diagnoses dct's integration for this client, repairs it on the owner's answer, and
-registers the current project. The machine-wide `dct init` stays with the owner, in a terminal.
+registers the current project. The first setup on a machine is `dct setup` (Step 1), not this skill.
 
 This is often the owner's FIRST contact with dct, so it leads by the hand:
 the probes run silently, then ONE dialog explains what dct does and what
 registering changes, shows what was detected instead of asking for it, and
 asks only what the owner really chooses — each option saying in plain words
 what it does and why. Everything the owner reads before answering travels
-through the supported host presentation (Rules: exact readable consent).
+through the supported host presentation (Rules: readable decision material).
 
 ## Workflow
 
@@ -45,11 +45,14 @@ If NOT complete:
   "Not now" stop with the line "Bootstrap: incomplete — `dct integrate
   repair claude` completes it".
 - otherwise: no question. The final text says that dct is not set up for
-  Claude Code here: if dct was never set up on this machine, run `dct init`
-  in your own terminal (it asks for the database and installs the
-  integration); if it was (its config and database exist), `dct integrate
-  repair claude` restores the Claude integration without touching them.
-  Then `/dct-init` again. Stop.
+  Claude Code here and names the way on. If DCT was never set up on this
+  machine, run `dct setup` in the project directory (in a terminal, or ask
+  the assistant to run it and answer its questions in the conversation); it
+  configures the database and the selected clients. The legacy `dct init`
+  still installs Claude Code only. If DCT was set up before (its config and
+  database exist), `dct integrate repair claude` restores the Claude
+  integration without touching them. Then `/dct-init`
+  again. Stop.
 
 If complete: run the reference check, then continue to Step 2.
 
@@ -180,7 +183,12 @@ Step 5:
    Q2); none → no script yet (Step 5, Q2).
 4. **What to show instead of asking**: folder = CWD; slug =
    `basename(CWD)`, lowercased, non-alnum → `-`; name = the slug;
-   `(detected_version, source_file)` = `dct.core.version.detect_version(folder)`.
+   `(detected_version, source_file)`: read the version from the first of
+   `VERSION`, `pyproject.toml`, `package.json`, `Cargo.toml`,
+   `src-tauri/tauri.conf.json` — the same order `dct project add` uses — and
+   pass it with `--version` (Step 6). A file that is missing, malformed or
+   holds no version is skipped, the next one is tried; none left → no
+   version detected.
 5. **Tracking files** for the report's `Next:` line (Step 7).
 
 What the version-sync script is, for the questions below: dct's release
@@ -189,7 +197,8 @@ What the version-sync script is, for the questions below: dct's release
 else a script named exactly `./scripts/version-sync.sh`, automatically, with
 no setting to switch it on — once, in an isolated temporary worktree — and
 the owner approves the files it changes as the project's version-file
-contract at the first release (`docs/release-workflow.md`).
+contract at the first release (in the DCT repository:
+https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md).
 
 **The script changes ONLY the version files** (the version fields of
 `pyproject.toml`, `package.json`, `Cargo.toml`, …) and nothing else.
@@ -225,7 +234,8 @@ Each decision is recorded for the Step 7 report: "✓ Handled N conflicts:
 
 ### Step 5: The registration dialog — ONE AskUserQuestion
 
-Up to four questions in ONE dialog. A question is asked only when it is a
+ONE dialog holds Q1, then Q2 and Q3 where they apply, and Q4 only where this
+client's section below defines it. A question is asked only when it is a
 real choice; what was detected is shown, never asked. Plain words: no
 "slug", "template" or "sentinel" in a question or an option.
 
@@ -301,7 +311,7 @@ the other script does. Branch on the path found:
           version = "0.2.1"  →  version = "0.3.0"
         It never builds, tags, pushes or publishes anything.
 
-        When it runs: once per release, before you approve it, in a temporary copy of the project; the release screen shows the change it makes. It works once it is committed — /commit takes it along with your work.
+        When it runs: before you approve it, in a temporary project copy. Each preview or version option can run it again. The release screen shows its changes. It works once it is committed — /commit takes it along with your work.
 
         Why: the released package then carries the same version as its tag and its changelog section.
         ```
@@ -416,6 +426,8 @@ nothing), so the hint says where to go — the owner runs it when they want.
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
+- **Readable decision material.** The owner can read everything a decision
+  rests on before answering it; in Claude Code the next rule says where.
 - **The screen travels inside the dialog.** What the owner must read before
   answering is the preview of the option it belongs to, at most 15 lines as
   the dialog shows them. The dialog wraps long lines itself, about 60
@@ -437,9 +449,10 @@ When a user decision is needed, use `AskUserQuestion`. Long text is in previews 
   version are shown in the "Register" preview, never asked one by one;
   "Change the name or version" covers the unusual case.
 - **Single source of truth for bootstrap.** The skill never
-  re-implements MCP/skill/hook installation and never runs `dct init`
-  (interactive — the owner runs it in a terminal) or `dct upgrade` (it also
-  upgrades the package). A partial current-client integration or a missing
+  re-implements MCP/skill/hook installation and never runs the legacy
+  `dct init` (interactive, installs Claude Code only) or `dct upgrade` (it
+  also upgrades the package). A machine without DCT gets the `dct setup`
+  line of Step 1. A partial current-client integration or a missing
   owned reference is repaired with its client-specific command from Step 1,
   only after the owner's Repair answer.
 - **Single source of truth for registration and the script.** Skill calls

@@ -1,9 +1,8 @@
 """The PROJECT OPERATION LOCK of the release effects layer (K-96 D7).
 
-Every MUTATING release path — `dct release prepare / apply / resume /
-attest / abandon / reconstruct --confirm` and the `dct clog release` alias
-(they all go through dct.workflows.release.effects) — holds this lock from
-BEFORE its pre-checks / stamp until it returns. A second mutating command on
+Every MUTATING release path (the docstring of dct.workflows.release.effects,
+which they all go through, lists them) holds this lock from BEFORE its
+pre-checks / stamp until it returns. A second mutating command on
 the same repository refuses immediately (OperationLocked, with the holder's
 pid / action / start time) instead of interleaving its effects; nothing
 waits.

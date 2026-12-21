@@ -1218,14 +1218,12 @@ def suggest_findings(
     another label never overwrites a participant's rows. Keys: 'K-<n>' or
     the seq; values {dec, opt?, note?, reason?} — dec one of
     rubric.DECISIONS, opt an option key of that finding ('' / None = none).
-    Per finding: no current row → revision 1 (the coordinator's first row
-    requires `reason` and keeps its baseline as was_*); identical (dec, opt,
-    note) on a current row that is not stale → unchanged; identical
-    position on a stale row → a new revision confirming it; a different
-    (dec, opt) → a new revision, `reason` required (a required reason is
-    more than whitespace); only the note differs →
-    a new revision. A new revision supersedes the current row and stores
-    the position it replaced (was_*). Never writes a decision or
+    The first coordinator proposal is compared with the card's baseline.
+    A counter starts without a prior position. Only a change to an existing
+    (dec, opt) requires a nonblank reason. A new note or confirmation after
+    verification also creates a revision, even if the position is unchanged.
+    Retrying an identical current proposal without a verification is a no-op.
+    Each revision stores the previous position (was_*). Never writes a decision or
     suggested_*; every addressed finding's suggested_imported_at is set to
     its suggested_at, which clears a proposal an older client wrote there
     (§9). Locks: the cycle row."""
@@ -1261,9 +1259,10 @@ def suggest_findings(
             if now_row is None:
                 if role == PARTICIPANT_COORDINATOR:
                     was = _baseline(row, options[row["id"]])
-                    _required_text(reason, "reason", at, why=(
-                        f"the coordinator's first proposal on K-{row['seq']} replaces its "
-                        f"baseline {_position_text(*was)}"))
+                    if was != (dec, opt):
+                        _required_text(reason, "reason", at, why=(
+                            f"the coordinator's first proposal on K-{row['seq']} replaces its "
+                            f"baseline {_position_text(*was)}"))
                 else:
                     was = (None, None)
                 revision = 1

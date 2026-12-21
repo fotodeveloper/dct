@@ -1,8 +1,9 @@
 """The version-sync script a project's release runs (K-76, dogfood of #877).
 
 dct's release runs `scripts/dct-version-sync.sh <version>` (else
-`scripts/version-sync.sh`) once, in an isolated checkout of the commit being
-released, before the owner approves the release (workflows/release/effects.py).
+`scripts/version-sync.sh`) in an isolated checkout of the commit being
+released, before the owner approves the release — possibly more than once:
+for each preview and each offered version (workflows/release/effects.py).
 This module writes that script for a project from the packaged generic
 template (dct/assets/dct-version-sync.sh, every block commented) with the
 block of the project's version file switched on. It never overwrites an

@@ -174,10 +174,10 @@ Remember the returned `handoff_id`.
 ### Step 4: Report
 
 ```
-✓ Handoff #N zapisany
-  Sprint: 3 itemy (#22, #21, #6)
+✓ Handoff #N saved
+  Sprint: 3 items (#22, #21, #6)
   Scope: sprint-v0.2
-  Prompt: "Zacznij od #22..." (142 chars)
+  Prompt: "Start with #22..." (142 chars)
 
 Next session: {{host.skill-prefix}}pickup
 ```
@@ -208,7 +208,8 @@ Next session: {{host.skill-prefix}}pickup
   `remove_item_from_current_sprint`). Never pick one silently.
 - Unknown/foreign item ids make `handoff_work` fail atomically (nothing
   written) — report the error verbatim and re-ask, don't retry blindly.
-- Round-trip budget: preflight = 1 parallel message (2 calls), finale = 1 call.
+- Round-trip budget: preflight = 1 parallel message (1 call, 2 only when the
+  Step 1 mirror probe runs), finale = 1 call.
   If you find yourself sequencing `set_sprint` → `create_handoff`, you are off
   the rails (the "sprint only, no prompt" branch writes no handoff at all,
   and uses `set_sprint` only for an accepted replace).

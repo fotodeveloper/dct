@@ -1,9 +1,14 @@
 # dct hooks — wiring reference
 
+## Optional usage reporting
+
+With [usage reporting enabled](integrations.md#statistics-after-an-update), completed changelog checks, plan rescans and new mirrored checkpoints count toward the originating client’s active day. Configuration checks, skipped events and failed scans contribute nothing. A repeated Codex snapshot that adds no checkpoint does not count. Hooks never ask for consent. The weekly payload contains day totals without hook payloads, commands, paths or task text.
+
 ## Native Codex hooks
 
-`dct integrate install codex` (or `repair codex`) adds four native definitions
-to `$CODEX_HOME/hooks.json`, using the Python environment that installed DCT.
+`dct setup --client codex` and `dct integrate install codex` (or `repair codex`)
+add four native definitions to `$CODEX_HOME/hooks.json`, using the Python
+environment that installed DCT.
 The runtime bridge is packaged as `dct.integrations.codex_hooks`; it reuses the
 existing changelog and autoscan policy scripts below.
 
@@ -56,7 +61,8 @@ compact these groups without reviewing the affected hooks again in Codex.
 ### Native plan history
 
 `[integrations.codex].task_mirror` is independent of the Claude setting:
-`auto` records snapshots; `ask` and `off` skip them. Codex records require actual
+`auto` records snapshots; `ask` and `off` skip them. An unknown value counts as
+`off`, while the Claude setting falls back to `auto`. Codex records require actual
 `session_id` and `turn_id`; no synthetic identity is substituted. Session and
 turn together separate plans because subagents may share the parent session ID.
 
@@ -74,11 +80,13 @@ The decoder and transactional mirror are covered by isolated event/worker tests.
 
 ## Claude Code hooks
 
-`dct init` installs four hooks (plus the shared library the changelog hooks
-source, see below) as symlinks in `~/.claude/hooks/` and (with your
-consent) wires them into `~/.claude/settings.json`. This page is the manual
-reference for that wiring — useful when you skipped the automatic step, manage
-`settings.json` yourself, or want to relocate a hook.
+`dct setup` (with Claude Code selected) and `dct integrate install claude`
+install four hooks (plus the shared library the changelog hooks source, see
+below) as symlinks in `~/.claude/hooks/` and wire them into
+`~/.claude/settings.json`. The legacy `dct init` installs the same hooks and
+asks before wiring them. This page is the manual reference for that wiring —
+useful when you declined it in `dct init`, manage `settings.json` yourself, or
+want to relocate a hook.
 
 ## Automatic wiring
 
@@ -108,6 +116,10 @@ Properties of the merge:
 | `dct-check-changelog-on-stop.sh` | `Stop` | session-end reminder if unreleased entries are pending (same per-project gate) |
 | `dct-plan-autoscan.sh` | `PostToolUse` / `Edit\|Write\|MultiEdit` | background rescan of plan-like markdown (plans, specs, ADRs, roadmaps); fire-and-forget, never blocks |
 | `dct-task-mirror.sh` | `PreToolUse` / `TodoWrite\|TaskCreate` | mirrors Claude Code tasks into dct as non-blocking `cc-task` checkpoints |
+
+The Claude mirror appends: every `TodoWrite` call adds one checkpoint per listed
+task, including tasks already mirrored, and mirrored checkpoints stay pending
+whatever the task's status in Claude Code. They never block closing an item.
 
 ## Manual wiring
 

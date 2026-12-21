@@ -281,12 +281,32 @@ def test_a_bad_entry_writes_no_row_and_no_participant(cycle, entry, match):
 # ── the coordinator's own revision ───────────────────────────────────────────
 
 
-def test_the_coordinators_first_row_needs_a_reason_and_keeps_its_baseline(cycle):
+def test_coordinator_can_explain_the_baseline_without_a_change_reason(cycle):
+    eng, cycle_id = cycle
+    batch = {"K-1": {"dec": "fix", "opt": "a", "note": "The check runs before the write."},
+             "K-2": {"dec": "backlog", "opt": ""}}
+    first = suggest_findings(eng, cycle_id, COORDINATOR, batch, role="coordinator")
+    assert first["suggested"] == 2
+    for seq, expected in [(1, ("fix", "a")), (2, ("backlog", None))]:
+        row = _current(eng, cycle_id, seq, COORDINATOR)
+        assert (row.was_decision, row.was_opt) == (row.decision, row.opt) == expected
+        assert row.reason is None
+    again = suggest_findings(eng, cycle_id, COORDINATOR, batch, role="coordinator")
+    assert again["unchanged"] == ["K-1", "K-2"]
+
+
+@pytest.mark.parametrize("proposal", [{"dec": "fix", "opt": "b"}, {"dec": "backlog", "opt": "a"},
+                                      {"dec": "fix"}])
+def test_first_departure_from_baseline_requires_a_reason(cycle, proposal):
     eng, cycle_id = cycle
     with pytest.raises(ValueError, match=r"reason is required — the coordinator's first "
                                          r"proposal on K-1 replaces its baseline fix \(a\)"):
-        suggest_findings(eng, cycle_id, COORDINATOR, {"K-1": {"dec": "fix", "opt": "a"}},
-                         role="coordinator")
+        suggest_findings(eng, cycle_id, COORDINATOR, {"K-1": proposal}, role="coordinator")
+    assert _rows(eng, cycle_id, 1) == []
+
+
+def test_the_coordinators_changed_first_row_keeps_its_baseline(cycle):
+    eng, cycle_id = cycle
     out = suggest_findings(eng, cycle_id, COORDINATOR,
                            {"K-1": {"dec": "fix", "opt": "b", "reason": "after the exchange"}},
                            role="coordinator")

@@ -21,6 +21,7 @@ import skip_policy
 import sqlalchemy as sa
 
 import dct
+from dct import paths
 from dct.db import create_tables, get_engine
 
 # PG test lane (#426). Unset (the default) → in-memory SQLite, one fresh
@@ -189,19 +190,25 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _suite_isolation(tmp_path_factory):
     """Point DCT_* at a session tmp dir and put this tree first on PYTHONPATH.
 
+    Inherited DCT_STATS_DIR and DCT_STATS_PILOT_ENDPOINT are removed for the
+    session, so no test reads or reports to a developer's statistics profile.
+
     Tests that exercise config/URL resolution from files or env absence clear
     these locally with `monkeypatch.delenv(..., raising=False)`.
     """
     tmp = tmp_path_factory.mktemp("dct-suite")
     overrides = {
-        "DCT_DATABASE_URL": f"sqlite:///{tmp / 'suite.db'}",
+        "DCT_DATABASE_URL": paths.sqlite_url(tmp / "suite.db"),
         "DCT_CONFIG_PATH": str(tmp / "dct.toml"),
         "DCT_DATA_DIR": str(tmp / "data"),
         "PYTHONPATH": os.pathsep.join(
             p for p in (REPO_ROOT, os.environ.get("PYTHONPATH", "")) if p
         ),
     }
-    saved = {key: os.environ.get(key) for key in overrides}
+    private_stats = ("DCT_STATS_DIR", "DCT_STATS_PILOT_ENDPOINT")
+    saved = {key: os.environ.get(key) for key in (*overrides, *private_stats)}
+    for key in private_stats:
+        os.environ.pop(key, None)
     os.environ.update(overrides)
     try:
         yield tmp

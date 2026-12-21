@@ -82,11 +82,12 @@ A handoff the user must read before choosing must be completely visible in the s
 - **The user must decide** (several matching handoffs, Step 3): each handoff
   is the preview of its option.
 
-A handoff as a screen — header line, then the prompt verbatim, one line per
+A handoff as a screen — header line (`consumed` once it was consumed,
+`waiting` while it is only offered), then the prompt verbatim, one line per
 paragraph (the dialog wraps it), then its `context_summary` when present:
 
 ```
-Handoff #N [scope: X] from <created_at> by <created_by> — consumed
+Handoff #N [scope: X] from <created_at> by <created_by> — consumed | waiting
 --- BEGIN HANDOFF PROMPT ---
 <the full prompt text, verbatim>
 --- END HANDOFF PROMPT ---
@@ -204,7 +205,7 @@ work is in flight.
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
+**Readable decision material.** Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
 - **Long text never goes into the question text or an option label or
   description** — they stay short and self-contained. A handoff prompt or
   context_summary the user must read before deciding is a preview of that

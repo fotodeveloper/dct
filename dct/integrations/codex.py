@@ -2,12 +2,14 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from uuid import uuid4
 
 from dct import paths
 from dct.integrations import reference
@@ -15,9 +17,12 @@ from dct.integrations.base import (
     ClientIntegration,
     _line_ending,
     atomic_write,
+    insert_toml_fields,
+    installed_executable,
     is_managed_copy,
     managed_instructions,
     mark_managed_copy,
+    missing_hook_tools,
     read_exact_text,
 )
 from dct.skill_render import skill_names
@@ -76,34 +81,39 @@ def _table(data: dict, *parts: str) -> dict:
     return data
 
 
-def _insert_missing(raw: str, path: tuple[str, ...], fields: dict) -> str:
-    """Insert absent scalar keys without reserializing unrelated TOML.
+def _mcp_block(command: str, token: str, eol: str) -> str:
+    body = MCP_BODY.replace('command = "dct"', 'command = ' + json.dumps(command, ensure_ascii=False))
+    return eol.join([MCP_START, f'# dct registration {token}', *body.splitlines(), MCP_END, ''])
 
-    Parse each candidate prefix to distinguish real headers from header-shaped
-    text in multiline strings. Unsupported inline/dotted layouts fail validation
-    before writing, rather than risking a lossy rewrite of a user's config.
-    """
-    if not fields:
-        return raw
-    eol = _line_ending(raw)
-    assignment = ''.join(f'{key} = {json.dumps(value)}{eol}' for key, value in fields.items())
-    offset = 0
-    for line in raw.splitlines(keepends=True):
-        stripped = line.strip()
-        if stripped.startswith('[') and not stripped.startswith('[['):
-            try:
-                tomllib.loads(raw[:offset])
-                probe = tomllib.loads(stripped + '\n__dct_probe__ = true\n')
-                for part in path:
-                    probe = probe[part]
-                matches = probe.get('__dct_probe__') is True
-            except (ValueError, KeyError, TypeError, AttributeError):
-                matches = False
-            if matches:
-                end = offset + len(line)
-                return raw[:end] + (eol if not line.endswith('\n') else '') + assignment + raw[end:]
-        offset += len(line)
-    return raw + (eol + eol if raw else '') + '[' + '.'.join(path) + ']' + eol + assignment
+
+def _recorded_mcp(raw: str, entry: dict, blocks: list[str]) -> str | None:
+    for block in blocks:
+        if raw.count(block) != 1 or entry != tomllib.loads(block)['mcp_servers']['dct']:
+            continue
+        start = raw.index(block)
+        if start and raw[start - 1] != '\n':
+            continue
+        try:
+            tomllib.loads(raw[:start])
+            remaining = tomllib.loads(raw[:start] + raw[start + len(block):])
+        except tomllib.TOMLDecodeError:
+            continue
+        if 'dct' not in _table(remaining, 'mcp_servers'):
+            return block
+    return None
+
+
+def _validate_mcp_update(updated: str) -> None:
+    try:
+        tomllib.loads(updated)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError('DCT config uses an unsupported inline/dotted table layout; use explicit [mcp_servers.dct] and [mcp_servers.dct.env] tables. Nothing was written') from exc
+
+
+def _mcp_remedy(path: Path) -> str:
+    return (f'Inspect [mcp_servers.dct] in {path}. To keep it, update its command manually. '
+            'To transfer ownership, move the DCT entry (including its env table and markers) '
+            'out of the file, then run dct integrate repair codex.')
 
 
 def _module_command(action: str) -> str:
@@ -188,6 +198,7 @@ class CodexIntegration(ClientIntegration):
         self.config_path = self.home / 'config.toml'
         self.instructions_path = self.home / 'AGENTS.md'
         self.skills_path = Path.home() / '.agents' / 'skills'
+        self.mcp_ownership_path = self.home / '.dct-mcp-managed.json'
         self.hooks_path = self.home / 'hooks.json'
         self.hooks_ownership_path = self.home / '.dct-hooks-managed.json'
 
@@ -202,27 +213,83 @@ class CodexIntegration(ClientIntegration):
             return True
         return any(is_managed_copy(self.skills_path / name) for name in SKILLS)
 
+    def _mcp_receipt(self) -> tuple[str, list[str]]:
+        try:
+            return self._read_mcp_receipt()
+        except (ValueError, OSError) as exc:
+            raise ValueError(
+                f'{exc}. Inspect {self.mcp_ownership_path} and {self.config_path}. '
+                'Restore a trusted matching backup of the receipt or move it aside after inspection. '
+                'Without proof, DCT leaves the MCP registration in place for manual review.'
+            ) from exc
+
+    def _read_mcp_receipt(self) -> tuple[str, list[str]]:
+        path = self.mcp_ownership_path
+        if path.is_symlink():
+            raise ValueError(f'{path}: expected a regular DCT ownership file')
+        if not path.exists():
+            return '', []
+        _, data = _read_json_object(path, empty={})
+        token, blocks = data.get('token'), data.get('blocks')
+        if (data.get('owner') == 'dct' and data.get('version') == 1
+                and isinstance(token, str) and re.fullmatch('[0-9a-f]{32}', token)
+                and isinstance(blocks, list) and 1 <= len(blocks) <= 2):
+            for block in blocks:
+                if not isinstance(block, str):
+                    break
+                try:
+                    command = tomllib.loads(block)['mcp_servers']['dct']['command']
+                except (tomllib.TOMLDecodeError, KeyError, TypeError):
+                    break
+                if not isinstance(command, str) or block != _mcp_block(command, token, _line_ending(block)):
+                    break
+            else:
+                return token, blocks
+        raise ValueError(f'{path}: invalid DCT MCP ownership record')
+
+    def _save_mcp_receipt(self, token, blocks):
+        record = {'owner': 'dct', 'version': 1, 'token': token, 'blocks': blocks}
+        atomic_write(self.mcp_ownership_path, json.dumps(record, indent=2) + '\n', keep_backup=False)
+
     def install_mcp(self) -> dict:
         raw, data = _read_config(self.config_path)
         servers = _table(data, 'mcp_servers')
-        if 'dct' not in servers:
-            eol = _line_ending(raw)
-            updated = raw + (eol + eol if raw else '') + MCP_BLOCK.replace('\n', eol) + eol
-        else:
-            server = _table(servers, 'dct')
-            if 'url' in server:
-                raise ValueError('Existing dct MCP uses a remote URL; preserve it and configure server-side identity manually')
-            updated = _insert_missing(raw, ('mcp_servers', 'dct'), {
-                key: value for key, value in {'command': 'dct', 'args': ['server']}.items() if key not in server
-            })
-            env = _table(server, 'env')
-            updated = _insert_missing(updated, ('mcp_servers', 'dct', 'env'), {
-                key: value for key, value in ACTOR_ENV.items() if key not in env
-            })
-        try:
-            tomllib.loads(updated)
-        except tomllib.TOMLDecodeError as exc:
-            raise ValueError('DCT config uses an unsupported inline/dotted table layout; use explicit [mcp_servers.dct] and [mcp_servers.dct.env] tables. Nothing was written') from exc
+        token, blocks = self._mcp_receipt()
+        server = _table(servers, 'dct')
+        owned = _recorded_mcp(raw, server, blocks)
+        if 'dct' not in servers or owned:
+            command = self.server_command
+            if owned and command == 'dct' and os.path.isabs(server['command']):
+                command = installed_executable() or server['command']
+            token = token if owned else uuid4().hex
+            eol = _line_ending(owned or raw)
+            desired = _mcp_block(command, token, eol)
+            if owned:
+                updated = raw.replace(owned, desired, 1)
+            else:
+                updated = raw + (eol + eol if raw else '') + desired
+            _validate_mcp_update(updated)
+            # The staged receipt recognizes either state if configuration replacement is interrupted.
+            if owned != desired:
+                self._save_mcp_receipt(token, [owned, desired] if owned else [desired])
+            backup = atomic_write(self.config_path, updated)
+            if owned != desired or blocks != [desired]:
+                self._save_mcp_receipt(token, [desired])
+            return {'status': 'unchanged' if raw == updated else 'installed',
+                    'backup': backup, 'path': str(self.config_path)}
+        if blocks or MCP_START in raw or MCP_END in raw:
+            return {'status': 'preserved', 'path': str(self.config_path),
+                    'remedy': _mcp_remedy(self.config_path)}
+        if 'url' in server:
+            raise ValueError('Existing dct MCP uses a remote URL; preserve it and configure server-side identity manually')
+        updated = insert_toml_fields(raw, ('mcp_servers', 'dct'), {
+            key: value for key, value in {'command': 'dct', 'args': ['server']}.items() if key not in server
+        })
+        env = _table(server, 'env')
+        updated = insert_toml_fields(updated, ('mcp_servers', 'dct', 'env'), {
+            key: value for key, value in ACTOR_ENV.items() if key not in env
+        })
+        _validate_mcp_update(updated)
         return {'status': 'unchanged' if raw == updated else 'installed',
                 'backup': atomic_write(self.config_path, updated), 'path': str(self.config_path)}
 
@@ -470,10 +537,17 @@ class CodexIntegration(ClientIntegration):
             rows.append({'check': check, 'status': status, 'message': message})
 
         try:
-            _, data = _read_config(self.config_path)
+            raw, data = _read_config(self.config_path)
             servers = _table(data, 'mcp_servers')
             server = _table(servers, 'dct')
             add('mcp', 'ok' if 'dct' in servers else 'error', str(self.config_path))
+            try:
+                _, blocks = self._mcp_receipt()
+            except (OSError, ValueError) as exc:
+                add('mcp_ownership', 'error', str(exc))
+            else:
+                if 'dct' in servers and (blocks or MCP_START in raw or MCP_END in raw) and not _recorded_mcp(raw, server, blocks):
+                    add('mcp_ownership', 'warning', _mcp_remedy(self.config_path))
             env = _table(server, 'env')
             valid = all(env.get(key) == value for key, value in ACTOR_ENV.items())
             add('actor', 'ok' if valid else 'error', 'Expected DCT_ACTOR_CLIENT=codex and DCT_ACTOR_TYPE=agent; custom values are preserved')
@@ -519,8 +593,7 @@ class CodexIntegration(ClientIntegration):
             if complete:
                 add('hooks', 'ok', f'Four native DCT hook definitions installed in {self.hooks_path}')
                 add('hooks_trust', 'warning', 'Installed hook definitions require runtime review and trust via /hooks; offline trust status is unknown')
-                required = ('bash', 'jq', 'git')
-                missing = [name for name in required if not shutil.which(name)]
+                missing = missing_hook_tools()
                 runtime_missing = []
                 for action, entry in ownership['entries'].items():
                     command = entry['definition']['hooks'][0]['command']
@@ -549,23 +622,18 @@ class CodexIntegration(ClientIntegration):
         return rows
 
     def uninstall(self) -> dict:
-        # Validate config before making any changes to other integration files.
         raw, data = _read_config(self.config_path)
         removed, retained = [], []
-        block = MCP_BLOCK.replace("\n", _line_ending(raw))
-        managed = block in raw
-        if managed:
-            try:
-                tomllib.loads(raw[:raw.index(block)])
-            except tomllib.TOMLDecodeError:
-                managed = False  # Marker-shaped text inside a multiline string.
-        if managed and _table(data, 'mcp_servers', 'dct') == tomllib.loads(MCP_BODY)['mcp_servers']['dct']:
-            updated = raw.replace(block, '', 1)
-            tomllib.loads(updated)
-            atomic_write(self.config_path, updated)
+        servers = _table(data, 'mcp_servers')
+        _, blocks = self._mcp_receipt()
+        owned = _recorded_mcp(raw, _table(servers, 'dct'), blocks)
+        if owned:
+            atomic_write(self.config_path, raw.replace(owned, '', 1))
             removed.append('mcp')
-        elif 'dct' in _table(data, 'mcp_servers'):
+        elif 'dct' in servers:
             retained.append('mcp: pre-existing or customized registration')
+        if blocks:
+            self.mcp_ownership_path.unlink()
         if self.instructions_path.exists():
             text = read_exact_text(self.instructions_path)
             if text.count(START) == text.count(END) == 1 and text.index(START) < text.index(END):
@@ -587,4 +655,11 @@ class CodexIntegration(ClientIntegration):
         canonical = paths.dct_reference_path()
         if canonical.exists() or canonical.is_symlink():
             retained.append(str(canonical) + ' (shared reference retained)')
-        return {'removed': removed, 'retained': retained}
+        result = {'removed': removed, 'retained': retained}
+        if 'dct' in servers and not owned:
+            result['message'] = (
+                f'DCT kept the unverified entry in {self.config_path}. To finish uninstalling, '
+                'inspect and manually remove only [mcp_servers.dct], its env table and any '
+                'associated DCT markers. Preserve unrelated servers and settings.'
+            )
+        return result

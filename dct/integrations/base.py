@@ -5,7 +5,10 @@ import json
 import os
 import re
 import shutil
+import site
+import sysconfig
 import tempfile
+import tomllib
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,10 +16,29 @@ from pathlib import Path
 COPY_MARKER = '.dct-managed-copy.json'
 
 
+def script_directories():
+    yield Path(sysconfig.get_path("scripts"))
+    if site.ENABLE_USER_SITE:
+        yield Path(sysconfig.get_path("scripts", scheme=sysconfig.get_preferred_scheme("user")))
+
+
+def installed_executable():
+    for directory in script_directories():
+        candidate = directory / ("dct.exe" if os.name == "nt" else "dct")
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return shutil.which("dct")
+
+
+def missing_hook_tools():
+    return [name for name in ("bash", "jq", "git") if not shutil.which(name)]
+
+
 class ClientIntegration(ABC):
     """Database-independent adapter; results must be JSON serializable."""
 
     name: str
+    server_command = "dct"
 
     @abstractmethod
     def detect(self) -> bool: ...
@@ -39,8 +61,11 @@ class ClientIntegration(ABC):
     def uninstall(self) -> dict: ...
 
 
-def atomic_write(path: Path, text: str) -> str | None:
-    """Back up existing bytes, then atomically replace UTF-8 content.
+def atomic_write(path: Path, text: str, *, keep_backup: bool = True) -> str | None:
+    """Replace UTF-8 content atomically and return the backup path when one is created.
+
+    Nonblank originals are backed up unless keep_backup=False, reserved for
+    DCT-owned receipts.
 
     A byte-identical write is a no-op. Unique temporary and backup names avoid
     collisions; original permissions survive replacement. This is not a lock
@@ -60,7 +85,7 @@ def atomic_write(path: Path, text: str) -> str | None:
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = None
-    if original is not None and original.strip():
+    if keep_backup and original is not None and original.strip():
         stamp = datetime.now(UTC).strftime('%Y%m%d-%H%M%S-%f')
         fd, name = tempfile.mkstemp(prefix=f'{path.name}.bak-dct-{stamp}-', dir=path.parent)
         with os.fdopen(fd, 'wb') as stream:
@@ -89,6 +114,36 @@ def _line_ending(text: str) -> str:
     LF line ends, otherwise LF (also for a file without any line end)."""
     crlf = text.count('\r\n')
     return '\r\n' if crlf > text.count('\n') - crlf else '\n'
+
+
+def insert_toml_fields(raw: str, path: tuple[str, ...], fields: dict) -> str:
+    """Insert absent scalar keys without reserializing unrelated TOML.
+
+    Parse each candidate prefix to distinguish real headers from header-shaped
+    text in multiline strings. Callers must validate the entire result before
+    writing it. Inline or dotted tables can conflict with the inserted keys.
+    """
+    if not fields:
+        return raw
+    eol = _line_ending(raw)
+    assignment = ''.join(f'{key} = {json.dumps(value)}{eol}' for key, value in fields.items())
+    offset = 0
+    for line in raw.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith('[') and not stripped.startswith('[['):
+            try:
+                tomllib.loads(raw[:offset])
+                probe = tomllib.loads(stripped + '\n__dct_probe__ = true\n')
+                for part in path:
+                    probe = probe[part]
+                matches = probe.get('__dct_probe__') is True
+            except (ValueError, KeyError, TypeError, AttributeError):
+                matches = False
+            if matches:
+                end = offset + len(line)
+                return raw[:end] + (eol if not line.endswith('\n') else '') + assignment + raw[end:]
+        offset += len(line)
+    return raw + (eol + eol if raw else '') + '[' + '.'.join(path) + ']' + eol + assignment
 
 
 def managed_instructions(path: Path, body: str, start: str, end: str) -> dict:

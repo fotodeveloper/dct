@@ -1,0 +1,1857 @@
+{
+  "controller": "Michał Charyton",
+  "languages": {
+    "pl": {
+      "title": "Polityka prywatności DCT",
+      "updated": "Ostatnia aktualizacja: 21 grudnia 2026 r.",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "Kto odpowiada za Twoje dane?",
+          "lines": [
+            "Administratorem danych jest {controller}, Polska.",
+            "W sprawach dotyczących prywatności możesz napisać na adres {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "Dlaczego zbieram statystyki?",
+          "lines": [
+            "Chciałbym wiedzieć, czy DCT jest przydatne, czy użytkownicy wracają do niego po instalacji oraz które funkcje i integracje warto rozwijać.",
+            "Statystyki pomagają mi również wykrywać problemy występujące podczas instalacji i pierwszego uruchomienia.",
+            "Udostępnianie statystyk jest całkowicie dobrowolne. Odmowa lub wycofanie zgody nie ogranicza dostępnych funkcji DCT.",
+            "Nie wykorzystuję tych danych do celów reklamowych, profilowania użytkowników ani podejmowania dotyczących ich zautomatyzowanych decyzji."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "Jakie informacje zbiera DCT?",
+          "lines": [
+            "Po wyrażeniu zgody DCT zbiera informacje o instalacji oraz korzystaniu z DCT we wszystkich projektach w ramach danego profilu.",
+            "Przebieg instalacji",
+            "- Wybrany agent — Claude Code lub Codex.",
+            "- Rozpoczęcie konfiguracji.",
+            "- Nawiązanie połączenia z DCT.",
+            "- Zapisanie pierwszego zadania.",
+            "Korzystanie z DCT",
+            "- Liczba dni korzystania z DCT w danym tygodniu, osobno dla Claude Code i Codexa.",
+            "- Informacja o korzystaniu z DCT wyłącznie z poziomu terminala.",
+            "- Informacja, czy jest to pierwszy tydzień pomiaru, kolejny tydzień z rzędu czy powrót po przerwie.",
+            "Aktywnością jest pomyślne wykonanie operacji w DCT, również automatycznej. Samo uruchomienie agenta nie jest traktowane jako korzystanie z DCT.",
+            "DCT nie monitoruje pozostałej aktywności w Claude Code, Codexie ani na Twoim komputerze."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "Jakich danych DCT nie przesyła?",
+          "lines": [
+            "Raporty statystyczne nie zawierają:",
+            "- imienia, nazwiska ani adresu e-mail,",
+            "- nazw projektów i repozytoriów,",
+            "- treści zadań, notatek i decyzji,",
+            "- kodu źródłowego,",
+            "- rozmów z agentami AI,",
+            "- nazw ani ścieżek do plików,",
+            "- haseł i danych dostępowych,",
+            "- dokładnych dat i godzin poszczególnych operacji,",
+            "- stałego identyfikatora użytkownika lub urządzenia."
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "Jak działają identyfikatory?",
+          "lines": [
+            "Każda próba instalacji oraz każde tygodniowe zestawienie aktywności otrzymują własny losowy identyfikator.",
+            "Pozwala to aktualizować statystyki bez wielokrotnego liczenia tych samych instalacji i raportów.",
+            "DCT nie przypisuje Ci stałego identyfikatora. Informacja o tym, czy wracasz do korzystania z DCT, jest ustalana lokalnie na Twoim urządzeniu."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "Kiedy przesyłane są dane?",
+          "lines": [
+            "Zbieranie statystyk rozpoczyna się dopiero po wyrażeniu zgody. DCT nie odtwarza wcześniejszej aktywności.",
+            "DCT uwzględnia etapy osiągnięte w ciągu 7 dni (168 godzin) od rozpoczęcia konfiguracji, również po zmianie tygodnia. Termin sprawdza lokalnie. Raport zawiera tydzień rozpoczęcia konfiguracji, bez dokładnej daty i godziny.",
+            "Informacje o przebiegu instalacji oraz pierwszym użyciu DCT w danym tygodniu są przesyłane na bieżąco.",
+            "Każde tygodniowe zestawienie aktywności jest aktualizowane najwyżej raz dziennie. Późniejsze zmiany mogą zostać przesłane przy kolejnym korzystaniu z DCT.",
+            "W przypadku braku połączenia z internetem DCT może ponowić wysyłkę.",
+            "Raporty trafiają na serwer statystyk DCT pod adresem {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "Co się dzieje z Twoim adresem IP?",
+          "lines": [
+            "Podczas przesyłania raportów serwer widzi Twój adres IP i czas połączenia.",
+            "Adres IP jest wykorzystywany do ograniczania liczby żądań i ochrony usługi przed nadużyciami. Nie jest zapisywany w bazie raportów DCT.",
+            "Cloudflare, dostawca infrastruktury serwera, może rejestrować adres IP i informacje o połączeniu w ramach ochrony usługi oraz analizy ruchu. Historia zdarzeń bezpieczeństwa jest dostępna w panelu przez maksymalnie 31 dni.",
+            "Informacje o czasie połączeń mogą pośrednio wskazywać, kiedy korzystasz z DCT."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "Jak długo przechowywane są dane?",
+          "lines": [
+            "- Lokalne raporty statystyczne — wygasają po 30 dniach.",
+            "- Pojedyncze raporty na serwerze — 180 dni.",
+            "- Zbiorcze statystyki — bezterminowo.",
+            "- Kopie zapasowe bazy raportów — do 7 dodatkowych dni.",
+            "Okresy 30 i 180 dni liczone są od początku tygodnia, którego dotyczą dane, według czasu UTC.",
+            "Lokalne raporty są usuwane podczas najbliższego porządkowania danych po upływie tego okresu, gdy DCT jest uruchomione. Serwer usuwa przeterminowane raporty raz dziennie.",
+            "Przechowywanie pojedynczych raportów przez 180 dni pozwala mi sprawdzić i ponownie przeliczyć wyniki w przypadku wykrycia błędów obejmujących kilka wydań DCT.",
+            "Zbiorcze statystyki zachowuję w celu porównywania wyników i obserwowania rozwoju projektu na przestrzeni lat."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "Kto ma dostęp do danych?",
+          "lines": [
+            "Po stronie projektu DCT dostęp do raportów mam wyłącznie ja.",
+            "Korzystam z usług następujących dostawców:",
+            "- Cloudflare — infrastruktura serwera statystyk, przechowywanie raportów i ochrona przed nadużyciami. Baza raportów znajduje się w Unii Europejskiej.",
+            "- Google Workspace — obsługa korespondencji elektronicznej, jeśli zdecydujesz się do mnie napisać.",
+            "Raporty statystyczne nie są przekazywane do Google Workspace.",
+            "Dostawcy mogą przetwarzać niektóre dane poza Europejskim Obszarem Gospodarczym. W zależności od miejsca i zakresu przetwarzania stosowane są mechanizmy ochrony danych, takie jak europejsko-amerykańskie ramy ochrony danych (EU–US Data Privacy Framework) lub standardowe klauzule umowne zatwierdzone przez Komisję Europejską.",
+            "Informacje o stosowanych zabezpieczeniach i ich kopię możesz uzyskać, kontaktując się ze mną.",
+            "Jeśli skonfigurujesz własny serwer statystyk, obowiązują zasady prywatności jego operatora."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "Na jakiej podstawie przetwarzane są dane?",
+          "lines": [
+            "- Dobrowolne statystyki — Twoja zgoda, zgodnie z art. 6 ust. 1 lit. a RODO.",
+            "- Bezpieczeństwo usługi — prawnie uzasadniony interes administratora, zgodnie z art. 6 ust. 1 lit. f RODO.",
+            "- Obsługa korespondencji — prawnie uzasadniony interes polegający na udzielaniu odpowiedzi na otrzymane wiadomości.",
+            "- Realizacja Twoich praw — wykonanie obowiązków prawnych wynikających z RODO, zgodnie z art. 6 ust. 1 lit. c RODO."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "Jak sprawdzić lub zmienić swoją decyzję?",
+          "lines": [
+            "Na pytanie o statystyki możesz odpowiedzieć w rozmowie z asystentem podczas konfiguracji. W każdej chwili możesz też poprosić go o wyłączenie statystyk. Asystent przekazuje Twój wybór do DCT. Odpowiedź może pozostać w historii rozmowy. Aby włączyć statystyki po odmowie lub wycofaniu zgody, uruchom {consent} we własnym terminalu.",
+            "DCT zapamiętuje Twój wybór na Twoim urządzeniu. Odmowa nie jest przesyłana na serwer.",
+            "Jeśli wyrazisz zgodę, DCT przechowuje lokalnie jej potwierdzenie oraz informację o ostatnim tygodniu aktywności.",
+            "W każdej chwili możesz skorzystać z następujących poleceń:",
+            "- {export} — pokaż lokalne raporty.",
+            "- {receipt} — pokaż zapis udzielonej zgody.",
+            "- {consent} — zmień swoją decyzję (we własnym terminalu).",
+            "- {off} — wyłącz statystyki i usuń lokalne pomiary.",
+            "- {notice} — wyświetl politykę prywatności.",
+            "Wycofanie zgody zatrzymuje dalsze wysyłanie statystyk. Rozpoczęta wcześniej wysyłka może się zakończyć.",
+            "Wycofanie zgody nie powoduje automatycznego usunięcia raportów przesłanych wcześniej i nie wpływa na zgodność z prawem przetwarzania dokonanego przed jej wycofaniem."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "Jakie masz prawa?",
+          "lines": [
+            "Na zasadach określonych w RODO przysługuje Ci prawo do:",
+            "- dostępu do danych,",
+            "- sprostowania danych,",
+            "- usunięcia danych,",
+            "- ograniczenia przetwarzania,",
+            "- przenoszenia danych,",
+            "- wniesienia sprzeciwu wobec przetwarzania opartego na prawnie uzasadnionym interesie,",
+            "- wycofania zgody w dowolnym momencie,",
+            "- wniesienia skargi do Prezesa Urzędu Ochrony Danych Osobowych lub właściwego organu nadzorczego.",
+            "Ze względu na brak stałego identyfikatora użytkownika odnalezienie konkretnego raportu może wymagać dodatkowych informacji, takich jak jego losowy identyfikator.",
+            "W sprawach dotyczących Twoich praw napisz na {contact}."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "Korespondencja elektroniczna",
+          "lines": [
+            "Jeśli się ze mną skontaktujesz, wykorzystam Twój adres e-mail i treść wiadomości do udzielenia odpowiedzi lub realizacji Twojego wniosku.",
+            "Korespondencję usuwam podczas pierwszego miesięcznego przeglądu po zakończeniu sprawy. W przypadku sporu lub obowiązku prawnego mogę zachować niezbędne informacje do czasu jego rozstrzygnięcia lub upływu wymaganego terminu.",
+            "Po usunięciu wiadomości dostawca poczty może przechowywać jej kopie zgodnie z obowiązującymi procedurami usuwania danych."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Pozostałe połączenia z internetem",
+          "lines": [
+            "Niezależnie od ustawień statystyk DCT może sprawdzać dostępność nowych wersji w serwisie PyPI.",
+            "Podczas takiego połączenia PyPI widzi Twój adres IP i czas połączenia. DCT zapisuje lokalnie informacje o dostępnej i zainstalowanej wersji oraz czasie sprawdzenia. Wynik jest uznawany za aktualny przez 24 godziny.",
+            "Automatyczne sprawdzanie aktualizacji możesz wyłączyć w pliku dct.toml:",
+            "{update}",
+            "Instalacja i aktualizacja DCT mogą również wymagać pobierania plików z GitHub, PyPI oraz serwerów dostarczających niezbędne zależności."
+          ]
+        }
+      ]
+    },
+    "en": {
+      "title": "DCT privacy policy",
+      "updated": "Last updated December 21, 2026",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "Who is responsible for your data?",
+          "lines": [
+            "The data controller is {controller}, Poland.",
+            "For privacy questions, email {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "Why do I collect statistics?",
+          "lines": [
+            "I want to know whether DCT is useful, whether people return after installation and which features and integrations to improve. Statistics also help me identify problems during installation and first use.",
+            "Sharing is entirely voluntary. Declining or withdrawing consent does not limit DCT's features.",
+            "I do not use this data for advertising, profiling or automated decisions about you."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "What information does DCT collect?",
+          "lines": [
+            "Once you agree, DCT collects setup and usage information across all projects in this profile.",
+            "Installation progress",
+            "- The selected agent, Claude Code or Codex.",
+            "- Setup started.",
+            "- Connection to DCT established.",
+            "- First task saved.",
+            "DCT usage",
+            "- Days you use DCT each week, counted separately for Claude Code and Codex.",
+            "- Whether you use DCT only from the terminal.",
+            "- Whether this is your first measured week, a consecutive week or a return after a break.",
+            "Successful DCT operations count, including automatic ones. Simply opening the agent does not count. DCT does not monitor other activity in Claude Code, Codex or on your computer."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "What does DCT leave out?",
+          "lines": [
+            "Statistics reports exclude the following information.",
+            "- Your name or email address",
+            "- Project and repository names",
+            "- Task contents, notes and decisions",
+            "- Source code",
+            "- Conversations with AI agents",
+            "- File names and paths",
+            "- Passwords and credentials",
+            "- Exact dates and times of individual operations",
+            "- Permanent user or device identifiers"
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "How do identifiers work?",
+          "lines": [
+            "Each setup attempt and weekly activity summary has its own random ID. This lets DCT update statistics without counting the same installation or report twice.",
+            "DCT does not give you a permanent ID. Your device determines whether you have returned to DCT."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "When is data sent?",
+          "lines": [
+            "Collection starts only after consent. DCT does not reconstruct earlier activity.",
+            "DCT counts milestones reached within 7 days (168 hours) of starting setup, even across a week boundary. DCT checks the deadline on your device. The report includes the week setup started, without the exact date or time.",
+            "DCT sends setup progress and the first use of each week as they happen. Each weekly activity summary is updated at most once a day. Later changes may be sent the next time you use DCT.",
+            "DCT can retry if you are offline. Reports go to the DCT statistics server at {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "What happens to your IP address?",
+          "lines": [
+            "The server sees your IP address and connection time when reports arrive. It uses the address to limit requests and prevent abuse. The DCT reports database does not store it.",
+            "Cloudflare provides the server infrastructure and may log your IP and connection details for security and traffic analysis. Its dashboard shows up to 31 days of security event history.",
+            "Connection times may indirectly reveal when you use DCT."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "How long is data kept?",
+          "lines": [
+            "- Local reports expire after 30 days.",
+            "- Individual reports on the server are kept for 180 days.",
+            "- Aggregate statistics are kept indefinitely.",
+            "- Database backups allow recovery for up to 7 additional days.",
+            "The 30 and 180 days run from the start of the reported week in UTC.",
+            "DCT removes expired local reports at the next cleanup while the application is running. The server removes expired reports daily.",
+            "The 180 days allow me to verify and recalculate results if an error affects several releases. I keep totals to compare results and follow the project's development over the years."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "Who has access?",
+          "lines": [
+            "I am the only person on the DCT project with access to reports. I use these providers.",
+            "- Cloudflare provides the statistics server, report storage and protection against abuse. The reports database is in the European Union.",
+            "- Google Workspace handles email if you write to me.",
+            "Google Workspace does not receive statistics reports.",
+            "Providers may process some data outside the European Economic Area. Depending on the location and scope, safeguards include the EU-US Data Privacy Framework or standard contractual clauses approved by the European Commission.",
+            "Contact me for details and copies of the safeguards. If you configure a custom statistics server, its operator's privacy policy applies."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "What are the legal bases for processing?",
+          "lines": [
+            "- Voluntary statistics rely on your consent under GDPR Article 6(1)(a).",
+            "- Service security relies on the controller's legitimate interest under Article 6(1)(f).",
+            "- Correspondence relies on the legitimate interest in answering messages.",
+            "- Handling your rights requests fulfills legal obligations under Article 6(1)(c)."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "How can you check or change your choice?",
+          "lines": [
+            "You can answer the statistics question in a conversation with your assistant during setup and ask it to turn statistics off at any time. The assistant relays your choice to DCT. Your reply may remain in the chat history. To turn statistics on after declining or withdrawing, run {consent} in your own terminal.",
+            "DCT remembers your choice on your device. It does not send refusals to the server. If you agree, it stores a consent receipt and the last active week locally.",
+            "You can use these commands at any time.",
+            "- {export} - show local reports",
+            "- {receipt} - show the consent receipt",
+            "- {consent} - change your choice (in your own terminal)",
+            "- {off} - turn off statistics and clear local measurements",
+            "- {notice} - show the privacy policy",
+            "Withdrawal stops further sharing. A transmission in progress may finish. Withdrawal does not automatically delete reports already sent or affect the lawfulness of processing before you withdrew."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "What are your rights?",
+          "lines": [
+            "Under the GDPR, you have the right to:",
+            "- access your data",
+            "- correct it",
+            "- request erasure",
+            "- restrict processing",
+            "- data portability",
+            "- object to processing based on legitimate interests",
+            "- withdraw consent at any time",
+            "- complain to the President of the Polish Personal Data Protection Office or your competent supervisory authority.",
+            "Without a permanent user ID, finding a particular report may require additional information such as its random ID. Contact {contact} about your rights."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "Email correspondence",
+          "lines": [
+            "If you contact me, I use your email address and message to reply or handle your request.",
+            "I delete correspondence at the first monthly review after closing the case. In a dispute or where required by law, I may retain necessary information until resolution or the applicable deadline.",
+            "The email provider may keep copies during its deletion procedures."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Other internet connections",
+          "lines": [
+            "Regardless of your statistics settings, DCT may check PyPI for updates. PyPI sees your IP and connection time. DCT stores the available and installed versions and the check time locally. It considers the result current for 24 hours.",
+            "To disable automatic checks, set the following in dct.toml:",
+            "{update}",
+            "Installing or updating DCT may also download files from GitHub, PyPI and servers providing required dependencies."
+          ]
+        }
+      ]
+    },
+    "de": {
+      "title": "Datenschutzerklärung für DCT",
+      "updated": "Zuletzt aktualisiert am 21. Dezember 2026",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "Wer ist für deine Daten verantwortlich?",
+          "lines": [
+            "Verantwortlicher ist {controller}, Polen.",
+            "Bei Fragen zum Datenschutz erreichst du mich unter {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "Warum erhebe ich Statistiken?",
+          "lines": [
+            "Ich möchte wissen, ob DCT nützlich ist, ob Nutzer nach der Installation zurückkehren und welche Funktionen und Integrationen ich verbessern sollte. Statistiken helfen mir auch, Probleme bei der Installation und beim ersten Start zu erkennen.",
+            "Die Teilnahme ist freiwillig. Ablehnung oder Widerruf schränken keine Funktionen ein.",
+            "Ich nutze die Daten weder für Werbung oder Profilbildung noch für automatisierte Entscheidungen über dich."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "Was erfasst DCT?",
+          "lines": [
+            "Nach deiner Einwilligung erfasst DCT Angaben zur Installation und Nutzung in allen Projekten dieses Profils.",
+            "Installation",
+            "- Gewählter Agent, Claude Code oder Codex",
+            "- Beginn der Einrichtung",
+            "- Verbindung zu DCT",
+            "- Speichern der ersten Aufgabe",
+            "Nutzung von DCT",
+            "- Nutzungstage pro Woche, getrennt für Claude Code und Codex",
+            "- Ausschließliche Nutzung über das Terminal",
+            "- Erste gemessene Woche, Folgewoche oder Rückkehr nach einer Pause",
+            "Erfolgreiche DCT-Vorgänge zählen, auch automatische. Das Öffnen des Agenten allein zählt nicht. DCT überwacht keine sonstigen Aktivitäten in Claude Code, Codex oder auf deinem Computer."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "Welche Daten sendet DCT nicht?",
+          "lines": [
+            "In den Statistikberichten fehlen folgende Angaben:",
+            "- Vor- und Nachnamen oder E-Mail-Adresse",
+            "- Projekt- oder Repositorynamen",
+            "- Inhalte von Aufgaben, Notizen und Entscheidungen",
+            "- Quellcode",
+            "- Gespräche mit KI-Agenten",
+            "- Dateinamen oder Pfade",
+            "- Passwörter oder Zugangsdaten",
+            "- genaue Zeitpunkte einzelner Vorgänge",
+            "- eine dauerhafte Nutzer- oder Gerätekennung."
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "Wie funktionieren die Kennungen?",
+          "lines": [
+            "Jeder Installationsversuch und jeder Wochenbericht erhält eine eigene Zufallskennung. Dadurch lassen sich Statistiken ohne Doppelzählungen aktualisieren.",
+            "Du erhältst keine dauerhafte Kennung. Ob du DCT erneut nutzt, ermittelt dein Gerät lokal."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "Wann sendet DCT Daten?",
+          "lines": [
+            "Die Erfassung beginnt erst mit deiner Einwilligung. Frühere Aktivitäten werden nicht rekonstruiert.",
+            "DCT erfasst die innerhalb von 7 Tagen (168 Stunden) ab Beginn der Einrichtung erreichten Schritte, auch über einen Wochenwechsel hinweg. DCT prüft die Frist auf deinem Gerät. Der Bericht enthält die Woche, in der die Einrichtung begann, ohne genaues Datum oder genaue Uhrzeit.",
+            "DCT meldet die Einrichtungsschritte und die erste Nutzung jeder Woche sofort. Jeder Wochenbericht wird höchstens einmal pro Tag aktualisiert. Spätere Änderungen können bei der nächsten Nutzung übertragen werden.",
+            "Bei fehlender Internetverbindung kann DCT den Versand wiederholen. Die Berichte gehen an den DCT-Statistikserver unter {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "Was passiert mit deiner IP-Adresse?",
+          "lines": [
+            "Beim Versand sieht der Server deine IP-Adresse und die Verbindungszeit. Er nutzt die Adresse zur Begrenzung der Anfragen und zum Schutz vor Missbrauch. Die Berichtsdatenbank speichert sie nicht.",
+            "Cloudflare stellt die Infrastruktur bereit und kann die IP und Verbindungsdaten zum Schutz des Dienstes und zur Verkehrsanalyse protokollieren. Sicherheitsereignisse sind im Dashboard bis zu 31 Tage sichtbar.",
+            "Verbindungszeiten können indirekt auf deine Nutzungszeiten schließen lassen."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "Wie lange bleiben Daten gespeichert?",
+          "lines": [
+            "- Lokale Berichte laufen nach 30 Tagen ab.",
+            "- Einzelne Berichte auf dem Server bleiben 180 Tage gespeichert.",
+            "- Zusammengefasste Statistiken bleiben unbefristet erhalten.",
+            "- Datenbanksicherungen ermöglichen eine Wiederherstellung für bis zu 7 weitere Tage.",
+            "Die Fristen von 30 und 180 Tagen laufen ab Beginn der Berichtswoche in UTC. DCT löscht abgelaufene lokale Berichte bei der nächsten Bereinigung im laufenden Programm. Der Server bereinigt täglich.",
+            "Die 180 Tage ermöglichen mir, Ergebnisse bei Fehlern über mehrere Versionen hinweg zu prüfen und neu zu berechnen. Gesamtergebnisse behalte ich für Vergleiche und zur Beobachtung der Projektentwicklung über Jahre."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "Wer hat Zugriff?",
+          "lines": [
+            "Im DCT-Projekt habe nur ich Zugriff auf die Berichte. Ich nutze folgende Anbieter.",
+            "- Cloudflare betreibt die Infrastruktur des Statistikservers, speichert Berichte und schützt vor Missbrauch. Die Berichtsdatenbank liegt in der EU.",
+            "- Google Workspace verarbeitet deine E-Mail, wenn du mir schreibst.",
+            "Google Workspace erhält keine Statistikberichte.",
+            "Anbieter können Daten außerhalb des Europäischen Wirtschaftsraums verarbeiten. Je nach Ort und Umfang gelten Schutzmechanismen wie das EU–US Data Privacy Framework oder von der Europäischen Kommission genehmigte Standardvertragsklauseln.",
+            "Informationen und Kopien der Garantien erhältst du auf Anfrage. Für einen selbst gewählten Statistikserver gilt die Datenschutzerklärung des Betreibers."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "Auf welcher Rechtsgrundlage erfolgt die Verarbeitung?",
+          "lines": [
+            "- Freiwillige Statistik — Einwilligung gemäß Art. 6 Abs. 1 lit. a DSGVO.",
+            "- Sicherheit — berechtigtes Interesse des Verantwortlichen gemäß Art. 6 Abs. 1 lit. f DSGVO.",
+            "- Korrespondenz — berechtigtes Interesse an der Beantwortung von Nachrichten.",
+            "- Wahrnehmung deiner Rechte — Erfüllung rechtlicher Pflichten gemäß Art. 6 Abs. 1 lit. c DSGVO."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "Wie prüfst oder änderst du deine Entscheidung?",
+          "lines": [
+            "Du kannst die Frage zur Statistik während der Einrichtung im Chat mit deinem Assistenten beantworten und ihn jederzeit bitten, die Statistik auszuschalten. Der Assistent übermittelt deine Entscheidung an DCT. Deine Antwort kann im Chatverlauf bleiben. Um die Statistik nach einer Ablehnung oder einem Widerruf einzuschalten, führe {consent} in deinem eigenen Terminal aus.",
+            "DCT speichert deine Wahl auf deinem Gerät. Eine Ablehnung wird nicht übermittelt. Bei Zustimmung bleiben der Einwilligungsnachweis und die letzte aktive Woche lokal gespeichert.",
+            "Folgende Befehle stehen jederzeit zur Verfügung.",
+            "- {export} — lokale Berichte anzeigen",
+            "- {receipt} — Einwilligungsnachweis anzeigen",
+            "- {consent} — Entscheidung ändern (in deinem eigenen Terminal)",
+            "- {off} — Statistik ausschalten und lokale Messungen löschen",
+            "- {notice} — Datenschutzerklärung anzeigen",
+            "Der Widerruf stoppt weitere Übertragungen. Ein laufender Versand kann abgeschlossen werden. Bereits gesendete Berichte werden nicht automatisch gelöscht. Die Rechtmäßigkeit der vorherigen Verarbeitung bleibt unberührt."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "Welche Rechte hast du?",
+          "lines": [
+            "Nach Maßgabe der DSGVO hast du folgende Rechte:",
+            "- Auskunft",
+            "- Berichtigung",
+            "- Löschung",
+            "- Einschränkung der Verarbeitung",
+            "- Datenübertragbarkeit",
+            "- Widerspruch gegen Verarbeitung aufgrund berechtigter Interessen",
+            "- jederzeitiger Widerruf der Einwilligung",
+            "- Beschwerde beim Präsidenten der polnischen Datenschutzbehörde oder deiner zuständigen Aufsichtsbehörde",
+            "Ohne dauerhafte Kennung benötige ich zum Auffinden eines Berichts möglicherweise zusätzliche Angaben wie dessen Zufallskennung. Schreibe mir unter {contact}."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "E-Mail-Korrespondenz",
+          "lines": [
+            "Ich nutze E-Mail-Adresse und Nachricht zur Antwort oder Bearbeitung deines Anliegens.",
+            "Ich lösche die Korrespondenz bei der ersten monatlichen Prüfung nach Abschluss. Bei Streitigkeiten oder gesetzlichen Pflichten kann ich erforderliche Angaben bis zur Klärung oder bis zum Ablauf der gesetzlichen Frist aufbewahren.",
+            "Der E-Mail-Anbieter kann im Rahmen seiner Löschverfahren Kopien vorhalten."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Weitere Internetverbindungen",
+          "lines": [
+            "Unabhängig von der Statistik kann DCT PyPI nach neuen Versionen fragen. PyPI sieht IP und Verbindungszeit. DCT speichert die verfügbare und die installierte Version sowie den Prüfzeitpunkt lokal. Das Ergebnis gilt 24 Stunden als aktuell.",
+            "Zum Abschalten automatischer Prüfungen trage Folgendes in dct.toml ein:",
+            "{update}",
+            "Installation und Updates können Dateien von GitHub, PyPI und Servern für erforderliche Abhängigkeiten herunterladen."
+          ]
+        }
+      ]
+    },
+    "fr": {
+      "title": "Politique de confidentialité de DCT",
+      "updated": "Dernière mise à jour le 21 décembre 2026",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "Qui est responsable de vos données ?",
+          "lines": [
+            "Le responsable du traitement est {controller}, Pologne.",
+            "Pour toute question relative à la confidentialité, écrivez à {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "Pourquoi recueillir des statistiques ?",
+          "lines": [
+            "Je souhaite savoir si DCT est utile, si les utilisateurs reviennent après l’installation et quelles fonctions et intégrations améliorer. Les statistiques m’aident aussi à repérer les difficultés à l’installation et au premier démarrage.",
+            "Le partage est entièrement facultatif. Refuser ou retirer votre accord ne limite aucune fonction de DCT.",
+            "Je n’utilise ces données ni à des fins publicitaires, ni pour établir des profils ou prendre des décisions automatisées à votre sujet."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "Quelles informations DCT recueille-t-il ?",
+          "lines": [
+            "Après votre accord, DCT recueille des informations sur son installation et son utilisation dans tous les projets du profil.",
+            "Installation",
+            "- Agent choisi, Claude Code ou Codex",
+            "- Début de la configuration",
+            "- Connexion à DCT",
+            "- Enregistrement de la première tâche",
+            "Utilisation de DCT",
+            "- Nombre de jours d’utilisation par semaine, séparément pour Claude Code et Codex",
+            "- Utilisation exclusive de DCT dans le terminal",
+            "- Première semaine mesurée, semaine consécutive ou retour après une pause",
+            "Toute opération DCT réussie compte, y compris les opérations automatiques. Ouvrir l’agent ne suffit pas. DCT ne surveille aucune autre activité dans Claude Code, Codex ou sur votre ordinateur."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "Quelles données DCT exclut-il des rapports ?",
+          "lines": [
+            "Les rapports ne contiennent pas les éléments suivants.",
+            "- Nom, prénom ou adresse électronique",
+            "- Noms de projets et de dépôts",
+            "- Contenu des tâches, notes et décisions",
+            "- Code source",
+            "- Conversations avec des agents IA",
+            "- Noms et chemins de fichiers",
+            "- Mots de passe ou données d’accès",
+            "- Dates et heures précises des opérations",
+            "- Identifiant permanent de l’utilisateur ou de l’appareil"
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "Comment fonctionnent les identifiants ?",
+          "lines": [
+            "Chaque tentative d’installation et chaque bilan hebdomadaire reçoit son propre identifiant aléatoire. DCT peut ainsi actualiser les statistiques sans compter deux fois une installation ou un rapport.",
+            "Aucun identifiant permanent ne vous est attribué. Votre appareil détermine localement si vous revenez à DCT."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "Quand les données sont-elles envoyées ?",
+          "lines": [
+            "La collecte commence après votre accord. DCT ne reconstitue pas l’activité antérieure.",
+            "DCT comptabilise les étapes franchies dans les 7 jours (168 heures) suivant le début de la configuration, même si une nouvelle semaine commence. DCT vérifie ce délai sur votre appareil. Le rapport indique la semaine de début de la configuration, sans préciser la date ni l’heure exactes.",
+            "DCT signale les étapes d’installation et la première utilisation de la semaine dès qu’elles ont lieu. Chaque bilan hebdomadaire est actualisé au plus une fois par jour. Les changements ultérieurs peuvent être transmis à la prochaine utilisation.",
+            "En l’absence de connexion, DCT peut réessayer l’envoi. Les rapports sont envoyés au serveur de statistiques de DCT à l’adresse {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "Que devient votre adresse IP ?",
+          "lines": [
+            "Le serveur voit votre IP et l’heure de connexion. Il utilise l’IP pour limiter les requêtes et prévenir les abus. La base des rapports ne la stocke pas.",
+            "Cloudflare fournit l’infrastructure du serveur et peut enregistrer l’IP et les informations de connexion pour sécuriser le service et analyser le trafic. Le tableau de bord affiche jusqu’à 31 jours d’historique des événements de sécurité.",
+            "Les heures de connexion peuvent indiquer indirectement quand vous utilisez DCT."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "Combien de temps les données sont-elles conservées ?",
+          "lines": [
+            "- Les rapports locaux expirent après 30 jours.",
+            "- Les rapports individuels sont conservés 180 jours sur le serveur.",
+            "- Les statistiques agrégées sont conservées sans limite de durée.",
+            "- Les sauvegardes permettent de récupérer les données pendant 7 jours supplémentaires au maximum.",
+            "Les délais de 30 et 180 jours débutent au commencement de la semaine concernée, en UTC. DCT supprime les rapports locaux expirés au prochain nettoyage pendant son fonctionnement. Le serveur les efface quotidiennement.",
+            "Les 180 jours me permettent de vérifier et recalculer les résultats si une erreur touche plusieurs versions. Je conserve les totaux pour comparer les résultats et suivre l’évolution du projet au fil des années."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "Qui a accès aux données ?",
+          "lines": [
+            "Dans le projet DCT, je suis seul à avoir accès aux rapports. Je fais appel aux prestataires suivants.",
+            "- Cloudflare fournit l’infrastructure du serveur, stocke les rapports et protège contre les abus. La base des rapports se trouve dans l’Union européenne.",
+            "- Google Workspace traite votre courrier si vous m’écrivez.",
+            "Google Workspace ne reçoit pas les rapports statistiques.",
+            "Les prestataires peuvent traiter certaines données hors de l’Espace économique européen. Selon le lieu et la nature du traitement, les garanties comprennent notamment le cadre UE–États-Unis de protection des données (Data Privacy Framework) ou les clauses contractuelles types approuvées par la Commission européenne.",
+            "Vous pouvez me demander des précisions et une copie de ces garanties. Si vous choisissez un autre serveur de statistiques, la politique de son exploitant s’applique."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "Quelles sont les bases juridiques du traitement ?",
+          "lines": [
+            "- Statistiques facultatives — votre consentement, article 6, paragraphe 1, point a du RGPD.",
+            "- Sécurité du service — intérêt légitime du responsable, article 6, paragraphe 1, point f du RGPD.",
+            "- Correspondance — intérêt légitime à répondre aux messages reçus.",
+            "- Exercice de vos droits — obligations légales, article 6, paragraphe 1, point c du RGPD."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "Comment vérifier ou modifier votre choix ?",
+          "lines": [
+            "Vous pouvez répondre à la question sur les statistiques dans la conversation avec votre assistant pendant la configuration et lui demander à tout moment de les désactiver. Il transmet votre choix à DCT. Votre réponse peut rester dans l’historique de la conversation. Pour activer les statistiques après un refus ou un retrait, exécutez {consent} dans votre propre terminal.",
+            "DCT mémorise votre choix sur votre appareil. Le refus reste local. Si vous acceptez, DCT conserve localement une preuve du consentement et votre dernière semaine d’activité.",
+            "Ces commandes sont disponibles à tout moment.",
+            "- {export} — afficher les rapports locaux",
+            "- {receipt} — afficher le consentement enregistré",
+            "- {consent} — modifier votre choix (dans votre propre terminal)",
+            "- {off} — désactiver les statistiques et effacer les mesures locales",
+            "- {notice} — afficher la politique de confidentialité",
+            "Le retrait arrête les envois futurs. Un envoi en cours peut aboutir. Le retrait ne supprime pas automatiquement les rapports transmis et ne remet pas en cause la licéité du traitement antérieur."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "Quels sont vos droits ?",
+          "lines": [
+            "Dans les conditions prévues par le RGPD, vous pouvez exercer les droits suivants.",
+            "- Accès à vos données",
+            "- Rectification",
+            "- Effacement",
+            "- Limitation du traitement",
+            "- Portabilité",
+            "- Opposition au traitement fondé sur l’intérêt légitime",
+            "- Retrait du consentement à tout moment",
+            "- Réclamation auprès du président de l’autorité polonaise de protection des données ou de votre autorité compétente",
+            "Sans identifiant permanent, je peux avoir besoin d’informations complémentaires, comme l’identifiant aléatoire du rapport, pour le retrouver. Écrivez à {contact}."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "Correspondance électronique",
+          "lines": [
+            "Si vous m’écrivez, j’utilise votre adresse et votre message pour répondre ou traiter votre demande.",
+            "J’efface les échanges au premier contrôle mensuel après clôture du dossier. En cas de litige ou d’obligation légale, je peux conserver les seules données nécessaires jusqu’au règlement ou au terme légal.",
+            "Le prestataire de messagerie peut conserver des copies selon ses procédures de suppression."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Autres connexions à internet",
+          "lines": [
+            "Indépendamment des statistiques, DCT peut consulter PyPI pour rechercher une mise à jour. PyPI voit votre IP et l’heure de connexion. DCT enregistre localement les versions disponible et installée et l’heure du contrôle. Le résultat reste valable 24 heures.",
+            "Pour désactiver la vérification automatique, ajoutez ceci à dct.toml :",
+            "{update}",
+            "L’installation et les mises à jour peuvent aussi télécharger des fichiers depuis GitHub, PyPI et les serveurs qui fournissent les dépendances nécessaires."
+          ]
+        }
+      ]
+    },
+    "es": {
+      "title": "Política de privacidad de DCT",
+      "updated": "Última actualización el 21 de diciembre de 2026",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "¿Quién es responsable de tus datos?",
+          "lines": [
+            "El responsable del tratamiento es {controller}, Polonia.",
+            "Para consultas de privacidad, escribe a {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "¿Por qué recopilo estadísticas?",
+          "lines": [
+            "Quiero saber si DCT resulta útil, si los usuarios vuelven después de instalarlo y qué funciones e integraciones conviene mejorar. Las estadísticas también me ayudan a detectar problemas de instalación y del primer uso.",
+            "Compartir estadísticas es totalmente voluntario. Rechazar o retirar el consentimiento no limita las funciones de DCT.",
+            "No uso estos datos para publicidad, elaboración de perfiles ni decisiones automatizadas sobre ti."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "¿Qué información recoge DCT?",
+          "lines": [
+            "Tras tu consentimiento, DCT recoge información sobre su instalación y uso en todos los proyectos de este perfil.",
+            "Instalación",
+            "- Agente elegido, Claude Code o Codex",
+            "- Inicio de la configuración",
+            "- Conexión con DCT",
+            "- Primera tarea guardada",
+            "Uso de DCT",
+            "- Días de uso por semana, por separado para Claude Code y Codex",
+            "- Uso de DCT exclusivamente desde la terminal",
+            "- Primera semana de medición, semana consecutiva o regreso tras una pausa",
+            "Cuentan las operaciones de DCT completadas con éxito, incluidas las automáticas. Abrir el agente no cuenta por sí solo. DCT no supervisa otras actividades en Claude Code, Codex ni en tu ordenador."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "¿Qué datos no envía DCT?",
+          "lines": [
+            "Los informes estadísticos excluyen los siguientes datos.",
+            "- Nombre, apellidos o correo electrónico",
+            "- Nombres de proyectos y repositorios",
+            "- Contenido de tareas, notas y decisiones",
+            "- Código fuente",
+            "- Conversaciones con agentes de IA",
+            "- Nombres y rutas de archivos",
+            "- Contraseñas y credenciales",
+            "- Fechas y horas exactas de cada operación",
+            "- Identificadores permanentes del usuario o del dispositivo"
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "¿Cómo funcionan los identificadores?",
+          "lines": [
+            "Cada intento de instalación y cada resumen semanal tiene su propio identificador aleatorio. Esto permite actualizar las estadísticas sin contar dos veces la misma instalación o informe.",
+            "DCT no te asigna un identificador permanente. Tu dispositivo determina localmente si has vuelto a usar DCT."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "¿Cuándo se envían los datos?",
+          "lines": [
+            "La recopilación empieza al dar tu consentimiento. DCT no reconstruye la actividad anterior.",
+            "DCT registra las etapas alcanzadas en los 7 días (168 horas) siguientes al inicio de la configuración, aunque empiece otra semana. DCT comprueba el plazo en tu dispositivo. El informe indica la semana en que empezó la configuración, sin la fecha ni la hora exactas.",
+            "DCT comunica al momento los avances de instalación y el primer uso de cada semana. Actualiza cada resumen semanal como máximo una vez al día. Los cambios posteriores pueden enviarse la próxima vez que uses DCT.",
+            "Si no hay conexión, DCT puede reintentar el envío. Los informes se envían al servidor de estadísticas de DCT en {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "¿Qué ocurre con tu dirección IP?",
+          "lines": [
+            "El servidor ve tu IP y la hora de conexión. La usa para limitar las solicitudes y prevenir abusos. La base de informes de DCT no guarda la IP.",
+            "Cloudflare proporciona la infraestructura del servidor y puede registrar la IP y datos de conexión para proteger el servicio y analizar el tráfico. El panel muestra hasta 31 días de historial de eventos de seguridad.",
+            "Las horas de conexión pueden indicar indirectamente cuándo usas DCT."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "¿Cuánto tiempo se conservan los datos?",
+          "lines": [
+            "- Los informes locales caducan a los 30 días.",
+            "- Los informes individuales se guardan 180 días en el servidor.",
+            "- Las estadísticas agregadas se conservan indefinidamente.",
+            "- Las copias de seguridad permiten recuperar los datos hasta 7 días más.",
+            "Los plazos de 30 y 180 días empiezan al inicio de la semana correspondiente, según UTC. DCT borra los informes locales caducados en la siguiente limpieza mientras está en funcionamiento. El servidor elimina los informes caducados a diario.",
+            "Los 180 días me permiten verificar y recalcular resultados si un error afecta a varias versiones. Conservo los totales para comparar resultados y observar la evolución del proyecto a lo largo de los años."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "¿Quién tiene acceso?",
+          "lines": [
+            "En el proyecto DCT solo yo tengo acceso a los informes. Utilizo estos proveedores.",
+            "- Cloudflare proporciona la infraestructura del servidor, almacena los informes y protege contra los abusos. La base de informes está en la Unión Europea.",
+            "- Google Workspace gestiona el correo si me escribes.",
+            "Los informes estadísticos no se envían a Google Workspace.",
+            "Los proveedores pueden tratar algunos datos fuera del Espacio Económico Europeo. Según el lugar y el alcance del tratamiento, las garantías incluyen el marco de privacidad de datos UE–EE. UU. (Data Privacy Framework) o las cláusulas contractuales tipo aprobadas por la Comisión Europea.",
+            "Puedes pedirme información y una copia de las garantías. Si configuras tu propio servidor, se aplica la política de su operador."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "¿Cuál es la base jurídica del tratamiento?",
+          "lines": [
+            "- Estadísticas voluntarias — tu consentimiento, artículo 6.1.a del RGPD.",
+            "- Seguridad del servicio — interés legítimo del responsable, artículo 6.1.f del RGPD.",
+            "- Correspondencia — interés legítimo en responder a los mensajes recibidos.",
+            "- Ejercicio de tus derechos — cumplimiento de obligaciones legales, artículo 6.1.c del RGPD."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "¿Cómo puedes consultar o cambiar tu decisión?",
+          "lines": [
+            "Puedes responder a la pregunta sobre las estadísticas en la conversación con tu asistente durante la configuración y pedirle en cualquier momento que las desactive. El asistente comunica tu elección a DCT. Tu respuesta puede quedar en el historial del chat. Para activar las estadísticas después de rechazarlas o de retirar el consentimiento, ejecuta {consent} en tu propia terminal.",
+            "DCT guarda tu elección en tu dispositivo. No comunica el rechazo al servidor. Si aceptas, guarda localmente el justificante del consentimiento y la última semana de actividad.",
+            "Puedes usar estos comandos en cualquier momento.",
+            "- {export} — ver los informes locales",
+            "- {receipt} — ver el consentimiento registrado",
+            "- {consent} — cambiar tu elección (en tu propia terminal)",
+            "- {off} — desactivar las estadísticas y borrar las mediciones locales",
+            "- {notice} — consultar la política de privacidad",
+            "La retirada detiene los envíos futuros. Un envío en curso puede completarse. No se eliminan automáticamente los informes ya enviados ni se afecta a la licitud del tratamiento anterior."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "¿Qué derechos tienes?",
+          "lines": [
+            "En las condiciones previstas en el RGPD, tienes derecho a:",
+            "- acceder a tus datos",
+            "- rectificarlos",
+            "- solicitar su supresión",
+            "- limitar el tratamiento",
+            "- obtener la portabilidad de tus datos",
+            "- oponerte al tratamiento basado en intereses legítimos",
+            "- retirar tu consentimiento en cualquier momento",
+            "- reclamar ante el presidente de la autoridad polaca de protección de datos o la autoridad de control competente.",
+            "Como no hay un identificador permanente, puedo necesitar información adicional para encontrar un informe, como su ID aleatorio. Para ejercer tus derechos, escribe a {contact}."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "Correo electrónico",
+          "lines": [
+            "Si me escribes, usaré tu dirección y el contenido de tu mensaje para responder o atender tu solicitud.",
+            "Elimino los mensajes en la primera revisión mensual tras cerrar el caso. En caso de disputa u obligación legal puedo conservar lo necesario hasta la resolución o el vencimiento del plazo legal.",
+            "El proveedor de correo puede conservar copias según sus procedimientos de eliminación."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Otras conexiones a internet",
+          "lines": [
+            "Independientemente de las estadísticas, DCT puede consultar PyPI para buscar actualizaciones. PyPI ve tu IP y la hora de conexión. DCT guarda localmente las versiones disponible e instalada y la hora de la consulta. El resultado se considera actual durante 24 horas.",
+            "Para desactivar la comprobación automática, añade lo siguiente a dct.toml:",
+            "{update}",
+            "La instalación y las actualizaciones también pueden descargar archivos de GitHub, PyPI y servidores que suministran las dependencias necesarias."
+          ]
+        }
+      ]
+    },
+    "pt": {
+      "title": "Política de privacidade do DCT",
+      "updated": "Última atualização em 21 de dezembro de 2026",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "Quem é responsável pelos seus dados?",
+          "lines": [
+            "O responsável pelo tratamento é {controller}, Polónia.",
+            "Para questões de privacidade, escreva para {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "Porque recolho estatísticas?",
+          "lines": [
+            "Quero saber se o DCT é útil, se as pessoas voltam a usá-lo após a instalação e que funções e integrações vale a pena desenvolver. As estatísticas ajudam-me também a detetar problemas na instalação e na primeira utilização.",
+            "A partilha é inteiramente voluntária. Recusar ou retirar o consentimento não limita as funções do DCT.",
+            "Não uso estes dados para publicidade, definição de perfis ou decisões automatizadas sobre si."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "Que informações recolhe o DCT?",
+          "lines": [
+            "Depois do seu consentimento, o DCT recolhe informações sobre a instalação e utilização em todos os projetos deste perfil.",
+            "Instalação",
+            "- Agente escolhido, Claude Code ou Codex",
+            "- Início da configuração",
+            "- Ligação ao DCT",
+            "- Primeira tarefa guardada",
+            "Utilização do DCT",
+            "- Dias de utilização por semana, separadamente para o Claude Code e o Codex",
+            "- Utilização do DCT apenas pelo terminal",
+            "- Primeira semana de medição, semana consecutiva ou regresso após uma pausa",
+            "Contam as operações do DCT concluídas com êxito, incluindo as automáticas. Abrir o agente por si só não conta. O DCT não monitoriza outras atividades no Claude Code, no Codex ou no seu computador."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "Que dados não envia o DCT?",
+          "lines": [
+            "Os relatórios estatísticos excluem os seguintes dados.",
+            "- Nome, apelido ou endereço de email",
+            "- Nomes de projetos e repositórios",
+            "- Conteúdo de tarefas, notas e decisões",
+            "- Código-fonte",
+            "- Conversas com agentes de IA",
+            "- Nomes e caminhos de ficheiros",
+            "- Palavras-passe e credenciais",
+            "- Datas e horas exatas de cada operação",
+            "- Identificadores permanentes do utilizador ou dispositivo"
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "Como funcionam os identificadores?",
+          "lines": [
+            "Cada tentativa de instalação e cada resumo semanal recebe o seu próprio identificador aleatório. Assim, é possível atualizar as estatísticas sem contar duas vezes a mesma instalação ou relatório.",
+            "O DCT não lhe atribui um identificador permanente. O seu dispositivo determina localmente se voltou a usar o DCT."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "Quando são enviados os dados?",
+          "lines": [
+            "A recolha só começa após o consentimento. O DCT não reconstitui atividades anteriores.",
+            "O DCT contabiliza as etapas concluídas nos 7 dias (168 horas) após o início da configuração, mesmo que entretanto comece outra semana. O prazo é verificado no seu dispositivo. O relatório indica a semana em que a configuração se iniciou, sem a data nem a hora exatas.",
+            "O DCT comunica de imediato o progresso da instalação e a primeira utilização de cada semana. Atualiza cada resumo semanal no máximo uma vez por dia. Alterações posteriores podem ser enviadas na utilização seguinte.",
+            "Se não houver ligação à internet, o DCT pode repetir o envio. Os relatórios seguem para o servidor de estatísticas do DCT em {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "O que acontece ao seu endereço IP?",
+          "lines": [
+            "O servidor vê o IP e a hora da ligação. Usa o IP para limitar pedidos e evitar abusos. A base de relatórios do DCT não o guarda.",
+            "A Cloudflare fornece a infraestrutura e pode registar o IP e informações de ligação para proteger o serviço e analisar o tráfego. O painel disponibiliza até 31 dias de histórico de eventos de segurança.",
+            "As horas das ligações podem indicar indiretamente quando usa o DCT."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "Durante quanto tempo são conservados os dados?",
+          "lines": [
+            "- Os relatórios locais expiram após 30 dias.",
+            "- Os relatórios individuais ficam no servidor durante 180 dias.",
+            "- As estatísticas agregadas são conservadas por tempo indeterminado.",
+            "- As cópias de segurança permitem recuperar dados por até mais 7 dias.",
+            "Os prazos de 30 e 180 dias contam desde o início da semana em causa, em UTC. O DCT elimina os relatórios locais expirados na limpeza seguinte enquanto estiver a funcionar. O servidor elimina os relatórios expirados diariamente.",
+            "Os 180 dias permitem-me verificar e recalcular resultados se um erro afetar várias versões. Guardo os totais para comparar resultados e acompanhar o desenvolvimento do projeto ao longo dos anos."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "Quem tem acesso?",
+          "lines": [
+            "No projeto DCT, só eu tenho acesso aos relatórios. Utilizo os seguintes fornecedores.",
+            "- A Cloudflare fornece a infraestrutura do servidor, armazena os relatórios e protege contra abusos. A base de relatórios fica na União Europeia.",
+            "- O Google Workspace trata do correio eletrónico se me escrever.",
+            "Os relatórios estatísticos não são enviados para o Google Workspace.",
+            "Os fornecedores podem tratar alguns dados fora do Espaço Económico Europeu. Conforme o local e o âmbito do tratamento, as garantias incluem o quadro de privacidade de dados UE–EUA (Data Privacy Framework) ou cláusulas contratuais-tipo aprovadas pela Comissão Europeia.",
+            "Pode pedir-me informações e cópias das garantias. Se configurar outro servidor de estatísticas, aplica-se a política do respetivo operador."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "Qual é o fundamento jurídico do tratamento?",
+          "lines": [
+            "- Estatísticas voluntárias — consentimento, artigo 6.º, n.º 1, alínea a do RGPD.",
+            "- Segurança do serviço — interesse legítimo do responsável, artigo 6.º, n.º 1, alínea f do RGPD.",
+            "- Correspondência — interesse legítimo em responder às mensagens recebidas.",
+            "- Exercício dos seus direitos — cumprimento de obrigações legais, artigo 6.º, n.º 1, alínea c do RGPD."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "Como consultar ou alterar a sua escolha?",
+          "lines": [
+            "Pode responder à pergunta sobre as estatísticas na conversa com o assistente durante a configuração e pedir-lhe a qualquer momento que as desative. O assistente transmite a sua escolha ao DCT. A sua resposta pode permanecer no histórico da conversa. Para ativar as estatísticas depois de recusar ou retirar o consentimento, execute {consent} no seu próprio terminal.",
+            "O DCT guarda a escolha no seu dispositivo. A recusa não é enviada ao servidor. Se aceitar, o comprovativo do consentimento e a última semana ativa ficam guardados localmente.",
+            "Pode usar estes comandos a qualquer momento.",
+            "- {export} — ver relatórios locais",
+            "- {receipt} — ver o consentimento registado",
+            "- {consent} — alterar a escolha (no seu próprio terminal)",
+            "- {off} — desativar as estatísticas e apagar medições locais",
+            "- {notice} — consultar a política de privacidade",
+            "A retirada interrompe novos envios. Um envio em curso pode terminar. A retirada não elimina automaticamente os relatórios já enviados nem afeta a licitude do tratamento anterior."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "Que direitos tem?",
+          "lines": [
+            "Nos termos do RGPD, tem direito a:",
+            "- aceder aos dados",
+            "- retificá-los",
+            "- pedir o apagamento",
+            "- limitar o tratamento",
+            "- obter a portabilidade dos dados",
+            "- opor-se ao tratamento por interesse legítimo",
+            "- retirar o consentimento a qualquer momento",
+            "- apresentar reclamação ao presidente da autoridade polaca de proteção de dados ou à autoridade de controlo competente.",
+            "Sem um identificador permanente, posso precisar de informações adicionais, como o identificador aleatório do relatório, para o localizar. Escreva para {contact}."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "Correspondência eletrónica",
+          "lines": [
+            "Se me contactar, usarei o endereço e a mensagem para responder ou tratar do pedido.",
+            "Apago a correspondência na primeira revisão mensal após o encerramento. Em caso de litígio ou obrigação legal, posso guardar apenas o necessário até à resolução ou ao fim do prazo aplicável.",
+            "O fornecedor de correio pode conservar cópias de acordo com os seus processos de eliminação."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Outras ligações à internet",
+          "lines": [
+            "Independentemente das estatísticas, o DCT pode consultar o PyPI para procurar versões novas. O PyPI vê o IP e a hora da ligação. O DCT guarda localmente as versões disponível e instalada e a hora da verificação. O resultado é válido durante 24 horas.",
+            "Para desativar a verificação automática, introduza no ficheiro dct.toml:",
+            "{update}",
+            "A instalação e as atualizações também podem transferir ficheiros do GitHub, do PyPI e dos servidores que fornecem as dependências necessárias."
+          ]
+        }
+      ]
+    },
+    "it": {
+      "title": "Informativa sulla privacy di DCT",
+      "updated": "Ultimo aggiornamento il 21 dicembre 2026",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "Chi è responsabile dei tuoi dati?",
+          "lines": [
+            "Il titolare del trattamento è {controller}, Polonia.",
+            "Per questioni di privacy scrivi a {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "Perché raccolgo statistiche?",
+          "lines": [
+            "Voglio capire se DCT è utile, se chi lo installa torna a usarlo e quali funzioni e integrazioni migliorare. Le statistiche mi aiutano anche a individuare problemi durante l’installazione e il primo avvio.",
+            "La condivisione è del tutto volontaria. Il rifiuto o la revoca del consenso non limita le funzioni di DCT.",
+            "Non uso questi dati per pubblicità, profilazione o decisioni automatizzate che ti riguardano."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "Quali informazioni raccoglie DCT?",
+          "lines": [
+            "Dopo il tuo consenso, DCT raccoglie informazioni sulla propria installazione e sull’uso in tutti i progetti del profilo.",
+            "Installazione",
+            "- Agente scelto, Claude Code o Codex",
+            "- Avvio della configurazione",
+            "- Connessione a DCT",
+            "- Salvataggio della prima attività",
+            "Uso di DCT",
+            "- Giorni di utilizzo nella settimana, separatamente per Claude Code e Codex",
+            "- Utilizzo di DCT solo dal terminale",
+            "- Prima settimana di misurazione, settimana consecutiva o ritorno dopo una pausa",
+            "Contano le operazioni DCT completate con successo, anche automatiche. Aprire l’agente non basta. DCT non monitora le altre attività in Claude Code, Codex o sul tuo computer."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "Quali dati non invia DCT?",
+          "lines": [
+            "I rapporti statistici escludono:",
+            "- nome, cognome o indirizzo email",
+            "- nomi dei progetti e dei repository",
+            "- contenuto di attività, note e decisioni",
+            "- codice sorgente",
+            "- conversazioni con agenti di IA",
+            "- nomi e percorsi dei file",
+            "- password e credenziali",
+            "- date e orari esatti delle singole operazioni",
+            "- identificatori permanenti dell’utente o del dispositivo."
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "Come funzionano gli identificatori?",
+          "lines": [
+            "Ogni tentativo di installazione e ogni riepilogo settimanale ha un proprio ID casuale. Così è possibile aggiornare le statistiche senza contare due volte la stessa installazione o lo stesso rapporto.",
+            "DCT non ti assegna un ID permanente. Il tuo dispositivo determina localmente se hai ripreso a usare DCT."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "Quando vengono inviati i dati?",
+          "lines": [
+            "La raccolta inizia solo dopo il consenso. DCT non ricostruisce attività precedenti.",
+            "DCT conta le fasi raggiunte entro 7 giorni (168 ore) dall’inizio della configurazione, anche se nel frattempo inizia una nuova settimana. DCT verifica la scadenza sul tuo dispositivo. Il rapporto indica la settimana di inizio della configurazione, senza data e ora esatte.",
+            "DCT comunica subito i progressi dell’installazione e il primo utilizzo della settimana. Aggiorna ogni riepilogo settimanale al massimo una volta al giorno. Le modifiche successive possono essere inviate al prossimo utilizzo.",
+            "In assenza di connessione DCT può riprovare l’invio. I rapporti vengono inviati al server delle statistiche di DCT all’indirizzo {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "Che cosa succede al tuo indirizzo IP?",
+          "lines": [
+            "Il server vede il tuo IP e l’ora della connessione. Usa l’IP per limitare le richieste e prevenire abusi. Il database dei rapporti non lo conserva.",
+            "Cloudflare fornisce l’infrastruttura e può registrare IP e informazioni sulla connessione per proteggere il servizio e analizzare il traffico. Il pannello mostra fino a 31 giorni di cronologia degli eventi di sicurezza.",
+            "Gli orari delle connessioni possono indicare indirettamente quando usi DCT."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "Per quanto tempo vengono conservati i dati?",
+          "lines": [
+            "- I rapporti locali scadono dopo 30 giorni.",
+            "- I singoli rapporti restano sul server per 180 giorni.",
+            "- Le statistiche aggregate sono conservate a tempo indeterminato.",
+            "- I backup consentono il recupero per altri 7 giorni al massimo.",
+            "I termini di 30 e 180 giorni decorrono dall’inizio della settimana interessata, in UTC. DCT elimina i rapporti locali scaduti alla prima pulizia mentre è in esecuzione. Il server elimina quelli scaduti ogni giorno.",
+            "I 180 giorni mi permettono di verificare e ricalcolare i risultati se un errore interessa più versioni. Conservo i totali per confrontare i risultati e seguire lo sviluppo del progetto nel corso degli anni."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "Chi accede ai dati?",
+          "lines": [
+            "Nel progetto DCT solo io accedo ai rapporti. Utilizzo questi fornitori.",
+            "- Cloudflare fornisce l’infrastruttura del server, conserva i rapporti e protegge il servizio dagli abusi. Il database dei rapporti si trova nell’Unione europea.",
+            "- Google Workspace gestisce la posta se mi scrivi.",
+            "I rapporti statistici non vengono inviati a Google Workspace.",
+            "I fornitori possono trattare alcuni dati fuori dallo Spazio economico europeo. A seconda del luogo e del trattamento si applicano garanzie come il quadro UE–USA per la protezione dei dati (Data Privacy Framework) o le clausole contrattuali tipo approvate dalla Commissione europea.",
+            "Contattami per informazioni e copie delle garanzie. Se configuri un tuo server di statistiche, si applica l’informativa del suo gestore."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "Quali sono le basi giuridiche del trattamento?",
+          "lines": [
+            "- Statistiche volontarie — consenso, art. 6, par. 1, lett. a del RGPD.",
+            "- Sicurezza del servizio — legittimo interesse del titolare, art. 6, par. 1, lett. f del RGPD.",
+            "- Corrispondenza — legittimo interesse a rispondere ai messaggi.",
+            "- Esercizio dei diritti — adempimento di obblighi di legge, art. 6, par. 1, lett. c del RGPD."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "Come verificare o modificare la tua scelta?",
+          "lines": [
+            "Puoi rispondere alla domanda sulle statistiche nella conversazione con il tuo assistente durante la configurazione e chiedergli in qualsiasi momento di disattivarle. L’assistente comunica la tua scelta a DCT. La risposta può rimanere nella cronologia della chat. Per attivare le statistiche dopo un rifiuto o una revoca, esegui {consent} nel tuo terminale.",
+            "DCT ricorda la scelta sul tuo dispositivo. Il rifiuto non viene inviato al server. Se acconsenti, DCT conserva localmente la prova del consenso e l’ultima settimana di attività.",
+            "Puoi usare questi comandi in qualsiasi momento.",
+            "- {export} — visualizza i rapporti locali",
+            "- {receipt} — visualizza il consenso registrato",
+            "- {consent} — modifica la scelta (nel tuo terminale)",
+            "- {off} — disattiva le statistiche e cancella le misurazioni locali",
+            "- {notice} — visualizza l’informativa sulla privacy",
+            "La revoca interrompe gli invii futuri. Un invio già iniziato può concludersi. La revoca non elimina automaticamente i rapporti già trasmessi e non pregiudica la liceità del trattamento precedente."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "Quali diritti hai?",
+          "lines": [
+            "Alle condizioni del RGPD hai diritto a:",
+            "- accedere ai dati",
+            "- rettificarli",
+            "- chiederne la cancellazione",
+            "- limitare il trattamento",
+            "- ottenere la portabilità",
+            "- opporti al trattamento basato sul legittimo interesse",
+            "- revocare il consenso in qualsiasi momento",
+            "- presentare reclamo al presidente dell’autorità polacca per la protezione dei dati o all’autorità di controllo competente.",
+            "Senza un identificatore permanente, per trovare il rapporto potrei aver bisogno di altre informazioni, come il suo ID casuale. Scrivi a {contact}."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "Corrispondenza elettronica",
+          "lines": [
+            "Uso il tuo indirizzo email e il tuo messaggio per rispondere o gestire la richiesta.",
+            "Cancello la corrispondenza al primo controllo mensile dopo la chiusura del caso. In caso di controversie o obblighi di legge posso conservare solo le informazioni necessarie fino alla risoluzione o al termine previsto.",
+            "Il fornitore della posta può conservare copie secondo le proprie procedure di cancellazione."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Altre connessioni a internet",
+          "lines": [
+            "Indipendentemente dalle impostazioni delle statistiche, DCT può cercare aggiornamenti su PyPI. PyPI vede IP e ora della connessione. DCT salva localmente le versioni disponibile e installata e l’ora del controllo. Il risultato è valido per 24 ore.",
+            "Per disattivare il controllo automatico, inserisci in dct.toml:",
+            "{update}",
+            "L’installazione e gli aggiornamenti di DCT possono anche scaricare file da GitHub, PyPI e dai server che forniscono le dipendenze necessarie."
+          ]
+        }
+      ]
+    },
+    "uk": {
+      "title": "Політика конфіденційності DCT",
+      "updated": "Останнє оновлення 21 грудня 2026 року",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "Хто відповідає за ваші дані?",
+          "lines": [
+            "Володілець даних — {controller}, Польща.",
+            "З питань конфіденційності пишіть на {contact}."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "Навіщо я збираю статистику?",
+          "lines": [
+            "Я хочу знати, чи корисний DCT, чи повертаються користувачі після встановлення та які функції й інтеграції варто розвивати. Статистика також допомагає виявляти проблеми під час встановлення й першого запуску.",
+            "Участь цілком добровільна. Відмова або відкликання згоди не обмежує функції DCT.",
+            "Я не використовую ці дані для реклами, профілювання або автоматизованих рішень щодо вас."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "Яку інформацію збирає DCT?",
+          "lines": [
+            "Після вашої згоди DCT збирає відомості про встановлення й використання DCT у всіх проєктах цього профілю.",
+            "Встановлення",
+            "- Вибраний агент, Claude Code або Codex",
+            "- Початок налаштування",
+            "- Підключення до DCT",
+            "- Збереження першого завдання",
+            "Використання DCT",
+            "- Кількість днів використання за тиждень окремо для Claude Code та Codex",
+            "- Використання DCT лише з термінала",
+            "- Перший тиждень вимірювання, наступний тиждень поспіль або повернення після перерви",
+            "Активністю є успішна операція в DCT, зокрема автоматична. Сам запуск агента не враховується. DCT не відстежує інших дій у Claude Code, Codex чи на вашому комп’ютері."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "Яких даних DCT не надсилає?",
+          "lines": [
+            "Статистичні звіти не містять:",
+            "- імені, прізвища чи електронної адреси",
+            "- назв проєктів і репозиторіїв",
+            "- вмісту завдань, нотаток і рішень",
+            "- вихідного коду",
+            "- розмов з агентами ШІ",
+            "- назв файлів і шляхів до них",
+            "- паролів та облікових даних",
+            "- точних дат і часу окремих операцій",
+            "- постійного ідентифікатора користувача або пристрою."
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "Як працюють ідентифікатори?",
+          "lines": [
+            "Кожна спроба встановлення й кожен тижневий звіт мають власний випадковий ідентифікатор. Це дозволяє оновлювати статистику без подвійного підрахунку встановлень і звітів.",
+            "DCT не призначає постійного ідентифікатора. Чи повернулися ви до DCT, визначається локально на вашому пристрої."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "Коли надсилаються дані?",
+          "lines": [
+            "Збір починається лише після вашої згоди. DCT не відтворює попередньої активності.",
+            "DCT враховує етапи, досягнуті протягом 7 днів (168 годин) від початку налаштування, навіть якщо почався новий тиждень. DCT перевіряє строк на вашому пристрої. Звіт містить тиждень початку налаштування без точної дати й часу.",
+            "DCT одразу повідомляє про етапи встановлення та перше використання за тиждень. Кожен тижневий звіт оновлюється щонайбільше раз на день. Пізніші зміни можуть надійти під час наступного використання DCT.",
+            "За відсутності інтернету DCT може повторити надсилання. Звіти надходять на сервер статистики DCT за адресою {endpoint}."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "Що відбувається з вашою IP-адресою?",
+          "lines": [
+            "Сервер бачить вашу IP-адресу та час з’єднання. Адреса потрібна для обмеження кількості запитів і захисту від зловживань. База звітів DCT її не зберігає.",
+            "Cloudflare надає серверну інфраструктуру й може записувати IP та відомості про з’єднання для захисту сервісу й аналізу трафіку. У панелі доступна історія подій безпеки щонайбільше за 31 день.",
+            "Час з’єднань може опосередковано вказувати, коли ви використовуєте DCT."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "Як довго зберігаються дані?",
+          "lines": [
+            "- Строк дії локальних звітів спливає через 30 днів.",
+            "- Окремі звіти на сервері зберігаються 180 днів.",
+            "- Зведена статистика зберігається безстроково.",
+            "- Відновлення з резервних копій можливе ще до 7 днів.",
+            "Строки 30 і 180 днів відраховуються від початку звітного тижня за UTC. DCT видаляє застарілі локальні звіти під час наступного очищення, коли програма працює. Сервер видаляє їх щодня.",
+            "Протягом 180 днів я можу перевірити й перерахувати результати, якщо помилка охоплює кілька випусків. Підсумки зберігаю для порівняння результатів і спостереження за розвитком проєкту впродовж років."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "Хто має доступ до даних?",
+          "lines": [
+            "У проєкті DCT лише я маю доступ до звітів. Я користуюся послугами таких постачальників.",
+            "- Cloudflare надає інфраструктуру сервера, зберігає звіти й захищає від зловживань. База звітів розміщена в Європейському Союзі.",
+            "- Google Workspace обробляє пошту, якщо ви мені пишете.",
+            "Статистичні звіти не надсилаються до Google Workspace.",
+            "Постачальники можуть обробляти деякі дані за межами Європейської економічної зони. Залежно від місця й обсягу обробки діють механізми захисту, зокрема рамкова угода ЄС–США про захист даних (Data Privacy Framework) або стандартні договірні положення, затверджені Європейською комісією.",
+            "Зверніться до мене, щоб дізнатися про гарантії та отримати їхню копію. Якщо ви налаштуєте власний сервер, діятиме політика його оператора."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "Які правові підстави обробки?",
+          "lines": [
+            "- Добровільна статистика — ваша згода, ст. 6(1)(a) GDPR.",
+            "- Безпека сервісу — законний інтерес володільця, ст. 6(1)(f) GDPR.",
+            "- Листування — законний інтерес у наданні відповідей на повідомлення.",
+            "- Реалізація прав — виконання правових обов’язків, ст. 6(1)(c) GDPR."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "Як перевірити чи змінити свій вибір?",
+          "lines": [
+            "Ви можете відповісти на запитання про статистику в розмові з асистентом під час налаштування та будь-коли попросити його вимкнути статистику. Асистент передає ваш вибір до DCT. Відповідь може залишитися в історії чату. Щоб увімкнути статистику після відмови або відкликання згоди, виконайте {consent} у власному терміналі.",
+            "DCT запам’ятовує вибір на вашому пристрої. Відмова не надсилається на сервер. У разі згоди DCT зберігає локально її підтвердження та останній тиждень активності.",
+            "У будь-який час можна скористатися командами:",
+            "- {export} — переглянути локальні звіти",
+            "- {receipt} — переглянути запис згоди",
+            "- {consent} — змінити рішення (у власному терміналі)",
+            "- {off} — вимкнути статистику й видалити локальні вимірювання",
+            "- {notice} — переглянути політику конфіденційності",
+            "Відкликання згоди зупиняє подальше надсилання. Уже розпочате надсилання може завершитися. Відкликання не видаляє автоматично попередніх звітів і не впливає на законність попередньої обробки."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "Які права ви маєте?",
+          "lines": [
+            "За умовами GDPR ви маєте право на:",
+            "- доступ до даних",
+            "- виправлення",
+            "- видалення",
+            "- обмеження обробки",
+            "- перенесення даних",
+            "- заперечення проти обробки на підставі законного інтересу",
+            "- відкликання згоди в будь-який момент",
+            "- скаргу до голови польського органу захисту персональних даних або компетентного наглядового органу.",
+            "Через відсутність постійного ідентифікатора для пошуку звіту може знадобитися додаткова інформація, зокрема його випадковий ідентифікатор. Пишіть на {contact}."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "Електронне листування",
+          "lines": [
+            "Я використовую вашу електронну адресу та текст повідомлення для відповіді або розгляду запиту.",
+            "Видаляю листування під час першої щомісячної перевірки після закриття справи. У разі спору чи правового обов’язку можу зберігати необхідні дані до вирішення спору або завершення встановленого строку.",
+            "Постачальник пошти може зберігати копії відповідно до своїх процедур видалення."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "Інші інтернет-з’єднання",
+          "lines": [
+            "Незалежно від статистики DCT може перевіряти наявність нових версій у PyPI. PyPI бачить IP і час з’єднання. DCT локально зберігає доступну й встановлену версії та час перевірки. Результат актуальний 24 години.",
+            "Щоб вимкнути автоматичну перевірку, вкажіть у dct.toml:",
+            "{update}",
+            "Під час встановлення й оновлення DCT також може завантажувати файли з GitHub, PyPI та серверів необхідних залежностей."
+          ]
+        }
+      ]
+    },
+    "ja": {
+      "title": "DCT プライバシーポリシー",
+      "updated": "最終更新日 2026年12月21日",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "データの管理者は誰ですか？",
+          "lines": [
+            "データ管理者はポーランドの {controller} です。",
+            "プライバシーに関するお問い合わせ先は {contact} です。"
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "統計を集める目的",
+          "lines": [
+            "DCT が役に立っているか、インストール後も利用されているか、どの機能や連携を改善すべきかを知るためです。インストールや初回起動時の問題を見つけるためにも使います。",
+            "統計の共有は任意です。拒否しても同意を撤回しても、DCT の機能は制限されません。",
+            "広告、プロファイリング、利用者に関する自動意思決定には使いません。"
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "DCT が収集する情報",
+          "lines": [
+            "同意後、このプロファイルのすべてのプロジェクトを対象に、DCT のインストールと利用状況を記録します。",
+            "インストールの進捗",
+            "- 選択したエージェント（Claude Code または Codex）",
+            "- 設定開始",
+            "- DCT への接続",
+            "- 最初のタスクの保存",
+            "DCT の利用状況",
+            "- Claude Code と Codex でそれぞれ DCT を利用した週ごとの日数",
+            "- ターミナルだけで DCT を利用したかどうか",
+            "- 計測の初週、前週からの継続、休止後の再開の区分",
+            "自動処理を含め、DCT の操作が成功した場合に利用として数えます。エージェントを開くだけでは数えません。Claude Code、Codex、パソコンでのその他の活動は監視しません。"
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "DCT が送信しないデータ",
+          "lines": [
+            "統計レポートに次の情報は含まれません。",
+            "- 氏名、メールアドレス",
+            "- プロジェクト名、リポジトリ名",
+            "- タスク、メモ、決定事項の内容",
+            "- ソースコード",
+            "- AI エージェントとの会話",
+            "- ファイル名とパス",
+            "- パスワードなどの認証情報",
+            "- 個々の操作の正確な日時",
+            "- 利用者や端末の固定識別子"
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "識別子の仕組み",
+          "lines": [
+            "インストール試行ごと、また週ごとの利用状況の集計ごとに、個別のランダムな ID を割り当てます。これにより、同じインストールやレポートを二重に数えずに統計を更新できます。",
+            "DCT は利用者に固定 ID を割り当てません。再利用かどうかは端末内で判定します。"
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "データの送信時期",
+          "lines": [
+            "収集は同意後にのみ始まります。それ以前の活動をさかのぼって記録することはありません。",
+            "DCT は週が替わっても、設定開始から 7 日間（168 時間）に到達した段階を集計します。期限は端末上で確認します。レポートには設定を開始した週が含まれますが、正確な日時は含まれません。",
+            "設定の進捗と週の最初の利用はその都度送信します。各週の集計の更新は 1 日 1 回までです。その後の変更は次回利用時に送信することがあります。",
+            "インターネットに接続できない場合は再送することがあります。送信先は DCT の統計サーバー {endpoint} です。"
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "IP アドレスの扱い",
+          "lines": [
+            "レポート送信時にサーバーは IP アドレスと接続時刻を取得します。IP はリクエスト数の制限と不正利用防止に使い、DCT のレポートデータベースには保存しません。",
+            "インフラを提供する Cloudflare が、サービスの保護や通信量の分析のために IP と接続情報を記録することがあります。管理画面で確認できるセキュリティイベントの履歴は最大 31 日分です。",
+            "接続時刻から DCT を利用した時間を間接的に推測できる場合があります。"
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "データの保存期間",
+          "lines": [
+            "- 端末のレポートは 30 日で有効期限が切れます。",
+            "- サーバーの個別レポートは 180 日間保管します。",
+            "- 集計した統計は無期限に保管します。",
+            "- バックアップからはさらに最大 7 日間復元できます。",
+            "30 日と 180 日の期間は対象週の開始時点（UTC）から数えます。端末では有効期限が切れた後、DCT の動作中に次の整理が行われると削除されます。サーバーでは毎日、期限切れのレポートを削除します。",
+            "180 日間保管することで、複数のリリースにまたがる誤りが見つかったときに結果を検証し、再集計できます。長期の比較とプロジェクトの成長を把握するため、集計結果を保存します。"
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "誰がデータにアクセスできますか？",
+          "lines": [
+            "DCT プロジェクト内でレポートにアクセスできるのは私だけです。次の事業者を利用しています。",
+            "- Cloudflare は統計サーバーのインフラ、レポートの保存、不正利用対策を提供します。データベースは EU 内にあります。",
+            "- Google Workspace は私宛てのメールを処理します。",
+            "統計レポートを Google Workspace に送ることはありません。",
+            "事業者が一部のデータを欧州経済領域外で処理する場合があります。場所や処理範囲に応じて、EU–US Data Privacy Framework や欧州委員会が承認した標準契約条項などの保護措置が適用されます。",
+            "保護措置の詳細や写しは私にご請求ください。独自の統計サーバーを指定した場合、その運営者のプライバシーポリシーが適用されます。"
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "データ処理の法的根拠",
+          "lines": [
+            "- 任意の統計 — ご本人の同意（GDPR 第6条第1項a号）。",
+            "- サービスの安全確保 — 管理者の正当な利益（同項f号）。",
+            "- メール対応 — お問い合わせに回答する正当な利益。",
+            "- 権利行使への対応 — 法的義務の履行（同項c号）。"
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "選択の確認と変更",
+          "lines": [
+            "設定中に表示される統計に関する質問には、アシスタントとの会話で回答できます。統計の停止はいつでもアシスタントに依頼できます。アシスタントは選択内容を DCT に伝えます。回答がチャット履歴に残る場合があります。拒否または撤回した後に統計を有効にするには、ご自身のターミナルで {consent} を実行してください。",
+            "DCT は選択を端末に保存します。拒否はサーバーに送信しません。同意した場合、同意の記録と最後に利用した週を端末に保存します。",
+            "いつでも次のコマンドを利用できます。",
+            "- {export} — 端末のレポートを表示",
+            "- {receipt} — 同意の記録を表示",
+            "- {consent} — 選択を変更（ご自身のターミナルで実行）",
+            "- {off} — 統計を停止して端末の測定値を削除",
+            "- {notice} — プライバシーポリシーを表示",
+            "同意を撤回すると今後の送信が止まります。開始済みの送信は完了する場合があります。撤回しても送信済みのレポートは自動的に削除されず、撤回前の処理の適法性にも影響しません。"
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "ご自身の権利",
+          "lines": [
+            "GDPR の定めに従い、次の権利があります。",
+            "- データへのアクセス",
+            "- 訂正",
+            "- 消去",
+            "- 処理の制限",
+            "- データポータビリティ",
+            "- 正当な利益に基づく処理への異議申立て",
+            "- いつでも同意を撤回する権利",
+            "- ポーランド個人データ保護当局の長または管轄の監督機関への苦情申立て",
+            "固定 ID がないため、特定のレポートを見つけるにはそのランダム ID などの追加情報が必要な場合があります。権利に関する連絡先は {contact} です。"
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "メールでのやり取り",
+          "lines": [
+            "メールアドレスと本文は返信やご依頼への対応に使用します。",
+            "案件終了後、最初の月次確認でメールを削除します。紛争や法的義務がある場合、解決または法定期限まで必要な情報だけを保存することがあります。",
+            "メール事業者の削除手順により、コピーが一時的に残ることがあります。"
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "その他のインターネット接続",
+          "lines": [
+            "統計の設定にかかわらず、DCT は PyPI に更新の有無を問い合わせることがあります。PyPI は IP と接続時刻を取得します。DCT は利用可能なバージョン、インストール済みのバージョン、確認時刻を端末に保存し、結果を 24 時間有効とします。",
+            "自動確認を停止するには dct.toml に次を設定してください。",
+            "{update}",
+            "インストールや更新では GitHub、PyPI、必要な依存パッケージの配布サーバーからファイルをダウンロードすることもあります。"
+          ]
+        }
+      ]
+    },
+    "ko": {
+      "title": "DCT 개인정보 처리방침",
+      "updated": "최종 업데이트 2026년 12월 21일",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "누가 개인정보를 관리하나요?",
+          "lines": [
+            "개인정보처리자는 폴란드의 {controller}입니다.",
+            "개인정보 관련 문의는 {contact} 주소로 보내 주세요."
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "통계를 수집하는 이유",
+          "lines": [
+            "DCT가 유용한지, 설치 후 다시 사용하는지, 어떤 기능과 연동을 개선할지 알고 싶습니다. 통계는 설치와 첫 실행 중 발생하는 문제를 찾는 데도 도움이 됩니다.",
+            "통계 공유는 전적으로 선택 사항입니다. 거부하거나 동의를 철회해도 DCT 기능에는 제한이 없습니다.",
+            "광고, 이용자 프로파일링 또는 이용자에 관한 자동화된 결정에는 이 데이터를 사용하지 않습니다."
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "DCT가 수집하는 정보",
+          "lines": [
+            "동의 후 해당 프로필의 모든 프로젝트에서 DCT 설치 및 사용 정보를 수집합니다.",
+            "설치 진행 상황",
+            "- 선택한 에이전트(Claude Code 또는 Codex)",
+            "- 설정 시작",
+            "- DCT 연결",
+            "- 첫 작업 저장",
+            "DCT 사용 현황",
+            "- Claude Code와 Codex에서 각각 DCT를 사용한 주간 일수",
+            "- 터미널에서만 DCT를 사용했는지 여부",
+            "- 첫 측정 주인지, 연속 사용 주인지, 쉬었다가 돌아온 주인지 여부",
+            "자동 작업을 포함해 성공한 DCT 작업을 사용으로 집계합니다. 에이전트를 열기만 하면 집계되지 않습니다. DCT는 Claude Code, Codex 또는 컴퓨터에서의 다른 활동을 모니터링하지 않습니다."
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "DCT가 전송하지 않는 데이터",
+          "lines": [
+            "통계 보고서에 다음 정보는 포함되지 않습니다.",
+            "- 이름과 이메일 주소",
+            "- 프로젝트 및 저장소 이름",
+            "- 작업, 메모, 결정의 내용",
+            "- 소스 코드",
+            "- AI 에이전트와의 대화",
+            "- 파일 이름과 경로",
+            "- 비밀번호 및 인증 정보",
+            "- 개별 작업의 정확한 날짜와 시각",
+            "- 고정된 사용자 또는 기기 ID"
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "식별자의 작동 방식",
+          "lines": [
+            "설치 시도마다, 그리고 주간 활동 요약마다 별도의 임의 ID가 생성됩니다. 같은 설치나 보고서를 중복 집계하지 않고 통계를 갱신하기 위해서입니다.",
+            "DCT는 고정된 사용자 ID를 부여하지 않습니다. 재사용 여부는 기기에서 판단합니다."
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "데이터 전송 시점",
+          "lines": [
+            "동의해야 수집을 시작합니다. 이전 활동은 소급해 기록하지 않습니다.",
+            "DCT는 주가 바뀌어도 설정 시작 후 7일(168시간) 이내에 도달한 단계를 집계합니다. 기기에서 기한을 확인합니다. 보고서에는 설정을 시작한 주가 포함되며 정확한 날짜와 시간은 포함되지 않습니다.",
+            "설치 진행 상황과 매주 첫 사용은 바로 전송합니다. 각 주간 활동 요약은 하루에 최대 한 번 업데이트하며 이후 변경 사항은 다음에 DCT를 사용할 때 보낼 수 있습니다.",
+            "인터넷에 연결되지 않으면 다시 전송할 수 있습니다. 보고서는 DCT 통계 서버 {endpoint} 주소로 전송됩니다."
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "IP 주소의 처리",
+          "lines": [
+            "보고서 전송 시 서버는 IP 주소와 접속 시간을 확인합니다. IP는 요청 횟수를 제한하고 악용을 막는 데 사용하며 DCT 보고서 데이터베이스에 저장하지 않습니다.",
+            "인프라 제공업체인 Cloudflare는 서비스 보호 및 트래픽 분석을 위해 IP와 연결 정보를 기록할 수 있습니다. 대시보드에서 최대 31일간의 보안 이벤트 내역을 확인할 수 있습니다.",
+            "접속 시간을 통해 DCT 사용 시점을 간접적으로 추정할 수 있습니다."
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "데이터 보관 기간",
+          "lines": [
+            "- 기기 내 보고서는 30일 후 만료됩니다.",
+            "- 서버의 개별 보고서는 180일간 보관됩니다.",
+            "- 집계 통계는 기한 없이 보관됩니다.",
+            "- 백업에서 최대 7일 더 복구할 수 있습니다.",
+            "30일과 180일은 UTC 기준 해당 주가 시작된 시점부터 계산합니다. DCT는 실행 중 다음 정리 시 만료된 로컬 보고서를 삭제합니다. 서버는 매일 만료된 보고서를 삭제합니다.",
+            "180일간 보관하면 여러 릴리스에 걸친 오류를 발견했을 때 결과를 확인하고 다시 계산할 수 있습니다. 장기간의 결과 비교와 프로젝트 발전 추이를 파악하기 위해 집계 통계를 보관합니다."
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "데이터 접근 권한",
+          "lines": [
+            "DCT 프로젝트에서는 저만 보고서에 접근합니다. 다음 업체를 이용합니다.",
+            "- Cloudflare는 통계 서버 인프라, 보고서 저장 및 악용 방지 서비스를 제공합니다. 보고서 데이터베이스는 유럽연합 내에 있습니다.",
+            "- Google Workspace는 저에게 보낸 이메일을 처리합니다.",
+            "통계 보고서는 Google Workspace에 전송하지 않습니다.",
+            "업체는 일부 데이터를 유럽경제지역 밖에서 처리할 수 있습니다. 처리 위치와 범위에 따라 EU–US Data Privacy Framework 또는 유럽연합 집행위원회가 승인한 표준계약조항 등의 보호 장치를 적용합니다.",
+            "보호 장치에 대한 정보와 사본은 저에게 요청하세요. 별도 통계 서버를 설정하면 해당 운영자의 개인정보 처리방침이 적용됩니다."
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "처리의 법적 근거",
+          "lines": [
+            "- 선택적 통계 — 이용자의 동의(GDPR 제6조 제1항 a호).",
+            "- 서비스 보안 — 개인정보처리자의 정당한 이익(동항 f호).",
+            "- 이메일 대응 — 받은 메시지에 답변할 정당한 이익.",
+            "- 이용자 권리 행사 — 법적 의무 이행(동항 c호)."
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "선택 확인 및 변경 방법",
+          "lines": [
+            "설정 중 표시되는 통계 질문에는 어시스턴트와의 대화에서 답할 수 있으며, 언제든지 어시스턴트에게 통계를 꺼 달라고 요청할 수 있습니다. 어시스턴트는 선택을 DCT에 전달합니다. 답변이 대화 기록에 남을 수 있습니다. 거부하거나 동의를 철회한 후 통계를 켜려면 본인의 터미널에서 {consent} 명령을 실행하세요.",
+            "DCT는 선택을 기기에 저장합니다. 거부 사실은 서버에 보내지 않습니다. 동의하면 동의 기록과 마지막 활동 주를 기기에 보관합니다.",
+            "다음 명령을 언제든지 사용할 수 있습니다.",
+            "- {export} — 기기 내 보고서 보기",
+            "- {receipt} — 동의 기록 보기",
+            "- {consent} — 선택 변경(본인의 터미널에서 실행)",
+            "- {off} — 통계 끄기 및 기기 내 측정값 삭제",
+            "- {notice} — 개인정보 처리방침 보기",
+            "동의를 철회하면 추가 전송이 중단됩니다. 진행 중인 전송은 완료될 수 있습니다. 이미 전송한 보고서는 자동으로 삭제되지 않으며 철회 전 처리의 적법성에는 영향이 없습니다."
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "이용자의 권리",
+          "lines": [
+            "GDPR이 정한 조건에 따라 다음 권리가 있습니다.",
+            "- 데이터 열람",
+            "- 정정",
+            "- 삭제",
+            "- 처리 제한",
+            "- 데이터 이동",
+            "- 정당한 이익에 근거한 처리에 이의 제기",
+            "- 언제든지 동의 철회",
+            "- 폴란드 개인정보 보호 당국의 장 또는 관할 감독 기관에 민원 제기",
+            "고정 ID가 없어 특정 보고서를 찾으려면 해당 보고서의 임의 ID 등 추가 정보가 필요할 수 있습니다. 권리에 관한 문의는 {contact} 주소로 보내 주세요."
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "이메일",
+          "lines": [
+            "문의하시면 답변하거나 요청을 처리하기 위해 이메일 주소와 메시지 내용을 사용합니다.",
+            "사건 종료 후 첫 월간 검토에서 이메일을 삭제합니다. 분쟁이나 법적 의무가 있으면 해결 또는 법정 기한까지 필요한 정보만 보관할 수 있습니다.",
+            "메일 제공업체는 삭제 절차에 따라 사본을 보관할 수 있습니다."
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "기타 인터넷 연결",
+          "lines": [
+            "통계 설정과 관계없이 DCT는 PyPI에서 새 버전을 확인할 수 있습니다. PyPI는 IP와 접속 시간을 확인합니다. DCT는 사용 가능한 버전, 설치된 버전, 확인 시간을 기기에 저장합니다. 결과는 24시간 동안 유효합니다.",
+            "자동 확인을 끄려면 dct.toml에 다음과 같이 설정하세요.",
+            "{update}",
+            "DCT 설치 및 업데이트 과정에서 GitHub, PyPI, 필수 패키지를 제공하는 서버에서 파일을 내려받을 수도 있습니다."
+          ]
+        }
+      ]
+    },
+    "zh": {
+      "title": "DCT 隐私政策",
+      "updated": "最后更新于 2026 年 12 月 21 日",
+      "sections": [
+        {
+          "key": "controller",
+          "title": "谁负责你的数据？",
+          "lines": [
+            "数据控制者为位于波兰的 {controller}。",
+            "如有隐私问题，请发邮件至 {contact}。"
+          ]
+        },
+        {
+          "key": "purpose",
+          "title": "为什么收集统计数据？",
+          "lines": [
+            "我想了解 DCT 是否实用、用户安装后是否会继续使用，以及哪些功能和集成值得改进。统计数据也能帮助我发现安装和首次启动时的问题。",
+            "分享统计数据完全自愿。拒绝或撤回同意不会限制 DCT 的功能。",
+            "我不会将这些数据用于广告、用户画像或针对你的自动化决策。"
+          ]
+        },
+        {
+          "key": "collection",
+          "title": "DCT 收集什么信息？",
+          "lines": [
+            "经你同意后，DCT 会收集此配置文件下所有项目中 DCT 的安装和使用情况。",
+            "安装进度",
+            "- 所选的智能体（Claude Code 或 Codex）",
+            "- 开始配置",
+            "- 成功连接 DCT",
+            "- 保存首个任务",
+            "DCT 使用情况",
+            "- 每周分别在 Claude Code 和 Codex 中使用 DCT 的天数",
+            "- 是否仅通过终端使用 DCT",
+            "- 是首个统计周、连续使用周还是间隔后再次使用",
+            "成功执行的 DCT 操作都算作使用，包括自动操作。仅打开智能体不计入使用。DCT 不监控你在 Claude Code、Codex 或电脑上的其他活动。"
+          ]
+        },
+        {
+          "key": "exclusions",
+          "title": "DCT 不发送哪些数据？",
+          "lines": [
+            "统计报告不包含以下信息：",
+            "- 姓名或电子邮件地址",
+            "- 项目名称和代码仓库名称",
+            "- 任务、笔记和决策的内容",
+            "- 源代码",
+            "- 与 AI 智能体的对话",
+            "- 文件名和路径",
+            "- 密码和访问凭据",
+            "- 每次操作的准确日期和时间",
+            "- 固定的用户或设备标识符"
+          ]
+        },
+        {
+          "key": "identifiers",
+          "title": "标识符如何工作？",
+          "lines": [
+            "每次安装尝试和每份周活动摘要都有单独的随机 ID。这样可以更新统计数据，避免重复计算同一次安装或同一份报告。",
+            "DCT 不会为你分配永久 ID。是否再次使用 DCT 由你的设备在本地判断。"
+          ]
+        },
+        {
+          "key": "delivery",
+          "title": "何时发送数据？",
+          "lines": [
+            "仅在你同意后开始收集。DCT 不会追溯之前的活动。",
+            "即使跨周，DCT 也会统计从开始配置起 7 天（168 小时）内达到的阶段。DCT 在你的设备上检查期限。报告包含开始配置的周次，不包含确切的日期和时间。",
+            "安装进度和每周首次使用情况会及时发送。每份周活动摘要每天最多更新一次。之后的变化可能在你下次使用 DCT 时发送。",
+            "如果没有网络连接，DCT 可能会重试。报告发送至 DCT 统计服务器 {endpoint}。"
+          ]
+        },
+        {
+          "key": "network_address",
+          "title": "如何处理你的 IP 地址？",
+          "lines": [
+            "发送报告时，服务器能看到你的 IP 地址和连接时间。IP 地址用于限制请求次数和防止滥用，不会存入 DCT 报告数据库。",
+            "服务器基础设施提供商 Cloudflare 可能为保护服务和分析流量而记录 IP 地址及连接信息。管理面板最多可查看 31 天的安全事件记录。",
+            "连接时间可能间接反映你使用 DCT 的时间。"
+          ]
+        },
+        {
+          "key": "retention",
+          "title": "数据保留多久？",
+          "lines": [
+            "- 本地报告在 30 天后过期。",
+            "- 服务器上的单份报告保留 180 天。",
+            "- 汇总统计数据无限期保留。",
+            "- 报告数据库备份最多可额外恢复 7 天的数据。",
+            "30 天和 180 天均从报告所属周开始时算起，以 UTC 为准。DCT 在运行期间的下一次清理时删除过期的本地报告。服务器每天清理一次过期报告。",
+            "保留单份报告 180 天是为了在发现影响多个版本的错误时核实并重新计算结果。保留汇总统计数据是为了比较历年结果并观察项目发展情况。"
+          ]
+        },
+        {
+          "key": "providers",
+          "title": "谁可以访问数据？",
+          "lines": [
+            "在 DCT 项目中，只有我能访问报告。我使用以下服务商。",
+            "- Cloudflare 提供统计服务器基础设施、报告存储和防滥用服务。报告数据库位于欧盟境内。",
+            "- 如果你给我写信，Google Workspace 会处理邮件。",
+            "统计报告不会发送给 Google Workspace。",
+            "服务商可能在欧洲经济区以外处理部分数据。根据处理地点和范围，适用的保障措施包括欧盟与美国之间的数据隐私框架（EU–US Data Privacy Framework）或欧盟委员会批准的标准合同条款。",
+            "你可以联系我了解保障措施并索取副本。如果你自行配置统计服务器，则适用该服务器运营方的隐私政策。"
+          ]
+        },
+        {
+          "key": "basis",
+          "title": "处理数据的法律依据是什么？",
+          "lines": [
+            "- 自愿分享统计数据，依据你的同意（GDPR 第 6 条第 1 款 a 项）。",
+            "- 服务安全，依据控制者的合法利益（同款 f 项）。",
+            "- 处理邮件，依据回复收到的消息这一合法利益。",
+            "- 保障你行使权利，依据履行法律义务的要求（同款 c 项）。"
+          ]
+        },
+        {
+          "key": "controls",
+          "title": "如何查看或更改选择？",
+          "lines": [
+            "你可以在配置过程中通过与助手的对话回答统计问题，也可以随时让助手关闭统计。助手会将你的选择传给 DCT。你的回复可能保留在聊天记录中。如需在拒绝或撤回同意后启用统计，请在你自己的终端中运行 {consent}。",
+            "DCT 在你的设备上记住你的选择。拒绝的决定不会发送到服务器。如果同意，DCT 会在本地保存同意记录和最近一次使用 DCT 的周次。",
+            "你可以随时使用以下命令。",
+            "- {export} — 查看本地报告",
+            "- {receipt} — 查看同意记录",
+            "- {consent} — 更改选择（在你自己的终端中运行）",
+            "- {off} — 停止统计并删除本地测量数据",
+            "- {notice} — 查看隐私政策",
+            "撤回同意后，DCT 会停止后续发送。已经开始的传输可能完成。撤回不会自动删除之前发送的报告，也不影响撤回前处理数据的合法性。"
+          ]
+        },
+        {
+          "key": "rights",
+          "title": "你享有哪些权利？",
+          "lines": [
+            "根据 GDPR 规定的条件，你有权：",
+            "- 访问数据",
+            "- 更正数据",
+            "- 请求删除数据",
+            "- 限制处理",
+            "- 要求转移数据",
+            "- 反对基于合法利益的处理",
+            "- 随时撤回同意",
+            "- 向波兰个人数据保护局局长或有管辖权的监管机构投诉。",
+            "由于没有固定的用户 ID，查找特定报告可能需要其随机 ID 等额外信息。如需行使权利，请发邮件至 {contact}。"
+          ]
+        },
+        {
+          "key": "correspondence",
+          "title": "电子邮件",
+          "lines": [
+            "如果你联系我，我会使用你的邮箱地址和消息内容回复或处理请求。",
+            "我会在事项办结后的第一次月度检查时删除往来邮件。如有争议或法律义务，我可能会将必要信息保留至争议解决或法定期限届满。",
+            "邮件服务商可能会根据其删除流程保留副本。"
+          ]
+        },
+        {
+          "key": "connections",
+          "title": "其他网络连接",
+          "lines": [
+            "无论统计设置如何，DCT 都可能向 PyPI 查询新版本。PyPI 能看到你的 IP 地址和连接时间。DCT 在本地保存可用版本、已安装版本和查询时间。结果在 24 小时内有效。",
+            "要关闭自动检查，请在 dct.toml 中设置：",
+            "{update}",
+            "安装和更新 DCT 时也可能从 GitHub、PyPI 和提供必要依赖项的服务器下载文件。"
+          ]
+        }
+      ]
+    }
+  }
+}

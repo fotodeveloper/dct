@@ -72,15 +72,58 @@ better pedagogy — a reader parses `proj-a` as a role, not as a mystery.
 
 ## Releasing
 
-The release flow (stamp changelog → append section to changelog.md → version
-sync → `release: vX.Y.Z` commit → tag) is documented step by step in
-[docs/assistant-fallbacks.md](assistant-fallbacks.md#release-fallback); the
-`/release` skill automates it. Pushing a `v*` tag triggers
-`.github/workflows/publish.yml` (PyPI trusted publishing), whose lint job and
-Python test matrix must stay identical to `ci.yml`'s `lint` and `test` jobs —
-a narrower matrix published 1.2.0 while CI was red on 3.11. The PostgreSQL
-and SQLite floor lanes run in `ci.yml` only: wait for a green CI run on
-`main` before pushing the tag.
+The release flow (preview with the isolated version sync → stamp → changelog
+section → version files → `release: vX.Y.Z` commit → tag → push, when a push
+target was approved) is documented in
+[docs/release-workflow.md](release-workflow.md); the `/release` skill runs it.
+
+Pushing a `v*` tag triggers `.github/workflows/publish.yml` (PyPI trusted
+publishing), whose lint job and Python test matrix must stay identical to
+`ci.yml`'s `lint` and `test` jobs — a narrower matrix published 1.2.0 while CI
+was red on 3.11. The PostgreSQL and SQLite floor lanes run in `ci.yml` only,
+and `publish.yml` does not wait for them. A `/release` that pushes sends the
+branch and the tag in one atomic push, so the publication would start before
+CI on `main` has finished. Release dct itself in this order:
+
+1. Run `/release` as a local release. If the screen offers a push, choose
+   "Change something" and "Don't push — keep it on this computer" first; then
+   choose "Release locally (no push)". The release commit and the tag now
+   exist only in your checkout.
+2. Push the branch without the tag:
+
+   ```sh
+   tag=vX.Y.Z
+   git rev-parse "$tag^{commit}"
+   git push --no-follow-tags origin "$tag^{commit}:refs/heads/main"
+   ```
+
+3. Wait for the CI run on `main` of exactly the commit printed above. Every
+   job must be green, including the PostgreSQL and SQLite floor lanes; a green
+   run of another commit does not count.
+4. Push only the tag, which starts the publication:
+
+   ```sh
+   git push origin "refs/tags/$tag"
+   ```
+
+If CI is red, do not push the tag: nothing has reached PyPI yet. Fix `main`
+and release the next version; dct never releases the same version twice.
+
+### Publish the matching installer
+
+Every release from 1.9.0 on must attach `install_dct.sh`: README and dctools.dev link to `releases/latest/download/install_dct.sh`, which returns 404 when the latest release lacks the file. Do not mark that release as a pre-release — GitHub never serves a pre-release or a draft as `latest`.
+
+Use the source distribution from the successful PyPI publish job. Download its `dist` artifact, or download that version's source distribution from its PyPI project page. Generate the installer locally with Python 3.11+ from the DCT source checkout:
+
+```sh
+tag=vX.Y.Z
+python -m scripts.build_installer "$tag" "dist/dctracker-${tag#v}.tar.gz" --output "dist/$tag/install_dct.sh"
+sh -n "dist/$tag/install_dct.sh"
+```
+
+Use the actual tag for `vX.Y.Z`. The generator checks both PKG-INFO and pyproject.toml against the tag and gets the launcher from that same archive. The resulting standalone script installs the matching PyPI version on a fresh machine and preserves a compatible existing installation.
+
+When the exact package is available on PyPI and the owner authorizes publication, attach the file to the GitHub release for the same tag, for example with `gh release upload "$tag" "dist/$tag/install_dct.sh"`. Publish the release with the asset attached so the README download instructions work immediately. A draft release can hold the asset until that point. The PyPI workflow does not create this GitHub release or upload its asset. Verify that the release is marked as latest and lists `install_dct.sh`, and that the download from the README link matches the locally generated file.
 
 ### Integration verification
 
@@ -91,20 +134,24 @@ wire tests with explicit temporary database/config paths. A working handshake
 is separate from fresh-client skill acceptance.
 
 Keep configuration symlinks attached to their targets, and refresh copied assets
-only when their ownership inventory still matches. Probe each actual Python in
-isolated mode so the working directory cannot shadow installed wheel metadata.
+only when their ownership inventory still matches. Probe each actual Python with the working directory and Python path overrides excluded. Keep user packages visible only to the current interpreter when its user site is enabled.
 
 ### Advertised numbers
 
-Every number dct quotes about itself is derived, never retyped. Between the
-version sync and the release commit, run:
+Every number dct quotes about itself is derived, never retyped. Before you
+start `/release`, run:
 
 ```bash
 python scripts/check_numbers.py --fix --site /path/to/dc-tools
 ```
 
-dct-side edits belong in the release commit; site-side edits are committed
-and pushed in the site repo, which deploys them. CI runs the same script
+Commit the dct-side edits first, or let `/release` commit them as your
+uncommitted changes. The release commit itself holds only the changelog
+section and the version files, and dct refuses the release when a tracked
+file changes after the preview. Run the same command again after the release
+commit: the script reads the version from `pyproject.toml`, so only then can
+it update the version on the site. Site-side edits are committed and pushed
+in the site repo, which deploys them. CI runs the same script
 without `--fix` (README only — the site lives in a separate repo), so drift
 fails the branch gate.
 

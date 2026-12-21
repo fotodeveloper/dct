@@ -5,14 +5,15 @@ range names its id in a `Changelog:` trailer. `{{host.skill-prefix}}commit` writ
 the release workflow reads them. The rules are implemented ONCE in code —
 `dct/workflows/release/proof.py` (trailers, reverts, squash signals) and
 `dct/workflows/release/plan.py` (range, provenance, candidates) — and
-computed read-only by two commands whose JSON schemas, range rule (K-71),
-revert rule (K-68), squash heuristic and its limits (K-69) and provenance
-(K-70) are documented in [release-workflow.md](release-workflow.md):
+computed read-only by two commands whose JSON schemas, range rule, revert
+rule, squash heuristic and its limits and provenance are documented in the
+DCT repository
+(https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md):
 
 - `dct release plan [-P slug] [--version V | --patch|--minor|--major]
   [--entries <ids> | --no-entries] --json` — the release plan of the
   current checkout; on the CLI path its `snapshot` / `snapshot_digest` is
-  what the owner approves (K-80) — `{{host.skill-prefix}}release` reads it for routing and
+  what the owner approves — `{{host.skill-prefix}}release` reads it for routing and
   approves the preview's screen instead. No side effects.
 - `dct clog candidates [-P slug] --json` — `{{host.skill-prefix}}commit`'s candidates:
   `confirmed` vs `uncertain`, minus the ids the range already proves, plus
@@ -27,7 +28,7 @@ authoritative):
 - **What counts** (per commit of the range): git's trailer parser
   (`%(trailers:key=Changelog,valueonly,separator=%x2C)`) plus every body line
   matching `^Changelog: [0-9]+(, [0-9]+)*$` in column 0. The strict format is
-  RESERVED (K-66): a column-0 line in an example counts too, so quote or
+  RESERVED: a column-0 line in an example counts too, so quote or
   indent examples; quoted, bulleted and indented lines never count.
 - **Range**: from the nearest release tag that is an ancestor of the
   candidate; the plan flags `confirm_required` when that is not the tag of
@@ -40,7 +41,7 @@ authoritative):
   local `git merge --squash` indents them. The plan proposes ONE collective
   attestation per source branch (`attestation_groups`) — a proposal the
   owner confirms, never an automatic assignment. Recommended merge modes:
-  [release-workflow.md](release-workflow.md#merge-policy).
+  https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md#merge-policy
 - **Uncertain entries** (`branch_source='server'` — the MCP server's own
   checkout — or no provenance) and every entry on a **detached HEAD** are
   never attached as found: match them against the staged diff, ask, and

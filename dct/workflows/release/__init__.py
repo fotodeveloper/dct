@@ -8,10 +8,9 @@ Layer 1, the read-only PROOF layer:
   reads through dct.core; no side effects.
 
 Layer 3, the EFFECTS layer:
-- effects.py — attest / apply_release / resume_release / abandon /
-  reconstruct (`dct release …`, `dct clog release`): stamp, changelog file,
-  version sync, release commit, tag — each verified before the ledger
-  (layer 2, dct.core.releases) records its progress.
+- effects.py — every command that changes something, each effect verified
+  before the ledger (layer 2, dct.core.releases) records its progress. The
+  commands, the stages and their order: its module docstring.
 """
 
 from dct.workflows.release.plan import (

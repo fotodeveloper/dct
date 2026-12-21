@@ -103,7 +103,8 @@ def _detect_project(engine) -> str:
     cwd = os.getcwd()
     project = get_project_by_path(engine, cwd)
     if not project:
-        print(f"✗ Cannot detect project from {cwd}. Use: dct clog <cmd> <project>", file=sys.stderr)
+        print(f"✗ No registered project contains {cwd}. Pass --project <slug> (clog/release: -P), "
+              "or register it with `dct setup`.", file=sys.stderr)
         sys.exit(1)
     return project["slug"]
 
@@ -239,12 +240,20 @@ def _print_reference_install_result(result: dict) -> None:
 
 def cmd_init(args):
     _require_init_terminal()
+    from dct.integrations.claude import require_default_profile
+
+    try:
+        require_default_profile()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     print("=== dct — Deterministic Context Tracker — setup ===\n")
 
     # Database
     db_type = input("Database backend [sqlite/postgresql] (default: sqlite): ").strip().lower() or "sqlite"
     if db_type == "postgresql":
-        default_url = "postgresql://localhost:5432/dct"
+        # The driver of the pg extra, named: a bare postgresql:// leaves the
+        # choice to SQLAlchemy, whose 2.0 line picks psycopg2.
+        default_url = "postgresql+psycopg://localhost:5432/dct"
         url = input(f"PostgreSQL URL [{default_url}]: ").strip() or default_url
     else:
         db_path = paths.default_db_path()
@@ -743,7 +752,7 @@ def _changelog_setting(project: dict) -> str:
     return f"{project['changelog_path']} (not chosen — detect)"
 
 
-# ── Plan rescan (v0.2.0) ─────────────────────────────────────────────────────
+# ── Plan rescan ──────────────────────────────────────────────────────────────
 
 def _plan_classification_command(args, *, batch: bool):
     """Resolve a CLI ULID alias; the semantic core rechecks the project on write."""
@@ -809,12 +818,7 @@ def cmd_clog_import_released(args):
 
 
 def cmd_plan_rescan(args):
-    """Re-scan a plan markdown file — hook entrypoint and manual CLI.
-
-    Idempotent: hash short-circuits unchanged files. Brand-new files (no
-    plans row yet) get the full first-import treatment including ULID
-    injection + [x] state reading (§9.2).
-    """
+    """Hook failures must neither block the caller nor count as successful activity in main()."""
     import os
 
     from dct.core.plans.ingest import ingest_file
@@ -826,7 +830,7 @@ def cmd_plan_rescan(args):
     if project is None:
         if not args.quiet:
             print(f"✗ No registered project owns {path}", file=sys.stderr)
-        sys.exit(0)  # graceful — hook must not block user action
+        sys.exit(0)
 
     try:
         report = ingest_file(
@@ -837,7 +841,7 @@ def cmd_plan_rescan(args):
     except Exception as e:
         if not args.quiet:
             print(f"✗ rescan failed: {e}", file=sys.stderr)
-        sys.exit(0)  # graceful — never block the user
+        sys.exit(0)
 
     if not args.quiet:
         print(
@@ -2347,7 +2351,7 @@ def cmd_clog_export(args):
     project_slug = args.project or _detect_project(engine)
     md = export_changelog_md(engine, project_slug)
     if args.output:
-        with open(args.output, "w") as f:
+        with open(args.output, "w", encoding="utf-8", newline="") as f:
             f.write(md)
         print(f"✓ Exported to {args.output}")
     else:
@@ -2399,6 +2403,9 @@ def cmd_internal_task_mirror(args):
         session_id=args.session_id, turn_id=getattr(args, "turn_id", ""),
     )
     if result:
+        if result["added"]:
+            from dct.install_stats import activity
+            activity(client)
         print(f"mirror ok: item #{result['item_id']}, {result['added']} checkpoint(s) added")
 
 
@@ -3348,7 +3355,7 @@ def cmd_triage_close(args):
     _triage_list_line("left open (recorded as discuss)", [f"K-{s}" for s in out["left_open"]])
 
 
-# ── MCP server (stdio) ───────────────────────────────────────────────────────
+# ── Review coverage ──────────────────────────────────────────────────────────
 
 def cmd_review_coverage(args):
     """`dct review coverage --log <file>… --base <rev> [--head <rev>] [--files …]
@@ -3365,15 +3372,21 @@ def cmd_review_coverage(args):
     sys.exit(code)
 
 
+# ── MCP server (stdio) ───────────────────────────────────────────────────────
+
 def cmd_server(args):
     from dct.core.provenance import from_environment, set_provenance
 
     set_provenance(from_environment("mcp"))
     try:
         from dct.mcp.server import mcp
-    except ImportError as e:
+    except ModuleNotFoundError as e:
+        if e.name != "mcp":  # any other failed import is not a missing extra
+            raise
         print(
-            f"MCP server requires extras. Install with: pip install 'dct[mcp]'\n  (or reinstall: uv tool install --editable . --with 'mcp')\nOriginal error: {e}",
+            "MCP server requires extras. Install with: pip install 'dctracker[mcp]'\n"
+            "  (or reinstall: uv tool install --editable . --with 'mcp')\n"
+            f"Original error: {e}",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -3388,7 +3401,8 @@ def cmd_upgrade(args):
     Detects the install method (editable / uv tool / pipx / pip), runs the
     matching upgrade, re-links skills + hooks (idempotent) and prunes dangling
     links for skills/hooks dropped from the new package, then prints the effect
-    matrix so the user knows what takes effect when.
+    matrix so the user knows what takes effect when and, on a human terminal,
+    may offer the statistics choice once.
     """
     import subprocess
 
@@ -3412,7 +3426,8 @@ def cmd_upgrade(args):
 
     from dct.integrations.manager import refresh_integrations
 
-    for result in refresh_integrations():
+    refreshed = refresh_integrations()
+    for result in refreshed:
         if result["ok"]:
             print(f"  ✓ {result['client']}: Packaged integration assets refreshed")
             for path in result["removed"]:
@@ -3431,6 +3446,15 @@ def cmd_upgrade(args):
     print("\nRecommend running `dct upgrade` at a session boundary — an old running")
     print("MCP server against a freshly migrated schema is an edge best avoided.")
     _maybe_print_legacy_nudge()
+    if method != "editable" and all(result["ok"] for result in refreshed):
+        from dct.integrations.stats_consent import (
+            configure,
+            human_terminal,
+            migration_available,
+        )
+
+        if human_terminal() and migration_available():
+            configure(None, None, (), passive=True)
 
 
 def _maybe_print_legacy_nudge() -> None:
@@ -3589,7 +3613,15 @@ def _pid_alive(pid: int) -> bool:
 
 def cmd_web_start(args):
     from dct.core.engine import bootstrap_engine
-    from dct.web.app import create_app
+
+    try:
+        from dct.web.app import create_app
+    except ModuleNotFoundError as e:
+        if e.name not in ("flask", "markdown"):  # the packages of the web extra
+            raise
+        print("✗ The dashboard needs the web extra: uv tool install 'dctracker[web,mcp,pg]'",
+              file=sys.stderr)
+        sys.exit(1)
 
     cfg = load_config()
     web = cfg.web
@@ -3742,6 +3774,89 @@ def _print_integration_result(result: dict, as_json: bool) -> None:
         print(f"error: {result['error']}")
 
 
+def cmd_setup(args):
+    if args.check_runtime:
+        from dct.integrations.doctor import require_setup_runtime
+        require_setup_runtime()
+        print("DCT setup runtime ready")
+        return
+
+    from dct.integrations import setup_ui
+    from dct.integrations.first_run import SETUP_ERRORS, setup
+    from dct.integrations.stats_consent import assistant_session
+
+    try:
+        setup(args)
+    except SETUP_ERRORS as exc:
+        if args.via_assistant:
+            raise SystemExit(1) from None
+        words = setup_ui.strings(agent=args.assistant or assistant_session())
+        raise SystemExit(f"{words['stopped']}: {exc}") from exc
+
+
+def cmd_privacy(args):
+    from dct.integrations.consent_ui import show_notice
+
+    show_notice(args.lang)
+
+
+def cmd_install_stats(args):
+    import json
+    import sqlite3
+
+    from dct import install_stats
+
+    try:
+        if args.action == "consent":
+            from dct.integrations.stats_consent import terminal_consent
+
+            terminal_consent(args.stats_endpoint)
+            return
+        if args.action == "receipt":
+            print(json.dumps(install_stats.consent_receipt(), indent=2))
+            return
+        if args.action == "retry-setup":
+            if install_stats.setup_delivery(args.token, retry=True) == "confirmed":
+                print("Setup delivery confirmed (HTTP 204).")
+            else:
+                print("Setup delivery unconfirmed. Eligible reports remain queued for automatic retry.")
+            return
+        if args.action == "sync":
+            result = install_stats.sync()
+            if result.renewal:
+                raise SystemExit("Sharing paused. Review the current terms with dct install-stats consent.")
+            if result.storage_error:
+                raise SystemExit(f"Delivered: {result.delivered}. Cannot access local statistics storage. Run dct doctor.")
+            summary = f"Delivered: {result.delivered}, waiting: {result.waiting}, refused: {result.refused}."
+            if result.deferred:
+                summary += f" Deferred by the daily limit: {result.deferred}."
+            if result.waiting:
+                summary += " Waiting reports remain queued until retry or expiry."
+            if result.refused:
+                summary += " Refused reports will not be retried."
+            if not result:
+                raise SystemExit(summary)
+            print(summary)
+            return
+        if args.action == "off":
+            install_stats.disable()
+            print("Installation measurement is off.")
+        elif args.action == "export":
+            print(json.dumps(install_stats.rows(), indent=2))
+        else:
+            if args.files:
+                records, expired = install_stats.merge_with_summary(args.files)
+                if expired:
+                    print(f"Skipped {expired} expired raw record(s).", file=sys.stderr)
+                if not records:
+                    print("No eligible records in these exports.", file=sys.stderr)
+            else:
+                records = install_stats.rows()
+            print(json.dumps(install_stats.report(records), indent=2))
+    except (OSError, TypeError, ValueError, sqlite3.Error) as exc:
+        raise SystemExit(f"Installation statistics unavailable: {exc}") from exc
+
+
 def cmd_integrate(args):
     """Manage one client without bootstrapping or changing the DCT database."""
     from contextlib import redirect_stdout
@@ -3785,6 +3900,52 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
 
+    setup = sub.add_parser("setup", help="Configure DCT for the current project and selected clients")
+    inspect_setup = setup.add_mutually_exclusive_group()
+    inspect_setup.add_argument("--check-runtime", action="store_true", help="Verify the setup runtime without configuring a project or client")
+    inspect_setup.add_argument("--assistant", action="store_true", help="Print configuration choices as JSON without applying them")
+    inspect_setup.add_argument("--via-assistant", action="store_true", help="Continue setup and return one JSON object")
+    setup.add_argument("--client", choices=("claude", "codex", "both"))
+    setup.add_argument("--slug", help="Name to use when registering a new project")
+    mode = setup.add_mutually_exclusive_group()
+    mode.add_argument("--quick", dest="advanced", action="store_false",
+                      help="Keep the current database or use local SQLite on first install")
+    mode.add_argument("--advanced", dest="advanced", action="store_true",
+                      help="Choose SQLite or PostgreSQL in the wizard or through an assistant")
+    database = setup.add_mutually_exclusive_group()
+    database.add_argument("--keep-database", action="store_true", help="Keep the current database")
+    database.add_argument("--sqlite-default", action="store_true", help="Use the default local SQLite file")
+    database.add_argument("--sqlite-file", metavar="PATH", help="Use a specific SQLite file")
+    database.add_argument("--pg-service", metavar="NAME", help="Use a saved PostgreSQL service by name")
+    database.add_argument("--pg-database", metavar="NAME", help="Connect to a named PostgreSQL database using existing authentication")
+    setup.add_argument("--pg-host", metavar="HOST", help="PostgreSQL host for --pg-database")
+    setup.add_argument("--pg-user", metavar="USER", help="PostgreSQL user for --pg-database")
+    setup.add_argument("--pg-port", metavar="PORT", help="PostgreSQL port for --pg-database")
+    setup.add_argument("--pg-prompt-password", action="store_true", help="Ask privately for a password for --pg-database and --pg-user")
+    database.add_argument("--pg-dialog", action="store_true", help="Enter a PostgreSQL URL in a macOS dialog with visible text")
+    setup.set_defaults(advanced=None)
+    setup.add_argument("--statistics", action=argparse.BooleanOptionalAction, default=None,
+                       help="Share installation milestones and voluntary weekly usage statistics, or turn sharing off")
+    setup.add_argument("--stats-endpoint", metavar="URL",
+                       help="Override the HTTPS statistics collector for explicit opt-in (loopback HTTP supported)")
+    setup.add_argument("--stats-answer", choices=("yes", "no", "skip"),
+                       help="Relay the user's explicit answer to the current assistant setup question")
+    setup.add_argument("--stats-review", metavar="REVIEW", help="Review value from the assistant's statistics question")
+
+    notice = sub.add_parser("privacy", help="Read the DCT privacy notice offline")
+    notice.add_argument("--lang", help="Language code, e.g. pl or en (default: system language)")
+    stats = sub.add_parser("install-stats", help="Inspect voluntary installation and usage statistics")
+    actions = stats.add_subparsers(dest="action", required=True)
+    consent = actions.add_parser("consent", help="Review your statistics choice in a terminal")
+    consent.add_argument("--stats-endpoint", metavar="URL", help="Select a pilot or self-hosted destination")
+    actions.add_parser("receipt", help="Inspect the local consent record, if present")
+    actions.add_parser("sync", help="Send eligible statistics, respecting retry delays and daily limits")
+    retry = actions.add_parser("retry-setup", help="Retry only the blocked first delivery after network approval")
+    retry.add_argument("token", help="One-time local reference from assistant setup")
+    actions.add_parser("off", help="Disable statistics and discard pending reports")
+    actions.add_parser("export", help="Print the shareable JSON payload")
+    actions.add_parser("report", help="Count local stages or combine exported files").add_argument("files", nargs="*")
+
     p_integrate = sub.add_parser("integrate", help="Install, inspect or repair a client integration")
     p_integrate.add_argument("action", choices=("install", "status", "repair", "uninstall"))
     p_integrate.add_argument("client", choices=("claude", "codex"))
@@ -3827,11 +3988,11 @@ def build_parser() -> argparse.ArgumentParser:
     # server (MCP stdio entry point)
     sub.add_parser("server", help="Start the MCP server (stdio transport)")
 
-    # upgrade (self-update + symlink refresh — #356)
     p_web_serve = sub.add_parser("_web-serve")  # hidden: Windows daemon entry (W8)
     p_web_serve.add_argument("--host", default="127.0.0.1")
     p_web_serve.add_argument("--port", type=int, required=True)
 
+    # upgrade (self-update + symlink refresh — #356)
     sub.add_parser(
         "upgrade",
         help="Upgrade dct (auto-detects uv tool / pipx / pip; guides editable installs) "
@@ -3960,7 +4121,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # plan
-    p_plan = sub.add_parser("plan", help="Plan operations (v0.2.0)")
+    p_plan = sub.add_parser("plan", help="Plan operations")
     p_plan_sub = p_plan.add_subparsers(dest="plan_command")
 
     p_plan_rescan = p_plan_sub.add_parser(
@@ -4832,7 +4993,7 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Read the new context summary from a file ('-' = stdin); "
                                   "wins over --context-summary")
 
-    # web (read-only browser dashboard daemon — v0.4.1)
+    # web (read-only browser dashboard daemon)
     p_web = sub.add_parser("web", help="Read-only browser dashboard daemon")
     p_web_sub = p_web.add_subparsers(dest="web_command")
 
@@ -4873,6 +5034,9 @@ DB_COMMAND_MAP = {
 }
 
 COMMAND_MAP = {
+    "setup": cmd_setup,
+    "privacy": cmd_privacy,
+    "install-stats": cmd_install_stats,
     "integrate": cmd_integrate,
     "doctor": cmd_doctor,
     "init": cmd_init,
@@ -5008,8 +5172,7 @@ REVIEW_COMMAND_MAP = {
 
 # ── Passive update nudge (#356) ──────────────────────────────────────────────
 
-# (command, subcommand) pairs that hooks / tooling call non-interactively — a
-# nudge on stderr would corrupt their machine-read output, so never surface it.
+_NUDGE_QUIET_COMMANDS = frozenset({"doctor", "integrate", "setup", "install-stats", "privacy"})
 _NUDGE_HOOK_SUBCOMMANDS = frozenset({
     ("project", "detect"),
     ("project", "manages-changelog"),
@@ -5019,15 +5182,9 @@ _NUDGE_HOOK_SUBCOMMANDS = frozenset({
 
 
 def _nudge_suppressed(args) -> bool:
-    """True when the passive update nudge must NOT be printed for this command.
-
-    Suppressed for: any underscore-prefixed command (internal, e.g. _task-mirror),
-    any underscore-prefixed subcommand, and the hook-driven machine-output pairs
-    in ``_NUDGE_HOOK_SUBCOMMANDS`` (project detect / manages-changelog, clog
-    count, config get). The caller additionally gates on ``stderr.isatty()``.
-    """
+    """Selected automated callers and setup diagnostics need stderr free of update notices."""
     cmd = getattr(args, "command", None) or ""
-    if not cmd or cmd.startswith("_") or cmd in ("doctor", "integrate"):
+    if not cmd or cmd.startswith("_") or cmd in _NUDGE_QUIET_COMMANDS:
         return True
     sub = (
         getattr(args, "project_command", None)
@@ -5082,15 +5239,31 @@ def _maybe_nudge(args) -> None:
             print(notice, file=sys.stderr)
 
 
+def _parse_args(parser):
+    if sys.argv[1:2] != ["setup"] or "--via-assistant" not in sys.argv[2:]:
+        return parser.parse_args()
+
+    import io
+    import json
+
+    # argparse may echo private option values before the setup handler can run.
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return parser.parse_args()
+    except SystemExit as exc:
+        if exc.code:
+            print(json.dumps({"status": "error", "error": "Invalid setup arguments. See dct setup --help."}))
+        raise
+
+
 def main():
-    # Creation-provenance context for every write this process makes
-    # (CP #1236). `dct server` re-stamps with source="mcp" in cmd_server.
     from dct.core.provenance import from_environment, set_provenance
 
-    set_provenance(from_environment("cli"))
+    actor = from_environment("cli")
+    set_provenance(actor)
 
     parser = build_parser()
-    args = parser.parse_args()
+    args = _parse_args(parser)
 
     if not args.command:
         parser.print_help()
@@ -5099,6 +5272,7 @@ def main():
     if args.command == "init":
         _require_init_terminal()
     _maybe_nudge(args)
+    ask_after_success = _migration_prompt_candidate(args)
 
     if args.command == "project":
         handler = PROJECT_COMMAND_MAP.get(args.project_command)
@@ -5190,6 +5364,40 @@ def main():
             handler(args)
         else:
             parser.print_help()
+
+    if _counts_as_cli_activity(args):
+        from dct.install_stats import activity
+        from dct.integrations.install_measurement import client_name
+        activity(client_name(actor.actor_client) or "cli")
+    if ask_after_success:
+        from dct.integrations.stats_consent import configure
+
+        configure(None, None, (), passive=True)
+
+
+def _migration_prompt_candidate(args):
+    if not _counts_as_cli_activity(args) or any(getattr(args, flag, False) for flag in (
+        "json", "quiet", "output", "check_runtime",
+    )):
+        return False
+    if getattr(args, "prompt_file", None) == "-" or getattr(args, "clog_command", None) == "count":
+        return False
+    if args.command in {"triage", "plan", "release"} or getattr(args, "clog_command", None) in {"export", "candidates"}:
+        return False
+    from dct.integrations.stats_consent import human_terminal, migration_available
+
+    return human_terminal() and migration_available()
+
+
+def _counts_as_cli_activity(args):
+    if args.command in {"add", "list", "show", "update", "resolve", "note", "delete", "pickup"}:
+        return True
+    subcommand = getattr(args, f"{args.command}_command", None)
+    if args.command == "cp":
+        subcommand = args.checkpoint_command
+    if not subcommand or (args.command == "project" and subcommand in {"detect", "manages-changelog"}):
+        return False
+    return args.command in {"project", "plan", "clog", "release", "checkpoint", "cp", "sprint", "tags", "triage", "handoff"}
 
 
 if __name__ == "__main__":

@@ -20,10 +20,66 @@ Use the available deferred-tool discovery mechanism. Do not require Claude ToolS
 Load `list_projects`, `count_unreleased_changelog`, `list_changelog` and `update_changelog` before preflight when deferred.
 
 The trailer format and the range / proof rules are implemented ONCE by the
-release workflow (`dct clog candidates --json`, `dct release plan --json`;
-schemas in `docs/release-workflow.md`) and described in
-`docs/assistant-fallbacks.md` ("Changelog proof: trailers and range") — on
-divergence the code and that doc win.
+release workflow (`dct clog candidates --json`, `dct release plan --json`);
+see "Changelog proof" below. On divergence the code wins.
+
+## Changelog proof: trailers and range (shared by `$commit` and `$release`)
+
+A changelog entry is **proven** for a release when a commit in the release
+range names its id in a `Changelog:` trailer. `$commit` writes the trailers,
+the release workflow reads them. The rules are implemented ONCE in code —
+`dct/workflows/release/proof.py` (trailers, reverts, squash signals) and
+`dct/workflows/release/plan.py` (range, provenance, candidates) — and
+computed read-only by two commands whose JSON schemas, range rule, revert
+rule, squash heuristic and its limits and provenance are documented in the
+DCT repository
+(https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md):
+
+- `dct release plan [-P slug] [--version V | --patch|--minor|--major]
+  [--entries <ids> | --no-entries] --json` — the release plan of the
+  current checkout; on the CLI path its `snapshot` / `snapshot_digest` is
+  what the owner approves — `$release` reads it for routing and
+  approves the preview's screen instead. No side effects.
+- `dct clog candidates [-P slug] --json` — `$commit`'s candidates:
+  `confirmed` vs `uncertain`, minus the ids the range already proves, plus
+  the staged file list.
+
+The essentials an assistant must know to write and read proof (the code is
+authoritative):
+
+- **Trailer format** (written by `$commit`): one line `Changelog: <id>, <id>`
+  — ids ascending, comma + space — in the final trailer block, before
+  `Co-Authored-By:`. Release commits (`release: vX.Y.Z`) carry none.
+- **What counts** (per commit of the range): git's trailer parser
+  (`%(trailers:key=Changelog,valueonly,separator=%x2C)`) plus every body line
+  matching `^Changelog: [0-9]+(, [0-9]+)*$` in column 0. The strict format is
+  RESERVED: a column-0 line in an example counts too, so quote or
+  indent examples; quoted, bulleted and indented lines never count.
+- **Range**: from the nearest release tag that is an ancestor of the
+  candidate; the plan flags `confirm_required` when that is not the tag of
+  `current_version` (show it, the owner confirms) and `approximate` when no
+  ancestor tag exists (warn).
+- **Reverts**: `$commit` writes reverts with git's standard message
+  (`Revert "<subject>"` + `This reverts commit <sha>.`) — that is what the
+  workflow detects; the reverted commit's ids lose their proof.
+- **Squash merges lose trailers**: a title-only squash drops the bodies, a
+  local `git merge --squash` indents them. The plan proposes ONE collective
+  attestation per source branch (`attestation_groups`) — a proposal the
+  owner confirms, never an automatic assignment. Recommended merge modes:
+  https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md#merge-policy
+- **Uncertain entries** (`branch_source='server'` — the MCP server's own
+  checkout — or no provenance) and every entry on a **detached HEAD** are
+  never attached as found: match them against the staged diff, ask, and
+  confirm them with `update_changelog(entry_id, branch=<current>,
+  worktree=<toplevel>)` (detached: `worktree` only) first. Never fall into an
+  unfiltered list of every branch. The commit hook's count is only a gate
+  (are there entries at all?), never proof that an entry belongs to the
+  commit — the trailer set is always chosen from the final staged diff.
+- **Attestation** — the only way to add proof after the fact — is the empty
+  commit `chore: attest changelog entries` created by `dct release attest
+  --entries <ids> --confirm` once the owner confirms the changes are in the
+  candidate (in `$release`: the owner's "Release with all N" or "Change
+  something" answer, and `apply --consent` makes the same commit).
 
 ## Workflow
 
@@ -140,8 +196,7 @@ screen lists it. The files staged here are shown on the Step 6 screen, where
 
 The trailer is the proof the release workflow reads later: an entry no
 commit names is released only after an explicit attestation. The rules are
-computed by the workflow, not by this skill (`dct/workflows/release/`,
-schema `docs/release-workflow.md`):
+computed by the workflow, not by this skill (see "Changelog proof" above):
 
 1. **Candidates** — Step 4 is done, the index is final. Run
    `dct clog candidates --json` in the current checkout. It returns
@@ -160,10 +215,9 @@ schema `docs/release-workflow.md`):
    HEAD no row is confirmed: this checkout's candidates remain uncertain.
    Client rows from another branch remain `other_branch`, never a confirmed
    list of every branch. Exclude `already_proven` ids under the same release
-   range, trailer, revert and squash rules of "Changelog proof: trailers and
-   range" (Tool discovery); disclose an
-   approximate or unverifiable range, never treat the raw list as proof.
-   Then apply Steps 2–5 below: compare the complete staged diff and obtain
+   range, trailer, revert and squash rules of "Changelog proof" above;
+   disclose an approximate or unverifiable range, never treat the raw list
+   as proof. Then apply items 2–5 below: compare the complete staged diff and obtain
    consent before confirming an uncertain row against the actual checkout.
 2. **Match against the complete `git diff --cached`** (and `staged_files`):
    keep the `confirmed` candidates whose entry text / `source_file` describe
@@ -196,7 +250,7 @@ schema `docs/release-workflow.md`):
 
 The screen — the staged files, the full message and the entries the trailer
 marks as done — travels inside the dialog, as the preview of the "Commit"
-option (Rules: "The screen travels inside the dialog"):
+option (Rules: readable decision material):
 
 ```
 Commit on feat/x — 2 files
@@ -224,7 +278,7 @@ dialog. NEVER commit without the owner's "Commit" on this screen.
   new `git diff --cached`, then ask the dialog again with the new screen.
 - **"Stop"** → nothing is committed; the index stays as it is.
 
-**Trailers** follow the project's stored preferences from the Step 1
+**Trailers** follow the project's stored preferences from the project's
 `list_projects` row, applied without a question:
 
 - `commit_co_authored_by` true → a `Co-Authored-By:` trailer (the actual host-supplied identity); false → none.
@@ -232,7 +286,7 @@ dialog. NEVER commit without the owner's "Commit" on this screen.
   session (only its real host-supplied link); false → none. A session
   link is written only on a stored true (yes).
 - null = not answered yet (never a "no"): ask ONCE — one decision interaction
-  before the screen, both preferences in it — store the answers with
+  before the commit screen, both preferences in it — store the answers with
   `dct project trailers <slug> --co-authored-by on|off --session-link on|off`
   and apply them; the question never comes again for that project.
 
@@ -311,7 +365,7 @@ Report: `✓ Committed abc1234 — feat(core): add checkpoint CRUD (v0.1.0) · C
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
+**Readable decision material.** Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
 - NEVER commit without the owner's "Commit" on the Step 6 screen (files,
   message, entries); "Stop" commits nothing.
 - NEVER select the `Changelog:` trailer before the staging is final, and NEVER

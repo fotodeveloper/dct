@@ -18,7 +18,8 @@ Two tiers, because the two surfaces move at different speeds:
   requires it and accepts anything within TOLERANCE of the true count.
 
 The site lives in a separate, remote-less repo, so CI can only police README.
-Pass --site <dc-tools checkout> at release time to cover the published pages:
+Pass --site <dc-tools checkout> at release time, after the version sync, to
+cover the published pages and the version labels in docs/integrations.md:
 
     python scripts/check_numbers.py --site ~/dev/dc-tools
 
@@ -68,13 +69,28 @@ SITE_PATTERNS = {
     + [
         (r'"softwareVersion": "([\d.]+)"', "version", False),
         (r">v([\d.]+) · available", "version", False),
+        (r"DCT v([\d.]+) client capabilities", "version", False),
+        (r"· v([\d.]+)</th>", "version", False),
         (r"~(\d+) tests", "tests", True),
     ],
     "public/llms.txt": SITE_COUNTS + [(r"dct v([\d.]+) —", "version", False)],
     "public/llms-full.txt": SITE_COUNTS
     + [
         (r"\(v([\d.]+), available\)", "version", False),
+        (r"· v([\d.]+) \|", "version", False),
         (r"~(\d+) tests", "tests", True),
+    ],
+}
+
+# In-repo docs that name the version they currently describe. Checked only in
+# a release run (--site): the docs announce a release before the version sync,
+# so CI would fail on them until pyproject catches up. Each pattern is anchored
+# to its sentence because the same page also quotes versions that must not move:
+# minimum requirements (`>=1.9.0`) and history ("Since 1.6.0", "In 1.9.0").
+DOC_PATTERNS = {
+    "docs/integrations.md": [
+        (r"For DCT (\d+(?:\.\d+)*), start with", "version", False),
+        (r"This table describes DCT (\d+(?:\.\d+)*)", "version", False),
     ],
 }
 
@@ -220,7 +236,8 @@ def main() -> int:
     parser.add_argument(
         "--site",
         type=Path,
-        help="dc-tools checkout; without it only README.md is checked",
+        help="dc-tools checkout; also covers the version labels in docs/. "
+        "Without it only README.md is checked",
     )
     parser.add_argument(
         "--fix",
@@ -236,6 +253,7 @@ def main() -> int:
         (REPO / "README.md", README_PATTERNS),
     ]
     if args.site:
+        targets += [(REPO / rel, pats) for rel, pats in DOC_PATTERNS.items()]
         targets += [(args.site / rel, pats) for rel, pats in SITE_PATTERNS.items()]
 
     if args.fix:

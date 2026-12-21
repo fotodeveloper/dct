@@ -6,8 +6,9 @@ markers: re-runs refresh it, your own content outside the markers is never
 touched. To add it by hand, paste only the block below the separator.
 
 The block is a pointer, not the guide. The full reference ships as
-`dct/assets/dct-reference.md`, which `dct init` installs as
-the canonical platform config directory; the assistant reads it on demand. Do not paste
+`dct/assets/dct-reference.md`, which the installer places as
+`dct-reference.md` in the platform config directory (normally
+`~/.config/dctools/`); the assistant reads it on demand. Do not paste
 the reference into `CLAUDE.md`, and do not turn the path below into an import:
 a rules file is loaded in every session.
 

@@ -1,4 +1,4 @@
-"""MCP server for dct (SDK 2.0 MCPServer) — exposes tracking operations as MCP tools.
+"""MCP server for dct (SDK 2.x MCPServer) — exposes tracking operations as MCP tools.
 
 Response format conventions:
 - list_* tools return {"cols": [...], "rows": [[...]]} — a compact table.
@@ -8,6 +8,8 @@ Response format conventions:
 - get_* tools return the full semantic dict for a single record.
 - format="markdown" (opt-in) returns a human-readable table (lossy).
 - format="dict" (opt-in) returns a list of full-key dicts.
+- The tabular triage reads (list_findings, finding_history, reviewer_precision)
+  have no `format` parameter: {cols, rows} only.
 
 Every tool returns JSON-native (dict / list / str). No double-encoded JSON.
 """
@@ -26,9 +28,15 @@ from dct.core.engine import bootstrap_engine, readonly_engine
 # ceiling everywhere — 200 chars INCLUDING the trailing ellipsis. CLEAR is the
 # one free-text clear sentinel ('__clear__', K-48).
 from dct.core.text import CLEAR, preview
+from dct.integrations.install_measurement import installation_middleware
+from dct.integrations.stats_consent import migration_notice_middleware
 
 _INSTRUCTIONS = (
         "Deterministic Context Tracker — cross-project work tracking.\n\n"
+        'For a yes/no question about any items in this project, use one call to '
+        'get_context_snapshot(include="recent_changes", since="all"). Check '
+        'recent_changes.items_changed.rows for existence across all statuses. '
+        'Do not count this capped sample or enumerate projects. Ask for the project on resolution failure.\n\n'
         "RESOURCES (all soft-delete ledgers, never hard-deleted):\n"
         "- items: features/todos/issues/ideas/improvements (open/in_progress/resolved/wont_fix)\n"
         "- checkpoints: acceptance criteria on items (pending/done/rejected)\n"
@@ -47,7 +55,8 @@ _INSTRUCTIONS = (
         "  item_short_title, created_at, released_at, worktree, entry;\n"
         "  checkpoint: id, status, sort_order, text; handoff: id, scope, created_by,\n"
         "  created_at, consumed_at, prompt (200-char preview). format='markdown' (lossy)\n"
-        "  or 'dict' (full-key dicts) opt in.\n\n"
+        "  or 'dict' (full-key dicts) opt in. The tabular triage reads (list_findings,\n"
+        "  finding_history, reviewer_precision) have no `format`: {cols, rows} only.\n\n"
         "PROJECT RESOLUTION (any `project` param): '<slug>' = that project; '' = CWD\n"
         "auto-detect; '' with an unregistered CWD = list_* tools (list_items,\n"
         "list_handoffs) span ALL projects, while project-required tools — every write\n"
@@ -102,8 +111,9 @@ _INSTRUCTIONS = (
         "  PUBLISHED page's export, never a fresh one); the published page's link →\n"
         "  update_triage.\n\n"
         "TOOL-CALL HYGIENE: pass every argument as its own top-level parameter — never\n"
-        "nest one prose field in another. Free-text tools reject literal tool-call markup;\n"
-        "a rejection means re-send with the fields split out."
+        "nest one prose field in another. Many write tools, not all, refuse literal\n"
+        "tool-call markup in their main text fields; a refusal means re-send with the\n"
+        "fields split out."
 )
 
 # Passive update notice (#356): append a one-line "newer release available" hint
@@ -117,7 +127,8 @@ with contextlib.suppress(Exception):
     if _update_notice:
         _INSTRUCTIONS += f"\n\nUPDATE: {_update_notice}"
 
-mcp = MCPServer("dct", instructions=_INSTRUCTIONS)
+mcp = MCPServer("dct", instructions=_INSTRUCTIONS,
+                middleware=[migration_notice_middleware, installation_middleware()])
 
 # ── Frugal MCP deferral exemption (#241) ──────────────────────────────────────
 # Claude Code defers ALL MCP tools by default (ENABLE_TOOL_SEARCH unset), so even
@@ -342,11 +353,20 @@ def _to_markdown(rows: list[dict], cols: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _format_list(rows: list[dict], cols: list[str], format: str):
+def _format_list(rows: list[dict], cols: list[str], format: str, *,
+                 native_timestamps: bool = False):
+    """Render rows as `format`: "markdown", "dict", anything else = {cols, rows}.
+
+    native_timestamps leaves datetimes in {cols, rows} to the SDK's JSON
+    encoder, as format="dict" does. The sprint and decision lists have always
+    answered that way; isoformat() would respell an aware UTC value.
+    """
     if format == "markdown":
         return _to_markdown(rows, cols)
     if format == "dict":
         return rows
+    if native_timestamps:
+        return {"cols": cols, "rows": [[r[c] for c in cols] for r in rows]}
     return _to_cols_rows(rows, cols)
 
 
@@ -396,8 +416,7 @@ def _parse_bool_tri(val: str) -> bool | None:
 def list_projects(format: str = "structured"):
     """List all registered projects. No filtering; no CWD auto-detection —
     this is a discovery tool, not a scope-narrowing one. Use
-    `get_project_by_path` (via CLI) or CWD prefix matching if you need the
-    current project's slug.
+    `dct project detect` for the current project's slug.
 
     Args:
         format: "structured" (default, {cols,rows}) | "markdown" | "dict".
@@ -973,9 +992,11 @@ def add_checkpoint(item_id: int, text: str, kind: str = "task") -> dict:
     Returns: slim ack {id, item_id, item_title, kind, status, sort_order} —
         `item_title` is the parent item's title. NOT the checkpoint text echo.
         {"error": "..."} on empty text, an empty or whitespace-only kind, a
-        kind longer than 32 chars (refused, never truncated), or an unknown
-        item_id.
+        kind longer than 32 chars (refused, never truncated), tool-call markup
+        in text / kind, or an unknown item_id.
     """
+    if (err := _reject_toolcall_markup(text=text, kind=kind)):
+        return err
     from dct.core.checkpoints import add_checkpoint as _add
     try:
         engine = _get_engine()
@@ -1995,16 +2016,18 @@ def set_sprint(project: str = "", item_ids: str = "") -> dict:
 
 @mcp.tool(structured_output=False)
 def clear_sprint(project: str = "") -> dict:
-    """Unflag every item from the project's current sprint (fresh planning).
+    """Take the open items out of the project's current sprint (fresh planning).
 
-    Soft-removes every member of the active sprint; the sprint row itself stays
-    active and empty. No-op (cleared=0) when the project has no current sprint.
+    Soft-removes the OPEN members of the current sprint (terminal members stay
+    as its history); the sprint stays active. No-op (cleared=0) when the
+    project has no current sprint.
 
     Args:
         project: Slug. Empty = auto-detect from CWD (NOT all-projects).
 
     Returns: {"project": "<slug>", "cleared": <int>} — count of memberships
-        soft-removed. Error: {"error": "..."} on project resolution failure.
+        soft-removed. {"error": "..."} on project resolution failure or when
+        several sprints are active.
     """
     from dct.core.sprint import clear_sprint as _clear
     try:
@@ -2092,9 +2115,13 @@ def create_handoff(
     Returns: slim ack {id, project, scope, created_at} — `project` is the
         resolved slug, `scope` may be null. NO prompt/context_summary echo.
         Error cases: {"error": "..."} when prompt is empty, created_by is empty,
-        created_by/scope exceeds its limit, or project slug does not resolve.
+        created_by/scope exceeds its limit, prompt / created_by / scope /
+        context_summary carries tool-call markup, or project slug does not
+        resolve.
     """
-    if (err := _reject_toolcall_markup(prompt=prompt, context_summary=context_summary)):
+    if (err := _reject_toolcall_markup(
+        prompt=prompt, created_by=created_by, scope=scope, context_summary=context_summary,
+    )):
         return err
     from dct.core.handoff import create_handoff as _create
 
@@ -2286,11 +2313,13 @@ def get_context_snapshot(
     transaction, so every section describes the same instant. review_sprint
     remains the narrower legacy dashboard.
 
-    Structured data only; interpretation lives in the calling skill. This read
-    and its CWD lookup use a read-only engine: no database/directory creation,
-    DDL or journal-mode change. Missing/old schema refuses naming `dct db upgrade`;
-    explicit consent precedes that separate migration. SQLite WAL readers may
-    create WAL/SHM sidecars. This annotation makes no host-approval guarantee.
+    Structured data only; interpretation lives in the calling skill. This read,
+    its CWD lookup included, never creates or changes the DCT database, its
+    directory, schema or journal mode. With statistics enabled, a successful
+    call may update the separate local statistics store. Missing/old schema
+    refuses naming `dct db upgrade`; explicit consent precedes that separate
+    migration. SQLite WAL readers may create WAL/SHM sidecars. This annotation
+    makes no host-approval guarantee.
 
     Args:
         project: Slug. Empty = auto-detect from CWD. Requires a resolvable
@@ -2584,9 +2613,12 @@ def create_plan(
 
     Returns: slim ack {id, ulid, slug, kind, status, title} — scalar headers
         (status defaults to 'active'). NOT the full plan row. {"error": "..."}
-        on invalid kind, empty slug/title, duplicate slug in the project, or an
-        unresolvable project (bad slug / unregistered CWD).
+        on invalid kind, empty slug/title, duplicate slug in the project,
+        tool-call markup in slug / title / source_file, or an unresolvable
+        project (bad slug / unregistered CWD).
     """
+    if (err := _reject_toolcall_markup(slug=slug, title=title, source_file=source_file)):
+        return err
     from dct.core.plans.crud import create_plan as _create
     try:
         p = _create(
@@ -2615,11 +2647,13 @@ def list_plans(
             projects when CWD is not a registered project.
         kind: plan | spec | roadmap | adr | retro | backlog (empty = all).
         status: draft | active | completed | archived (empty = all).
-        format: 'structured' (cols/rows) | 'dict' (list of full dicts).
+        format: 'structured' (default, cols/rows) | 'markdown' (table text) |
+            'dict' (list of full dicts).
 
     Returns: {cols, rows} by default — cols are id, ulid, kind, status,
     slug, title. Rows are flat plan records (no nested sections — use
-    get_plan for sections + checkpoints).
+    get_plan for sections + checkpoints). {"error": "..."} on an unknown
+    project slug.
     """
     from dct.core.plans.crud import list_plans as _list
     project_slug = _resolve_project(project, required=False)
@@ -2630,10 +2664,7 @@ def list_plans(
         )
     except Exception as e:
         return {"error": str(e)}
-    if format == "dict":
-        return rows
-    cols = ["id", "ulid", "kind", "status", "slug", "title"]
-    return {"cols": cols, "rows": [[r[c] for c in cols] for r in rows]}
+    return _format_list(rows, ["id", "ulid", "kind", "status", "slug", "title"], format)
 
 
 @mcp.tool(structured_output=False)
@@ -2759,7 +2790,7 @@ def list_plan_sections(
     parent_section_id: int = 0,
     section_type: str = "",
     format: str = "structured",
-) -> dict | list:
+) -> dict | list | str:
     """List sections in a plan, optionally filtered by parent or type.
 
     Args:
@@ -2769,7 +2800,8 @@ def list_plan_sections(
         section_type: Filter by type (empty = all). One of sprint | phase |
             task | block | milestone | decision | prose | changelog |
             adr_section | reference | generic | uncertain.
-        format: 'structured' (cols/rows) | 'dict' (list of full dicts).
+        format: 'structured' (default, cols/rows) | 'markdown' (table text) |
+            'dict' (list of full dicts).
 
     Returns: {cols, rows} by default — cols are id, ulid, depth, status,
     section_type, sort_order, heading.
@@ -2780,10 +2812,8 @@ def list_plan_sections(
         parent_section_id=parent_section_id or None,
         section_type=section_type or None,
     )
-    if format == "dict":
-        return rows
     cols = ["id", "ulid", "depth", "status", "section_type", "sort_order", "heading"]
-    return {"cols": cols, "rows": [[r[c] for c in cols] for r in rows]}
+    return _format_list(rows, cols, format)
 
 
 @mcp.tool(structured_output=False)
@@ -2987,10 +3017,12 @@ def create_sprint(
 
     Returns: slim ack {id, code, kind, status, name} — scalar headers only (the
         free-text `goal` is not echoed). {"error": "..."} on failure (empty
-        name, invalid kind/status, status='deferred', duplicate code, or an
-        unresolvable project — unknown slug, or empty project when the CWD is
-        not a registered project).
+        name, invalid kind/status, status='deferred', duplicate code, tool-call
+        markup in name / code / goal, or an unresolvable project — unknown
+        slug, or empty project when the CWD is not a registered project).
     """
+    if (err := _reject_toolcall_markup(name=name, code=code, goal=goal)):
+        return err
     from dct.core.sprints import create_sprint as _create
     try:
         s = _create(
@@ -3074,7 +3106,7 @@ def list_sprints(
     status: str = "",
     kind: str = "",
     format: str = "structured",
-) -> dict | list:
+) -> dict | list | str:
     """List a project's sprints, newest first, optionally filtered.
 
     Args:
@@ -3085,21 +3117,22 @@ def list_sprints(
             are hidden from the current-sprint views).
         kind: Filter by sprint | phase | milestone | block. Empty = any.
         format: 'structured' (default) -> {cols, rows} with cols = [id, code,
-            kind, status, started_at, ended_at, name]; 'dict' -> list of full
-            sprint dicts.
+            kind, status, started_at, ended_at, name]; 'markdown' -> table
+            text; 'dict' -> list of full sprint dicts.
 
-    Soft-deleted sprints are excluded.
+    Soft-deleted sprints are excluded. {"error": "..."} on an unknown project
+    slug.
     """
     from dct.core.sprints import list_sprints as _list
-    project_slug = _resolve_project(project, required=False)
-    rows = _list(
-        _get_engine(), project_slug=project_slug,
-        status=status or None, kind=kind or None,
-    )
-    if format == "dict":
-        return rows
+    try:
+        rows = _list(
+            _get_engine(), project_slug=_resolve_project(project, required=False),
+            status=status or None, kind=kind or None,
+        )
+    except ValueError as e:  # dct's refusals; anything else is a defect and must surface
+        return {"error": str(e)}
     cols = ["id", "code", "kind", "status", "started_at", "ended_at", "name"]
-    return {"cols": cols, "rows": [[r[c] for c in cols] for r in rows]}
+    return _format_list(rows, cols, format, native_timestamps=True)
 
 
 @mcp.tool(structured_output=False)
@@ -3133,7 +3166,7 @@ def remove_item_from_sprint(item_id: int, sprint_id: int) -> dict:
 
 
 @mcp.tool(structured_output=False)
-def list_items_in_sprint(sprint_id: int, include_removed: bool = False, format: str = "structured") -> dict | list:
+def list_items_in_sprint(sprint_id: int, include_removed: bool = False, format: str = "structured") -> dict | list | str:
     """List items linked to a sprint, newest assignment first.
 
     Args:
@@ -3142,14 +3175,13 @@ def list_items_in_sprint(sprint_id: int, include_removed: bool = False, format: 
             includes soft-removed links (the sprint's historical membership).
         format: 'structured' (default) -> {cols, rows} with cols = [id,
             item_type, priority, status, short_title, title] (short_title may
-            be null); 'dict' -> list of full item dicts.
+            be null); 'markdown' -> table text; 'dict' -> list of full item
+            dicts.
     """
     from dct.core.sprints import list_items_in_sprint as _list
     rows = _list(_get_engine(), sprint_id=sprint_id, include_removed=include_removed)
-    if format == "dict":
-        return rows
     cols = ["id", "item_type", "priority", "status", "short_title", "title"]
-    return {"cols": cols, "rows": [[r[c] for c in cols] for r in rows]}
+    return _format_list(rows, cols, format)
 
 
 @mcp.tool(structured_output=False)
@@ -3252,7 +3284,7 @@ def list_decisions(
     plan_id: int = 0,
     sprint_id: int = 0,
     format: str = "structured",
-) -> dict | list:
+) -> dict | list | str:
     """List decisions newest-first (created_at desc), optionally filtered.
 
     All filters optional — empty / 0 means "no filter":
@@ -3263,19 +3295,22 @@ def list_decisions(
         plan_id / sprint_id: keep only decisions anchored to that plan / sprint.
         format:  'structured' (default) → {"cols", "rows"} with
                  cols=[id, kind, status, ref_code, created_at, title];
+                 'markdown' → table text;
                  'dict' → list of full-key decision dicts.
+
+    {"error": "..."} on an unknown project slug.
     """
     from dct.core.decisions import list_decisions as _list
-    project_slug = _resolve_project(project, required=False)
-    rows = _list(
-        _get_engine(), project_slug=project_slug,
-        kind=kind or None, status=status or None,
-        plan_id=plan_id or None, sprint_id=sprint_id or None,
-    )
-    if format == "dict":
-        return rows
+    try:
+        rows = _list(
+            _get_engine(), project_slug=_resolve_project(project, required=False),
+            kind=kind or None, status=status or None,
+            plan_id=plan_id or None, sprint_id=sprint_id or None,
+        )
+    except ValueError as e:  # dct's refusals; anything else is a defect and must surface
+        return {"error": str(e)}
     cols = ["id", "kind", "status", "ref_code", "created_at", "title"]
-    return {"cols": cols, "rows": [[r[c] for c in cols] for r in rows]}
+    return _format_list(rows, cols, format, native_timestamps=True)
 
 
 @mcp.tool(structured_output=False)
@@ -3358,39 +3393,70 @@ def supersede_decision(old_decision_id: int, new_decision_id: int) -> dict:
 
 # ══ v0.2.0 — plan ingest ═════════════════════════════════════════════════════
 
+@mcp.tool(structured_output=False, annotations=ToolAnnotations(readOnlyHint=True))
+def preview_plan_file(
+    file_path: str,
+    project: str = "",
+    auto_resolve_uncertain: bool | None = None,
+) -> dict:
+    """Preview a plan import on the server without writing anchors, data or invoking a provider.
+
+    Args:
+        file_path: Absolute or CWD-relative markdown path resolved on the server.
+        project: Project slug. Empty = auto-detect from CWD.
+        auto_resolve_uncertain: Omitted = `[plans].auto_resolve_uncertain`.
+            True previews configured enrichment; False skips optional
+            enrichment. Manual decisions stay protected.
+
+    Returns: dict with preview_digest, resolved file_path, project and plan identity,
+        kind, first-import flag, provider, anchor changes, plan_anchor_insert_line
+        (1-based, null if present), sections and checkpoints
+        with actions, retained row IDs and warnings. New parents use line references.
+        {"error": ...} on inaccessible file, database, project or invalid input.
+    """
+    from dct.core.plans.ingest import preview_file
+
+    try:
+        reader = _get_readonly_engine()
+        slug = _resolve_project(project, engine=reader)
+        return preview_file(reader, file_path, slug, auto_resolve_uncertain)
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
 @mcp.tool(structured_output=False)
 def ingest_plan_file(
     file_path: str,
     project: str = "",
-    auto_resolve_uncertain: bool = True,
+    auto_resolve_uncertain: bool | None = None,
+    preview_digest: str | None = None,
 ) -> dict:
-    """Ingest a markdown plan/spec/roadmap/ADR file into dct.
+    """Import an approved markdown file, writing missing anchors before the database upsert.
 
-    Runs the full pipeline: parse → ensure ULIDs → atomic write-back → DB
-    upsert. On first import reads `[x]` as `status='done'` (historical
-    truth, one-time). Subsequent re-ingests ignore MD checkbox state.
+    First import honors checked boxes. Subsequent scans preserve stored checkpoint state.
 
     Args:
         file_path: Absolute or CWD-relative path to the file.
         project: Project slug. Empty = auto-detect from CWD.
-        auto_resolve_uncertain: When True, uncertain sections go through
-            configured rules/command classification. Disabled/missing/failed
-            commands stay uncertain. False skips optional enrichment, never
-            enables a provider or overrides a manual decision.
+        auto_resolve_uncertain: Omitted = `[plans].auto_resolve_uncertain`.
+            True uses configured rules or command classification. False skips
+            optional enrichment. Manual types persist.
+        preview_digest: Digest returned by preview_plan_file for the approved inputs.
+            Omit for legacy unguarded imports. Stale digests refuse before anchor writes.
 
     Returns: IngestReport dict {plan_id, plan_ulid, is_first_import,
         source_hash, sections_created, sections_updated, checkpoints_created,
         uncertain_resolved, uncertain_remaining, ulids_injected, warnings}.
+        {"error": ...} on stale approval, invalid input or import failure.
     """
-    from dct.core.plans.ingest import ingest_file as _ingest
+    from dct.core.plans.ingest import ingest_file
+
     try:
-        return _ingest(
-            _get_engine(), file_path,
-            project_slug=_resolve_project(project),
-            auto_resolve_uncertain=auto_resolve_uncertain,
-        )
-    except Exception as e:
-        return {"error": str(e)}
+        engine = _get_engine()
+        return ingest_file(engine, file_path, _resolve_project(project, engine=engine),
+                           auto_resolve_uncertain, preview_digest=preview_digest)
+    except Exception as exc:
+        return {"error": str(exc)}
 
 
 # ── Triage findings ledger (#909) ─────────────────────────────────────────────
@@ -3725,8 +3791,9 @@ def suggest_findings(
     note on a current row that is not stale → unchanged (an idempotent
     retry); the same position on a row a verification made stale → a new
     revision confirming it; a different dec / opt → a new revision, `reason`
-    required in the entry (also on the coordinator's first revision); only
-    the note differs → a new revision. The owner's decision is never
+    required. Compare the coordinator's first proposal with the card's
+    baseline. A note-only edit creates a revision without a change of
+    position. The owner's decision is never
     touched. One transaction under the cycle lock.
 
     Args:
@@ -3735,10 +3802,11 @@ def suggest_findings(
         suggestions: Non-empty JSON object keyed by "K-<n>" (or seq), each
             {dec, opt, note, reason} and no other key — dec (required) fix |
             verify | backlog | reject | note | discuss; opt an option key of
-            that finding ("" / omitted = none); note the proposed comment;
-            reason why the position changed (required when dec / opt differ
-            from the participant's current row, and on the coordinator's
-            first row; a blank or whitespace-only reason is none). Example:
+            that finding ("" / omitted = none). Put the card-specific
+            argument in note. Include a nonblank reason only when dec or
+            opt changes from the previous position (the baseline for the
+            first coordinator proposal). Omit reason for a first counter
+            proposal, confirmation or note-only edit. Example:
             {"K-1": {"dec": "fix", "opt": "a"},
             "K-2": {"dec": "backlog", "reason": "the verification lowered E"}}
         cycle_id: The cycle's global id (from open_triage); 0 = not given.
@@ -3757,7 +3825,7 @@ def suggest_findings(
         {"error": "..."} — nothing written — on an unknown key (in an entry
         or a K-n with no live finding), a K-n addressed twice, an invalid
         dec, an opt that is not an option of that finding, a changed
-        position (or the coordinator's first row) without a reason, an
+        position (including a departure from the baseline) without a reason, an
         empty / over-long `by`, an unknown role, role 'coordinator' under
         another label, a new counter under the coordinator's label, a
         withdrawn label, tool-call markup, or a missing / closed / other
@@ -4238,7 +4306,7 @@ def accept_suggestions(
 ) -> dict:
     """The OWNER accepts the AGREED positions of a triage cycle as final decisions — atomically.
 
-    Call ONLY when the owner said so ("przyjmij propozycje jako ostateczne").
+    Call ONLY when the owner explicitly asked to accept the proposals as final.
     Nothing is ever accepted automatically. It addresses exactly the live
     findings that are agreed — the cycle has at least one counter voice,
     every voice (the coordinator and each counter participant not

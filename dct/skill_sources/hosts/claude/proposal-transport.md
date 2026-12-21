@@ -1,13 +1,1 @@
-   Which transport the agent can use depends on how it runs: an agent in an
-   INTERACTIVE session with the dct MCP server (the owner's Codex session, a
-   Claude Code session) writes `suggest_findings` itself under its own label
-   — then step 2 is already done (check `export_triage`: its participant and
-   its positions are there; never write them a second time). An agent run
-   NON-INTERACTIVELY (a fresh `codex exec` session as the counter-model, a
-   background subagent) cannot call MCP tools (its approval policy refuses
-   them): give it the blind export file and the checkout, run it in the
-   background and wait for it to finish (never cut it short with a short
-   timeout), ask it to write its answers as a file holding the map above
-   (e.g. `proposals-<label>.json` in the session scratchpad), and do step 2
-   yourself with `by` = that agent's label. The ledger records the proposer
-   either way; it never records who transported the file.
+   Every agent, the counter-model and a consultant alike, reads the cards from the blind export (`cards-blind.json`), never from `cards.json` or the page's HTML. Use the actual available transport: an agent with permitted DCT MCP writes `suggest_findings` directly under its own label, then the coordinator verifies the stored positions (`export_triage`) and skips duplicate writes. An agent without permitted MCP leaves its answers as a file holding the map above, for the coordinator to record with `by` = the actual proposer. A counter-model runs in a fresh session; wait for it to finish rather than cutting it short. Background/noninteractive execution alone neither proves nor disproves MCP availability. Never require Claude login or pretend an unavailable tool was called; inspect actual authorization/capability. The ledger records the proposer rather than the file transporter.

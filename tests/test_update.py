@@ -330,9 +330,13 @@ def test_detect_pip_fallback(monkeypatch):
     assert update.detect_install_method() == "pip"
 
 
-def test_upgrade_command_shapes():
+def test_upgrade_command_shapes(tmp_path, monkeypatch):
+    """Exact pins and other uv receipts: test_update_uv_receipt.py."""
     import sys
-    assert update.upgrade_command("uv") == ["uv", "tool", "upgrade", "dctracker"]
+    (tmp_path / "uv-receipt.toml").write_text('[tool]\nrequirements = [{ name = "dctracker" }]\n')
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "prefix", str(tmp_path))
+        assert update.upgrade_command("uv") == ["uv", "tool", "upgrade", "dctracker"]
     assert update.upgrade_command("pipx") == ["pipx", "upgrade", "dctracker"]
     assert update.upgrade_command("pip") == [
         sys.executable, "-m", "pip", "install", "-U", "dctracker"

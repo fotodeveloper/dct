@@ -98,9 +98,14 @@ When adding or changing an `@mcp.tool()`:
   [docs/hooks.md](docs/hooks.md) — no prompts without a tty, consume stdin,
   degrade gracefully, meaningful exit codes, strip message content before
   flag inspection.
-- Claude skills live in `dct/skills/`; Codex workflow templates are
-  `dct/assets/codex-*.md`. Keep their frontmatter `description` trigger-rich
-  and the body imperative. See the [client capability matrix](docs/integrations.md).
+- Skills are generated. Edit the contract in `dct/skill_sources/` (`workflows/`,
+  `shared/`, `hosts/`, `manifest.toml`), run `python scripts/render_skills.py`,
+  and verify with `python scripts/render_skills.py --check`, which CI also runs.
+  Never edit `dct/skills/`, the rendered `dct/assets/codex-*` files,
+  `dct/assets/dct-reference.md` or `docs/assistant-fallbacks.md` by hand.
+  `dct/assets/codex-agents.md` is not rendered and is edited directly.
+- Keep each skill's `description` in the manifest trigger-rich and the workflow
+  body imperative. See the [client capability matrix](docs/integrations.md).
 - The native Codex bridge reuses shared hook policies. Test payload handling and
   ownership preservation independently of global client trust; use isolated
   fixtures for runtime checks.

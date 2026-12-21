@@ -3863,7 +3863,9 @@ def prepare_release(
     takes), plan_digest, contract {confirmed (the current contract or
     null), proposed (the proposal's paths), change (bool)}, sync (null
     without a script, else run_sync_script's report), checks (one
-    check_version_file result per file)}. Raises NothingToPrepare (V is
+    check_version_file result per file), entry_ids (the selection),
+    push_target (the default target shown for the approval, or null)}.
+    Raises NothingToPrepare (V is
     already recorded — `version_taken: {version, status}` —, or lower than
     the current version — `version_lower: {version, current}`), SyncFailed (the
     script failed / timed out — exit code = the script's, 124 on timeout)
@@ -4874,9 +4876,10 @@ def apply_release(
     candidate, version and plan, with the script and the baseline unchanged
     (_check_approved_proposal); the stamp consumes it in its transaction
     (the record's proposal and consent {version, entry_ids, candidate_sha,
-    proposal_sha256, render, push_target: null}, the learned version-file
-    contract, the untracked baseline). After the stamp the script never
-    runs: the approved blobs are written, content-verified (K-75 / K-77).
+    proposal_sha256, render, push_target (null = a local release),
+    executor}, the learned version-file contract, the untracked baseline).
+    After the stamp the script never runs: the approved blobs are written,
+    content-verified (K-75 / K-77).
 
     `entry_ids` (owner-chosen ids, each proven by the plan or already
     carrying V) or `no_entries=True` (version-only) — one is required unless

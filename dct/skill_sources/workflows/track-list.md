@@ -4,6 +4,20 @@ Default: open items in the current project (auto-detected from CWD), grouped
 by priority (P1 → P2 → P3 → future), compact `{cols, rows}` format. Resolved
 items are hidden unless explicitly requested.
 
+## Quick check for any items
+
+For a simple yes/no question about whether this project has any items, in any
+language, call `get_context_snapshot(include="recent_changes", since="all")`
+once. Use the current directory or pass an explicitly requested project slug.
+Read `recent_changes.items_changed.rows` for existence across all statuses,
+including closed items. If the project cannot be resolved, ask which project
+to use. Never fall back to a cross-project search. Answer in the user's
+language, name the returned project and stop. Skip project enumeration and
+separate status queries. The 20-row sample gives no reliable total.
+For outstanding work only, use `get_context_snapshot(include="none")` and
+`summary.total_open_in_project` (open plus in progress). For lists, IDs,
+filters or explicit cross-project questions, use the workflow below.
+
 ## Optional execution delegation
 
 {{host.delegation}}
@@ -21,6 +35,8 @@ Extract from the request:
 - **priority**: `P1`/`P2`/`P3`/`future`, or empty
 - **component**: match exact component name
 - **in_current_sprint**: `"true"` (only sprint), `"false"` (exclude sprint), or empty
+- **gate**: `"any"` or a gate kind ("waiting for approval" → `approval`, "needs dogfood" → `dogfood`) → items with a pending matching gate, in a sprint or not. An item already in progress can be the one waiting: unless the user named a status, pass `status=""` and show the `open` and `in_progress` rows
+- **tag**: one tag name
 - **search**: free-text, searched in `title` + `description` (server-side — a brief row may match on a description it does not show)
 - **limit**: default 50
 
@@ -30,7 +46,7 @@ ID normalization (from `#42`, `42`, `ITEM-42`, `item-42`, `ITEM_42`, `item_42`, 
 
 An empty `project` means CWD auto-detection; from a registered checkout it is NOT cross-project. For an explicit cross-project request, call `list_projects()` and `list_items(project=<each slug>, ...)`, retaining project attribution while merging. A missing project on an ordinary request requires a choice, not silent cross-project fallback. Respect each list limit and disclose when the result is capped; do not claim a capped row count is the total.
 
-Call `mcp__dct__list_items(project, status, item_type, priority, component, in_current_sprint, search, tag, limit, format="structured")`. `view` defaults to `"brief"` (no `description`); pass `view="full"` only when the task genuinely needs descriptions.
+Call `mcp__dct__list_items(project, status, item_type, priority, component, in_current_sprint, search, tag, gate, limit, format="structured")`. `view` defaults to `"brief"` (no `description`); pass `view="full"` only when the task genuinely needs descriptions.
 
 `tag` narrows to items carrying that tag (server-side; the dictionary is global, the listing stays project-scoped). An unknown tag returns `{"error": ...}` naming the closest known tags (up to 3, plus a count of the rest and a pointer to `list_tags`) — surface it, do not silently fall back to an unfiltered list.
 
@@ -105,6 +121,7 @@ Showing 13 open items in dct. Use {{host.skill-prefix}}track-list --include-reso
 - `{{host.skill-prefix}}track-list P1` — P1-only filter
 - `{{host.skill-prefix}}track-list parser` — search "parser" in title/description
 - `{{host.skill-prefix}}track-list --sprint` — only `in_current_sprint=true`
+- `{{host.skill-prefix}}track-list --gates` — items waiting on a gate (`gate="any"`, open and in progress)
 - `{{host.skill-prefix}}track-list --hotspots` — force hotspot section
 - `{{host.skill-prefix}}track-list --include-resolved` — include resolved + wont_fix
 

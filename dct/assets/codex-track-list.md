@@ -10,6 +10,20 @@ Default: open items in the current project (auto-detected from CWD), grouped
 by priority (P1 → P2 → P3 → future), compact `{cols, rows}` format. Resolved
 items are hidden unless explicitly requested.
 
+## Quick check for any items
+
+For a simple yes/no question about whether this project has any items, in any
+language, call `get_context_snapshot(include="recent_changes", since="all")`
+once. Use the current directory or pass an explicitly requested project slug.
+Read `recent_changes.items_changed.rows` for existence across all statuses,
+including closed items. If the project cannot be resolved, ask which project
+to use. Never fall back to a cross-project search. Answer in the user's
+language, name the returned project and stop. Skip project enumeration and
+separate status queries. The 20-row sample gives no reliable total.
+For outstanding work only, use `get_context_snapshot(include="none")` and
+`summary.total_open_in_project` (open plus in progress). For lists, IDs,
+filters or explicit cross-project questions, use the workflow below.
+
 ## Optional execution delegation
 
 Use an available collaboration tool only when delegation is authorized; otherwise execute directly. Never require a Claude Agent tool or create a user-owned chat as an internal subtask.
@@ -27,6 +41,8 @@ Extract from the request:
 - **priority**: `P1`/`P2`/`P3`/`future`, or empty
 - **component**: match exact component name
 - **in_current_sprint**: `"true"` (only sprint), `"false"` (exclude sprint), or empty
+- **gate**: `"any"` or a gate kind ("waiting for approval" → `approval`, "needs dogfood" → `dogfood`) → items with a pending matching gate, in a sprint or not. An item already in progress can be the one waiting: unless the user named a status, pass `status=""` and show the `open` and `in_progress` rows
+- **tag**: one tag name
 - **search**: free-text, searched in `title` + `description` (server-side — a brief row may match on a description it does not show)
 - **limit**: default 50
 
@@ -36,7 +52,7 @@ ID normalization (from `#42`, `42`, `ITEM-42`, `item-42`, `ITEM_42`, `item_42`, 
 
 An empty `project` means CWD auto-detection; from a registered checkout it is NOT cross-project. For an explicit cross-project request, call `list_projects()` and `list_items(project=<each slug>, ...)`, retaining project attribution while merging. A missing project on an ordinary request requires a choice, not silent cross-project fallback. Respect each list limit and disclose when the result is capped; do not claim a capped row count is the total.
 
-Call `mcp__dct__list_items(project, status, item_type, priority, component, in_current_sprint, search, tag, limit, format="structured")`. `view` defaults to `"brief"` (no `description`); pass `view="full"` only when the task genuinely needs descriptions.
+Call `mcp__dct__list_items(project, status, item_type, priority, component, in_current_sprint, search, tag, gate, limit, format="structured")`. `view` defaults to `"brief"` (no `description`); pass `view="full"` only when the task genuinely needs descriptions.
 
 `tag` narrows to items carrying that tag (server-side; the dictionary is global, the listing stays project-scoped). An unknown tag returns `{"error": ...}` naming the closest known tags (up to 3, plus a count of the rest and a pointer to `list_tags`) — surface it, do not silently fall back to an unfiltered list.
 
@@ -111,6 +127,7 @@ Showing 13 open items in dct. Use $track-list --include-resolved to show closed.
 - `$track-list P1` — P1-only filter
 - `$track-list parser` — search "parser" in title/description
 - `$track-list --sprint` — only `in_current_sprint=true`
+- `$track-list --gates` — items waiting on a gate (`gate="any"`, open and in progress)
 - `$track-list --hotspots` — force hotspot section
 - `$track-list --include-resolved` — include resolved + wont_fix
 
@@ -129,7 +146,7 @@ Showing 13 open items in dct. Use $track-list --include-resolved to show closed.
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
+**Readable decision material.** Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.

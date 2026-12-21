@@ -22,11 +22,14 @@ If NOT complete:
   "Not now" stop with the line "Bootstrap: incomplete — `dct integrate
   repair claude` completes it".
 - otherwise: no question. The final text says that dct is not set up for
-  Claude Code here: if dct was never set up on this machine, run `dct init`
-  in your own terminal (it asks for the database and installs the
-  integration); if it was (its config and database exist), `dct integrate
-  repair claude` restores the Claude integration without touching them.
-  Then `{{host.skill-prefix}}dct-init` again. Stop.
+  Claude Code here and names the way on. If DCT was never set up on this
+  machine, run `dct setup` in the project directory (in a terminal, or ask
+  the assistant to run it and answer its questions in the conversation); it
+  configures the database and the selected clients. The legacy `dct init`
+  still installs Claude Code only. If DCT was set up before (its config and
+  database exist), `dct integrate repair claude` restores the Claude
+  integration without touching them. Then `{{host.skill-prefix}}dct-init`
+  again. Stop.
 
 If complete: run the reference check, then continue to Step 2.
 

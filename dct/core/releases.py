@@ -1157,9 +1157,8 @@ def _load_json(text: str | None):
 
 def record_to_dict(row) -> dict:
     """The public record shape (RECORD_FIELDS); `entry_ids` decoded to
-    list[int], the JSON fields (`manifest`, `proof`, `consent`, `proposal`,
-    `render`) decoded (None when not recorded; proof keys are entry ids as
-    strings, as in JSON)."""
+    list[int], the JSON fields (_JSON_FIELDS) decoded (None when not
+    recorded; proof keys are entry ids as strings, as in JSON)."""
     data = dict(row._mapping)
     record = {field: data.get(field) for field in RECORD_FIELDS}
     record["entry_ids"] = json.loads(data["entry_ids"])
