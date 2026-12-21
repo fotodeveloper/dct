@@ -1,4 +1,4 @@
-"""Column-length guard shared by every core writer (#792).
+"""Column-length guard shared by the core writers (#792).
 
 Policy: a value longer than its VARCHAR(N) column is REFUSED with a readable
 ValueError, never truncated. PostgreSQL (the primary backend) would raise

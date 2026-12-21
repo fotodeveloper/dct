@@ -41,13 +41,13 @@ export function formatReport(week, usage, installations, now = Date.now()) {
     return [
         "DCT usage · week of " + week + " (UTC)",
         ...(now < cutoff ? ["Partial data. Reports accepted until " + new Date(cutoff).toISOString()] : []),
-        "Active consenting installations: " + total,
-        columns([["Client", "Installations", "Share", "Avg active days"],
+        "Active consenting profiles: " + total,
+        columns([["Client", "Profiles", "Share", "Avg active days"],
             usageLine("Claude Code", "claude"), usageLine("Codex", "codex")]),
         "Exclusive breakdown: Claude Code only " + number("only_claude")
             + "  |  Both " + number("both") + "  |  Codex only " + number("only_codex")
             + "  |  CLI only " + number("only_cli"),
-        "Also active last week: " + number("consecutive") + "  |  First active week: "
+        "Also active last week: " + number("consecutive") + "  |  First measured week: "
             + number("first") + "  |  Returned after a break: " + number("returning_after_break"),
         "Installation attempts started this week",
         columns([["Client", "Started", "Connected", "First task"],

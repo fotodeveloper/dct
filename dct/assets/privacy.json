@@ -36,7 +36,7 @@
             "Korzystanie z DCT",
             "- Liczba dni korzystania z DCT w danym tygodniu, osobno dla Claude Code i Codexa.",
             "- Informacja o korzystaniu z DCT wyłącznie z poziomu terminala.",
-            "- Informacja, czy jest to pierwszy tydzień korzystania z DCT, kolejny tydzień aktywności czy powrót po przerwie.",
+            "- Informacja, czy jest to pierwszy tydzień pomiaru, kolejny tydzień z rzędu czy powrót po przerwie.",
             "Aktywnością jest pomyślne wykonanie operacji w DCT, również automatycznej. Samo uruchomienie agenta nie jest traktowane jako korzystanie z DCT.",
             "DCT nie monitoruje pozostałej aktywności w Claude Code, Codexie ani na Twoim komputerze."
           ]
@@ -130,13 +130,13 @@
           "key": "controls",
           "title": "Jak sprawdzić lub zmienić swoją decyzję?",
           "lines": [
-            "Możesz wyrazić lub wycofać zgodę w rozmowie z asystentem. Asystent przekazuje Twój wybór do DCT. Odpowiedź może pozostać w historii rozmowy.",
+            "Na pytanie o statystyki możesz odpowiedzieć w rozmowie z asystentem podczas konfiguracji. W każdej chwili możesz też poprosić go o wyłączenie statystyk. Asystent przekazuje Twój wybór do DCT. Odpowiedź może pozostać w historii rozmowy. Aby włączyć statystyki po odmowie lub wycofaniu zgody, uruchom {consent} we własnym terminalu.",
             "DCT zapamiętuje Twój wybór na Twoim urządzeniu. Odmowa nie jest przesyłana na serwer.",
             "Jeśli wyrazisz zgodę, DCT przechowuje lokalnie jej potwierdzenie oraz informację o ostatnim tygodniu aktywności.",
             "W każdej chwili możesz skorzystać z następujących poleceń:",
             "- {export} — pokaż lokalne raporty.",
             "- {receipt} — pokaż zapis udzielonej zgody.",
-            "- {consent} — zmień swoją decyzję.",
+            "- {consent} — zmień swoją decyzję (we własnym terminalu).",
             "- {off} — wyłącz statystyki i usuń lokalne pomiary.",
             "- {notice} — wyświetl politykę prywatności.",
             "Wycofanie zgody zatrzymuje dalsze wysyłanie statystyk. Rozpoczęta wcześniej wysyłka może się zakończyć.",
@@ -216,7 +216,7 @@
             "DCT usage",
             "- Days you use DCT each week, counted separately for Claude Code and Codex.",
             "- Whether you use DCT only from the terminal.",
-            "- Whether this is your first active week, a consecutive week or a return after a break.",
+            "- Whether this is your first measured week, a consecutive week or a return after a break.",
             "Successful DCT operations count, including automatic ones. Simply opening the agent does not count. DCT does not monitor other activity in Claude Code, Codex or on your computer."
           ]
         },
@@ -302,12 +302,12 @@
           "key": "controls",
           "title": "How can you check or change your choice?",
           "lines": [
-            "You can give or withdraw consent in a conversation with your assistant. The assistant relays your choice to DCT. Your reply may remain in the chat history.",
+            "You can answer the statistics question in a conversation with your assistant during setup and ask it to turn statistics off at any time. The assistant relays your choice to DCT. Your reply may remain in the chat history. To turn statistics on after declining or withdrawing, run {consent} in your own terminal.",
             "DCT remembers your choice on your device. It does not send refusals to the server. If you agree, it stores a consent receipt and the last active week locally.",
             "You can use these commands at any time.",
             "- {export} - show local reports",
             "- {receipt} - show the consent receipt",
-            "- {consent} - change your choice",
+            "- {consent} - change your choice (in your own terminal)",
             "- {off} - turn off statistics and clear local measurements",
             "- {notice} - show the privacy policy",
             "Withdrawal stops further sharing. A transmission in progress may finish. Withdrawal does not automatically delete reports already sent or affect the lawfulness of processing before you withdrew."
@@ -384,7 +384,7 @@
             "Nutzung von DCT",
             "- Nutzungstage pro Woche, getrennt für Claude Code und Codex",
             "- Ausschließliche Nutzung über das Terminal",
-            "- Erste aktive Woche, Folgewoche oder Rückkehr nach einer Pause",
+            "- Erste gemessene Woche, Folgewoche oder Rückkehr nach einer Pause",
             "Erfolgreiche DCT-Vorgänge zählen, auch automatische. Das Öffnen des Agenten allein zählt nicht. DCT überwacht keine sonstigen Aktivitäten in Claude Code, Codex oder auf deinem Computer."
           ]
         },
@@ -469,12 +469,12 @@
           "key": "controls",
           "title": "Wie prüfst oder änderst du deine Entscheidung?",
           "lines": [
-            "Du kannst deine Einwilligung im Chat mit deinem Assistenten erteilen oder widerrufen. Der Assistent übermittelt deine Entscheidung an DCT. Deine Antwort kann im Chatverlauf bleiben.",
+            "Du kannst die Frage zur Statistik während der Einrichtung im Chat mit deinem Assistenten beantworten und ihn jederzeit bitten, die Statistik auszuschalten. Der Assistent übermittelt deine Entscheidung an DCT. Deine Antwort kann im Chatverlauf bleiben. Um die Statistik nach einer Ablehnung oder einem Widerruf einzuschalten, führe {consent} in deinem eigenen Terminal aus.",
             "DCT speichert deine Wahl auf deinem Gerät. Eine Ablehnung wird nicht übermittelt. Bei Zustimmung bleiben der Einwilligungsnachweis und die letzte aktive Woche lokal gespeichert.",
             "Folgende Befehle stehen jederzeit zur Verfügung.",
             "- {export} — lokale Berichte anzeigen",
             "- {receipt} — Einwilligungsnachweis anzeigen",
-            "- {consent} — Entscheidung ändern",
+            "- {consent} — Entscheidung ändern (in deinem eigenen Terminal)",
             "- {off} — Statistik ausschalten und lokale Messungen löschen",
             "- {notice} — Datenschutzerklärung anzeigen",
             "Der Widerruf stoppt weitere Übertragungen. Ein laufender Versand kann abgeschlossen werden. Bereits gesendete Berichte werden nicht automatisch gelöscht. Die Rechtmäßigkeit der vorherigen Verarbeitung bleibt unberührt."
@@ -551,7 +551,7 @@
             "Utilisation de DCT",
             "- Nombre de jours d’utilisation par semaine, séparément pour Claude Code et Codex",
             "- Utilisation exclusive de DCT dans le terminal",
-            "- Première semaine, semaine consécutive ou retour après une pause",
+            "- Première semaine mesurée, semaine consécutive ou retour après une pause",
             "Toute opération DCT réussie compte, y compris les opérations automatiques. Ouvrir l’agent ne suffit pas. DCT ne surveille aucune autre activité dans Claude Code, Codex ou sur votre ordinateur."
           ]
         },
@@ -636,12 +636,12 @@
           "key": "controls",
           "title": "Comment vérifier ou modifier votre choix ?",
           "lines": [
-            "Vous pouvez donner ou retirer votre consentement dans la conversation avec votre assistant. Il transmet votre choix à DCT. Votre réponse peut rester dans l’historique de la conversation.",
+            "Vous pouvez répondre à la question sur les statistiques dans la conversation avec votre assistant pendant la configuration et lui demander à tout moment de les désactiver. Il transmet votre choix à DCT. Votre réponse peut rester dans l’historique de la conversation. Pour activer les statistiques après un refus ou un retrait, exécutez {consent} dans votre propre terminal.",
             "DCT mémorise votre choix sur votre appareil. Le refus reste local. Si vous acceptez, DCT conserve localement une preuve du consentement et votre dernière semaine d’activité.",
             "Ces commandes sont disponibles à tout moment.",
             "- {export} — afficher les rapports locaux",
             "- {receipt} — afficher le consentement enregistré",
-            "- {consent} — modifier votre choix",
+            "- {consent} — modifier votre choix (dans votre propre terminal)",
             "- {off} — désactiver les statistiques et effacer les mesures locales",
             "- {notice} — afficher la politique de confidentialité",
             "Le retrait arrête les envois futurs. Un envoi en cours peut aboutir. Le retrait ne supprime pas automatiquement les rapports transmis et ne remet pas en cause la licéité du traitement antérieur."
@@ -718,7 +718,7 @@
             "Uso de DCT",
             "- Días de uso por semana, por separado para Claude Code y Codex",
             "- Uso de DCT exclusivamente desde la terminal",
-            "- Primera semana, semana consecutiva o regreso tras una pausa",
+            "- Primera semana de medición, semana consecutiva o regreso tras una pausa",
             "Cuentan las operaciones de DCT completadas con éxito, incluidas las automáticas. Abrir el agente no cuenta por sí solo. DCT no supervisa otras actividades en Claude Code, Codex ni en tu ordenador."
           ]
         },
@@ -803,12 +803,12 @@
           "key": "controls",
           "title": "¿Cómo puedes consultar o cambiar tu decisión?",
           "lines": [
-            "Puedes dar o retirar tu consentimiento en la conversación con tu asistente. El asistente comunica tu elección a DCT. Tu respuesta puede quedar en el historial del chat.",
+            "Puedes responder a la pregunta sobre las estadísticas en la conversación con tu asistente durante la configuración y pedirle en cualquier momento que las desactive. El asistente comunica tu elección a DCT. Tu respuesta puede quedar en el historial del chat. Para activar las estadísticas después de rechazarlas o de retirar el consentimiento, ejecuta {consent} en tu propia terminal.",
             "DCT guarda tu elección en tu dispositivo. No comunica el rechazo al servidor. Si aceptas, guarda localmente el justificante del consentimiento y la última semana de actividad.",
             "Puedes usar estos comandos en cualquier momento.",
             "- {export} — ver los informes locales",
             "- {receipt} — ver el consentimiento registrado",
-            "- {consent} — cambiar tu elección",
+            "- {consent} — cambiar tu elección (en tu propia terminal)",
             "- {off} — desactivar las estadísticas y borrar las mediciones locales",
             "- {notice} — consultar la política de privacidad",
             "La retirada detiene los envíos futuros. Un envío en curso puede completarse. No se eliminan automáticamente los informes ya enviados ni se afecta a la licitud del tratamiento anterior."
@@ -885,7 +885,7 @@
             "Utilização do DCT",
             "- Dias de utilização por semana, separadamente para o Claude Code e o Codex",
             "- Utilização do DCT apenas pelo terminal",
-            "- Primeira semana, semana consecutiva ou regresso após uma pausa",
+            "- Primeira semana de medição, semana consecutiva ou regresso após uma pausa",
             "Contam as operações do DCT concluídas com êxito, incluindo as automáticas. Abrir o agente por si só não conta. O DCT não monitoriza outras atividades no Claude Code, no Codex ou no seu computador."
           ]
         },
@@ -970,12 +970,12 @@
           "key": "controls",
           "title": "Como consultar ou alterar a sua escolha?",
           "lines": [
-            "Você pode dar ou retirar seu consentimento na conversa com o assistente. Ele transmite sua escolha ao DCT. Sua resposta pode permanecer no histórico da conversa.",
+            "Pode responder à pergunta sobre as estatísticas na conversa com o assistente durante a configuração e pedir-lhe a qualquer momento que as desative. O assistente transmite a sua escolha ao DCT. A sua resposta pode permanecer no histórico da conversa. Para ativar as estatísticas depois de recusar ou retirar o consentimento, execute {consent} no seu próprio terminal.",
             "O DCT guarda a escolha no seu dispositivo. A recusa não é enviada ao servidor. Se aceitar, o comprovativo do consentimento e a última semana ativa ficam guardados localmente.",
             "Pode usar estes comandos a qualquer momento.",
             "- {export} — ver relatórios locais",
             "- {receipt} — ver o consentimento registado",
-            "- {consent} — alterar a escolha",
+            "- {consent} — alterar a escolha (no seu próprio terminal)",
             "- {off} — desativar as estatísticas e apagar medições locais",
             "- {notice} — consultar a política de privacidade",
             "A retirada interrompe novos envios. Um envio em curso pode terminar. A retirada não elimina automaticamente os relatórios já enviados nem afeta a licitude do tratamento anterior."
@@ -1052,7 +1052,7 @@
             "Uso di DCT",
             "- Giorni di utilizzo nella settimana, separatamente per Claude Code e Codex",
             "- Utilizzo di DCT solo dal terminale",
-            "- Prima settimana di attività, settimana consecutiva o ritorno dopo una pausa",
+            "- Prima settimana di misurazione, settimana consecutiva o ritorno dopo una pausa",
             "Contano le operazioni DCT completate con successo, anche automatiche. Aprire l’agente non basta. DCT non monitora le altre attività in Claude Code, Codex o sul tuo computer."
           ]
         },
@@ -1137,12 +1137,12 @@
           "key": "controls",
           "title": "Come verificare o modificare la tua scelta?",
           "lines": [
-            "Puoi dare o revocare il consenso nella conversazione con il tuo assistente. L’assistente comunica la tua scelta a DCT. La risposta può rimanere nella cronologia della chat.",
+            "Puoi rispondere alla domanda sulle statistiche nella conversazione con il tuo assistente durante la configurazione e chiedergli in qualsiasi momento di disattivarle. L’assistente comunica la tua scelta a DCT. La risposta può rimanere nella cronologia della chat. Per attivare le statistiche dopo un rifiuto o una revoca, esegui {consent} nel tuo terminale.",
             "DCT ricorda la scelta sul tuo dispositivo. Il rifiuto non viene inviato al server. Se acconsenti, DCT conserva localmente la prova del consenso e l’ultima settimana di attività.",
             "Puoi usare questi comandi in qualsiasi momento.",
             "- {export} — visualizza i rapporti locali",
             "- {receipt} — visualizza il consenso registrato",
-            "- {consent} — modifica la scelta",
+            "- {consent} — modifica la scelta (nel tuo terminale)",
             "- {off} — disattiva le statistiche e cancella le misurazioni locali",
             "- {notice} — visualizza l’informativa sulla privacy",
             "La revoca interrompe gli invii futuri. Un invio già iniziato può concludersi. La revoca non elimina automaticamente i rapporti già trasmessi e non pregiudica la liceità del trattamento precedente."
@@ -1219,7 +1219,7 @@
             "Використання DCT",
             "- Кількість днів використання за тиждень окремо для Claude Code та Codex",
             "- Використання DCT лише з термінала",
-            "- Перший тиждень, наступний тиждень поспіль або повернення після перерви",
+            "- Перший тиждень вимірювання, наступний тиждень поспіль або повернення після перерви",
             "Активністю є успішна операція в DCT, зокрема автоматична. Сам запуск агента не враховується. DCT не відстежує інших дій у Claude Code, Codex чи на вашому комп’ютері."
           ]
         },
@@ -1304,14 +1304,14 @@
           "key": "controls",
           "title": "Як перевірити чи змінити свій вибір?",
           "lines": [
-            "Ви можете надати або відкликати згоду в розмові з асистентом. Асистент передає ваш вибір до DCT. Відповідь може залишитися в історії чату.",
+            "Ви можете відповісти на запитання про статистику в розмові з асистентом під час налаштування та будь-коли попросити його вимкнути статистику. Асистент передає ваш вибір до DCT. Відповідь може залишитися в історії чату. Щоб увімкнути статистику після відмови або відкликання згоди, виконайте {consent} у власному терміналі.",
             "DCT запам’ятовує вибір на вашому пристрої. Відмова не надсилається на сервер. У разі згоди DCT зберігає локально її підтвердження та останній тиждень активності.",
             "У будь-який час можна скористатися командами:",
             "- {export} — переглянути локальні звіти",
             "- {receipt} — переглянути запис згоди",
-            "- {consent} — змінити рішення",
+            "- {consent} — змінити рішення (у власному терміналі)",
             "- {off} — вимкнути статистику й видалити локальні вимірювання",
-            "- {notice} — переглянути політику конфіденційності.",
+            "- {notice} — переглянути політику конфіденційності",
             "Відкликання згоди зупиняє подальше надсилання. Уже розпочате надсилання може завершитися. Відкликання не видаляє автоматично попередніх звітів і не впливає на законність попередньої обробки."
           ]
         },
@@ -1386,7 +1386,7 @@
             "DCT の利用状況",
             "- Claude Code と Codex でそれぞれ DCT を利用した週ごとの日数",
             "- ターミナルだけで DCT を利用したかどうか",
-            "- 初週、前週からの継続、休止後の再開の区分",
+            "- 計測の初週、前週からの継続、休止後の再開の区分",
             "自動処理を含め、DCT の操作が成功した場合に利用として数えます。エージェントを開くだけでは数えません。Claude Code、Codex、パソコンでのその他の活動は監視しません。"
           ]
         },
@@ -1471,12 +1471,12 @@
           "key": "controls",
           "title": "選択の確認と変更",
           "lines": [
-            "アシスタントとの会話で同意または撤回ができます。アシスタントは選択内容を DCT に伝えます。回答がチャット履歴に残る場合があります。",
+            "設定中に表示される統計に関する質問には、アシスタントとの会話で回答できます。統計の停止はいつでもアシスタントに依頼できます。アシスタントは選択内容を DCT に伝えます。回答がチャット履歴に残る場合があります。拒否または撤回した後に統計を有効にするには、ご自身のターミナルで {consent} を実行してください。",
             "DCT は選択を端末に保存します。拒否はサーバーに送信しません。同意した場合、同意の記録と最後に利用した週を端末に保存します。",
             "いつでも次のコマンドを利用できます。",
             "- {export} — 端末のレポートを表示",
             "- {receipt} — 同意の記録を表示",
-            "- {consent} — 選択を変更",
+            "- {consent} — 選択を変更（ご自身のターミナルで実行）",
             "- {off} — 統計を停止して端末の測定値を削除",
             "- {notice} — プライバシーポリシーを表示",
             "同意を撤回すると今後の送信が止まります。開始済みの送信は完了する場合があります。撤回しても送信済みのレポートは自動的に削除されず、撤回前の処理の適法性にも影響しません。"
@@ -1553,7 +1553,7 @@
             "DCT 사용 현황",
             "- Claude Code와 Codex에서 각각 DCT를 사용한 주간 일수",
             "- 터미널에서만 DCT를 사용했는지 여부",
-            "- 첫 사용 주인지, 연속 사용 주인지, 쉬었다가 돌아온 주인지 여부",
+            "- 첫 측정 주인지, 연속 사용 주인지, 쉬었다가 돌아온 주인지 여부",
             "자동 작업을 포함해 성공한 DCT 작업을 사용으로 집계합니다. 에이전트를 열기만 하면 집계되지 않습니다. DCT는 Claude Code, Codex 또는 컴퓨터에서의 다른 활동을 모니터링하지 않습니다."
           ]
         },
@@ -1638,12 +1638,12 @@
           "key": "controls",
           "title": "선택 확인 및 변경 방법",
           "lines": [
-            "어시스턴트와의 대화에서 동의하거나 동의를 철회할 수 있습니다. 어시스턴트는 선택을 DCT에 전달합니다. 답변이 대화 기록에 남을 수 있습니다.",
+            "설정 중 표시되는 통계 질문에는 어시스턴트와의 대화에서 답할 수 있으며, 언제든지 어시스턴트에게 통계를 꺼 달라고 요청할 수 있습니다. 어시스턴트는 선택을 DCT에 전달합니다. 답변이 대화 기록에 남을 수 있습니다. 거부하거나 동의를 철회한 후 통계를 켜려면 본인의 터미널에서 {consent} 명령을 실행하세요.",
             "DCT는 선택을 기기에 저장합니다. 거부 사실은 서버에 보내지 않습니다. 동의하면 동의 기록과 마지막 활동 주를 기기에 보관합니다.",
             "다음 명령을 언제든지 사용할 수 있습니다.",
             "- {export} — 기기 내 보고서 보기",
             "- {receipt} — 동의 기록 보기",
-            "- {consent} — 선택 변경",
+            "- {consent} — 선택 변경(본인의 터미널에서 실행)",
             "- {off} — 통계 끄기 및 기기 내 측정값 삭제",
             "- {notice} — 개인정보 처리방침 보기",
             "동의를 철회하면 추가 전송이 중단됩니다. 진행 중인 전송은 완료될 수 있습니다. 이미 전송한 보고서는 자동으로 삭제되지 않으며 철회 전 처리의 적법성에는 영향이 없습니다."
@@ -1720,7 +1720,7 @@
             "DCT 使用情况",
             "- 每周分别在 Claude Code 和 Codex 中使用 DCT 的天数",
             "- 是否仅通过终端使用 DCT",
-            "- 是首次使用、连续使用还是间隔后再次使用",
+            "- 是首个统计周、连续使用周还是间隔后再次使用",
             "成功执行的 DCT 操作都算作使用，包括自动操作。仅打开智能体不计入使用。DCT 不监控你在 Claude Code、Codex 或电脑上的其他活动。"
           ]
         },
@@ -1753,7 +1753,7 @@
           "title": "何时发送数据？",
           "lines": [
             "仅在你同意后开始收集。DCT 不会追溯之前的活动。",
-            "即使跨周，DCT 也会统计从开始配置起 7 天（168 小时）内达到的阶段。DCT 在您的设备上检查期限。报告包含开始配置的周次，不包含确切的日期和时间。",
+            "即使跨周，DCT 也会统计从开始配置起 7 天（168 小时）内达到的阶段。DCT 在你的设备上检查期限。报告包含开始配置的周次，不包含确切的日期和时间。",
             "安装进度和每周首次使用情况会及时发送。每份周活动摘要每天最多更新一次。之后的变化可能在你下次使用 DCT 时发送。",
             "如果没有网络连接，DCT 可能会重试。报告发送至 DCT 统计服务器 {endpoint}。"
           ]
@@ -1805,12 +1805,12 @@
           "key": "controls",
           "title": "如何查看或更改选择？",
           "lines": [
-            "你可以在与助手的对话中同意或撤回同意。助手会将你的选择传给 DCT。你的回复可能保留在聊天记录中。",
+            "你可以在配置过程中通过与助手的对话回答统计问题，也可以随时让助手关闭统计。助手会将你的选择传给 DCT。你的回复可能保留在聊天记录中。如需在拒绝或撤回同意后启用统计，请在你自己的终端中运行 {consent}。",
             "DCT 在你的设备上记住你的选择。拒绝的决定不会发送到服务器。如果同意，DCT 会在本地保存同意记录和最近一次使用 DCT 的周次。",
             "你可以随时使用以下命令。",
             "- {export} — 查看本地报告",
             "- {receipt} — 查看同意记录",
-            "- {consent} — 更改选择",
+            "- {consent} — 更改选择（在你自己的终端中运行）",
             "- {off} — 停止统计并删除本地测量数据",
             "- {notice} — 查看隐私政策",
             "撤回同意后，DCT 会停止后续发送。已经开始的传输可能完成。撤回不会自动删除之前发送的报告，也不影响撤回前处理数据的合法性。"

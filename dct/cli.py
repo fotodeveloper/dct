@@ -103,7 +103,8 @@ def _detect_project(engine) -> str:
     cwd = os.getcwd()
     project = get_project_by_path(engine, cwd)
     if not project:
-        print(f"✗ Cannot detect project from {cwd}. Use: dct clog <cmd> <project>", file=sys.stderr)
+        print(f"✗ No registered project contains {cwd}. Pass --project <slug> (clog/release: -P), "
+              "or register it with `dct setup`.", file=sys.stderr)
         sys.exit(1)
     return project["slug"]
 
@@ -250,7 +251,9 @@ def cmd_init(args):
     # Database
     db_type = input("Database backend [sqlite/postgresql] (default: sqlite): ").strip().lower() or "sqlite"
     if db_type == "postgresql":
-        default_url = "postgresql://localhost:5432/dct"
+        # The driver of the pg extra, named: a bare postgresql:// leaves the
+        # choice to SQLAlchemy, whose 2.0 line picks psycopg2.
+        default_url = "postgresql+psycopg://localhost:5432/dct"
         url = input(f"PostgreSQL URL [{default_url}]: ").strip() or default_url
     else:
         db_path = paths.default_db_path()
@@ -749,7 +752,7 @@ def _changelog_setting(project: dict) -> str:
     return f"{project['changelog_path']} (not chosen — detect)"
 
 
-# ── Plan rescan (v0.2.0) ─────────────────────────────────────────────────────
+# ── Plan rescan ──────────────────────────────────────────────────────────────
 
 def _plan_classification_command(args, *, batch: bool):
     """Resolve a CLI ULID alias; the semantic core rechecks the project on write."""
@@ -2348,7 +2351,7 @@ def cmd_clog_export(args):
     project_slug = args.project or _detect_project(engine)
     md = export_changelog_md(engine, project_slug)
     if args.output:
-        with open(args.output, "w") as f:
+        with open(args.output, "w", encoding="utf-8", newline="") as f:
             f.write(md)
         print(f"✓ Exported to {args.output}")
     else:
@@ -3352,7 +3355,7 @@ def cmd_triage_close(args):
     _triage_list_line("left open (recorded as discuss)", [f"K-{s}" for s in out["left_open"]])
 
 
-# ── MCP server (stdio) ───────────────────────────────────────────────────────
+# ── Review coverage ──────────────────────────────────────────────────────────
 
 def cmd_review_coverage(args):
     """`dct review coverage --log <file>… --base <rev> [--head <rev>] [--files …]
@@ -3369,15 +3372,21 @@ def cmd_review_coverage(args):
     sys.exit(code)
 
 
+# ── MCP server (stdio) ───────────────────────────────────────────────────────
+
 def cmd_server(args):
     from dct.core.provenance import from_environment, set_provenance
 
     set_provenance(from_environment("mcp"))
     try:
         from dct.mcp.server import mcp
-    except ImportError as e:
+    except ModuleNotFoundError as e:
+        if e.name != "mcp":  # any other failed import is not a missing extra
+            raise
         print(
-            f"MCP server requires extras. Install with: pip install 'dct[mcp]'\n  (or reinstall: uv tool install --editable . --with 'mcp')\nOriginal error: {e}",
+            "MCP server requires extras. Install with: pip install 'dctracker[mcp]'\n"
+            "  (or reinstall: uv tool install --editable . --with 'mcp')\n"
+            f"Original error: {e}",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -3392,7 +3401,8 @@ def cmd_upgrade(args):
     Detects the install method (editable / uv tool / pipx / pip), runs the
     matching upgrade, re-links skills + hooks (idempotent) and prunes dangling
     links for skills/hooks dropped from the new package, then prints the effect
-    matrix so the user knows what takes effect when.
+    matrix so the user knows what takes effect when and, on a human terminal,
+    may offer the statistics choice once.
     """
     import subprocess
 
@@ -3603,7 +3613,15 @@ def _pid_alive(pid: int) -> bool:
 
 def cmd_web_start(args):
     from dct.core.engine import bootstrap_engine
-    from dct.web.app import create_app
+
+    try:
+        from dct.web.app import create_app
+    except ModuleNotFoundError as e:
+        if e.name not in ("flask", "markdown"):  # the packages of the web extra
+            raise
+        print("✗ The dashboard needs the web extra: uv tool install 'dctracker[web,mcp,pg]'",
+              file=sys.stderr)
+        sys.exit(1)
 
     cfg = load_config()
     web = cfg.web
@@ -3970,11 +3988,11 @@ def build_parser() -> argparse.ArgumentParser:
     # server (MCP stdio entry point)
     sub.add_parser("server", help="Start the MCP server (stdio transport)")
 
-    # upgrade (self-update + symlink refresh — #356)
     p_web_serve = sub.add_parser("_web-serve")  # hidden: Windows daemon entry (W8)
     p_web_serve.add_argument("--host", default="127.0.0.1")
     p_web_serve.add_argument("--port", type=int, required=True)
 
+    # upgrade (self-update + symlink refresh — #356)
     sub.add_parser(
         "upgrade",
         help="Upgrade dct (auto-detects uv tool / pipx / pip; guides editable installs) "
@@ -4103,7 +4121,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # plan
-    p_plan = sub.add_parser("plan", help="Plan operations (v0.2.0)")
+    p_plan = sub.add_parser("plan", help="Plan operations")
     p_plan_sub = p_plan.add_subparsers(dest="plan_command")
 
     p_plan_rescan = p_plan_sub.add_parser(
@@ -4975,7 +4993,7 @@ def build_parser() -> argparse.ArgumentParser:
                              help="Read the new context summary from a file ('-' = stdin); "
                                   "wins over --context-summary")
 
-    # web (read-only browser dashboard daemon — v0.4.1)
+    # web (read-only browser dashboard daemon)
     p_web = sub.add_parser("web", help="Read-only browser dashboard daemon")
     p_web_sub = p_web.add_subparsers(dest="web_command")
 

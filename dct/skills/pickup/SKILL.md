@@ -85,11 +85,12 @@ summary.
 - **The user must decide** (several matching handoffs, Step 3): each handoff
   is the preview of its option.
 
-A handoff as a screen — header line, then the prompt verbatim, one line per
+A handoff as a screen — header line (`consumed` once it was consumed,
+`waiting` while it is only offered), then the prompt verbatim, one line per
 paragraph (the dialog wraps it), then its `context_summary` when present:
 
 ```
-Handoff #N [scope: X] from <created_at> by <created_by> — consumed
+Handoff #N [scope: X] from <created_at> by <created_by> — consumed | waiting
 --- BEGIN HANDOFF PROMPT ---
 <the full prompt text, verbatim>
 --- END HANDOFF PROMPT ---
@@ -207,6 +208,8 @@ work is in flight.
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
+- **Readable decision material.** The owner can read everything a decision
+  rests on before answering it; in Claude Code the next rule says where.
 - **The screen travels inside the dialog.** What the owner must read before
   answering is the preview of the option it belongs to, at most 15 lines as
   the dialog shows them. The dialog wraps long lines itself, about 60

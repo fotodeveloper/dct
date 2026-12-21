@@ -181,6 +181,25 @@ def _write_fixture(tmp_path, content: str, rel: str = "docs/plans/p.md"):
     return path
 
 
+def test_rescan_keeps_the_stored_text_of_an_existing_checkpoint(engine, proj, tmp_path):
+    from dct.core.plans.crud import list_plan_checkpoints
+
+    path = _write_fixture(tmp_path, "## S\n- [ ] Old wording\n- [ ] Removed later\n")
+    ingest_file(engine, path, project_slug="dct", auto_resolve_uncertain=False)
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    path.write_text(
+        "".join(line.replace("Old wording", "New wording")
+                for line in lines if "Removed later" not in line),
+        encoding="utf-8",
+    )
+
+    report = ingest_file(engine, path, project_slug="dct", auto_resolve_uncertain=False)
+
+    assert report["checkpoints_created"] == 0
+    stored = {cp["text"] for cp in list_plan_checkpoints(engine, plan_id=report["plan_id"])}
+    assert stored == {"Old wording", "Removed later"}
+
+
 def test_ingest_first_import_creates_plan_sections_checkpoints(engine, proj, tmp_path, monkeypatch):
     monkeypatch.setattr(classify_mod, "classify_result", lambda *a, **kw: classify_mod.ClassificationResult(reason="no_rule"))
 

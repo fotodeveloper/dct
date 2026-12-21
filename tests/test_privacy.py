@@ -3,13 +3,31 @@ import re
 import sqlite3
 import sys
 from datetime import UTC, date, datetime, timedelta
+from string import Formatter
 
 import pytest
 
-from dct import cli, install_collector, privacy
+from dct import cli, install_collector, privacy, update
 from dct import install_stats as stats
 from dct.integrations import consent_ui
 from dct.integrations import stats_consent as consent
+
+WINDOW_DAYS = stats._MILESTONE_WINDOW.days
+WINDOW_HOURS = int(stats._MILESTONE_WINDOW.total_seconds() // 3600)
+# Promises kept outside the client: server retention, provider log history and backup recovery.
+SERVER_DAYS, PROVIDER_LOG_DAYS, BACKUP_DAYS = 180, 31, 7
+NOTICE_NUMBERS = {stats.RETENTION_DAYS, WINDOW_DAYS, WINDOW_HOURS, SERVER_DAYS, PROVIDER_LOG_DAYS,
+                  BACKUP_DAYS, update.TTL_SECONDS // 3600}
+
+
+def numbers(text):
+    """Whole numbers, so that 7 is never found inside 17 or 2027."""
+    return {int(number) for number in re.findall(r"\d+", text)}
+
+
+def policy_lines(lang, key):
+    section, = [section for section in privacy.languages()[lang]["sections"] if section["key"] == key]
+    return section["lines"]
 
 
 @pytest.fixture
@@ -118,8 +136,9 @@ def test_notice_offline_never_touches_storage_or_network(local, monkeypatch, cap
     monkeypatch.setattr(cli, "load_config", lambda: pytest.fail("update probe"))
     cli.main()
     out = capsys.readouterr().out
-    for part in (privacy.CONTACT, privacy.controller(), "30", "180", "bezterminowo", "31", "7", "RODO", "PyPI", "dct install-stats off"):
+    for part in (privacy.CONTACT, privacy.controller(), "bezterminowo", "RODO", "PyPI", "dct install-stats off"):
         assert part in out
+    assert numbers(out) >= NOTICE_NUMBERS
     assert not stats._path().exists()
 
 
@@ -166,10 +185,9 @@ def test_policy_is_complete_in_every_dialog_language():
             count = {"collection": 7, "exclusions": 9, "retention": 4, "providers": 2,
                      "basis": 4, "controls": 5, "rights": 8}.get(section["key"], 0)
             assert sum(line.startswith("- ") for line in section["lines"]) == count, (lang, section["key"])
-        delivery = " ".join(words["sections"][5]["lines"])
-        assert "168" in delivery and "7" in delivery, lang
-        for key in ("milestones", "setup_info"):
-            assert "7" in consent_ui._catalog()[lang][key], (lang, key)
+            assert [name for line in section["lines"] for _, name, _, _ in Formatter().parse(line) if name] == [
+                name for line in policy_lines("en", section["key"]) for _, name, _, _ in Formatter().parse(line) if name
+            ], (lang, section["key"])
         text = privacy.notice(lang)
         assert re.findall(r"^(\d+)\. ", text, re.MULTILINE) == [str(i) for i in range(1, 15)], lang
         assert text.index(privacy.ENDPOINT) > text.index("6. ")
@@ -179,9 +197,107 @@ def test_policy_is_complete_in_every_dialog_language():
         flat = " ".join(text.split())
         for field in (privacy.controller(), privacy.CONTACT, privacy.ENDPOINT, "Cloudflare",
                       "Google Workspace", "Data Privacy Framework", "PyPI", "GitHub", "Claude Code",
-                      "Codex", "24", "30", "180", "31", "7", "[update]",
+                      "Codex", "[update]",
                       "check = false", "dct install-stats receipt", "dct install-stats off"):
             assert field in flat, (lang, field)
+        assert numbers(flat) >= NOTICE_NUMBERS, lang
+
+
+def test_promised_periods_change_only_with_a_new_notice():
+    # Independent of the texts: changing either value needs a revised notice in every language.
+    assert stats.RETENTION_DAYS == 30
+    assert stats._MILESTONE_WINDOW == timedelta(days=7)
+
+
+@pytest.mark.parametrize("lang", privacy.languages())
+def test_stated_periods_match_the_code(lang):
+    dialog = consent_ui._catalog()[lang]
+    assert numbers(" ".join(policy_lines(lang, "delivery"))) >= {WINDOW_DAYS, WINDOW_HOURS}
+    for key in ("milestones", "setup_info"):
+        assert numbers(dialog[key]) == {WINDOW_DAYS}, key
+    for key in ("device", "custom_keep"):
+        assert numbers(dialog[key]) == {stats.RETENTION_DAYS}, key
+    assert numbers(dialog["server"]) == {SERVER_DAYS}
+    retention = policy_lines(lang, "retention")
+    assert numbers(retention[0]) == {stats.RETENTION_DAYS} and numbers(retention[1]) == {SERVER_DAYS}
+    assert numbers(" ".join(retention)) == {stats.RETENTION_DAYS, SERVER_DAYS, BACKUP_DAYS}
+
+
+MONTHS = {
+    "pl": "stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia",
+    "en": "january february march april may june july august september october november december",
+    "de": "januar februar märz april mai juni juli august september oktober november dezember",
+    "fr": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre",
+    "es": "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre",
+    "pt": "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro",
+    "it": "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre",
+    "uk": "січня лютого березня квітня травня червня липня серпня вересня жовтня листопада грудня",
+}
+
+
+@pytest.mark.parametrize("lang", privacy.languages())
+def test_displayed_date_is_the_date_of_the_revision(lang):
+    updated = privacy.languages()[lang]["updated"].casefold()
+    values = [int(number) for number in re.findall(r"\d+", updated)]
+    if lang in MONTHS:
+        day, year = sorted(values)
+        month, = [number for number, name in enumerate(MONTHS[lang].split(), 1)
+                  if name in re.findall(r"[^\W\d]+", updated)]
+    else:
+        year, month, day = values
+    revised, _, revision = privacy.VERSION.partition(".")
+    assert date(year, month, day) == date.fromisoformat(revised)
+    assert int(revision) >= 1
+
+
+def test_declined_profile_can_opt_in_again_only_in_a_personal_terminal(local, monkeypatch):
+    monkeypatch.setattr(consent, "_unattended", lambda: False)
+    monkeypatch.setattr(consent, "human_terminal", lambda: False)
+    offer = consent.assistant_offer(("codex",))
+    consent.record_assistant_answer(("codex",), "no", offer.review, {})
+    assert consent.assistant_offer(("codex",)) is None
+    with pytest.raises(ValueError, match="your own interactive terminal"):
+        consent.terminal_consent()
+    assert stats.consent_status() == "declined"
+    monkeypatch.setattr(consent, "human_terminal", lambda: True)
+    replies(monkeypatch, "t")
+    consent.terminal_consent()
+    assert stats.enabled()
+
+
+@pytest.mark.parametrize("lang,terminal,history", [
+    ("en", "terminal", "chat history"), ("pl", "terminal", "historii rozmowy"), ("de", "terminal", "chatverlauf"),
+    ("fr", "terminal", "historique"), ("es", "terminal", "historial"), ("pt", "terminal", "histórico"),
+    ("it", "terminal", "cronologia"), ("uk", "термінал", "історії"), ("ja", "ターミナル", "チャット履歴"),
+    ("ko", "터미널", "대화 기록"), ("zh", "终端", "聊天记录"),
+])
+def test_policy_sends_a_changed_mind_to_a_personal_terminal(lang, terminal, history):
+    lines = [line.casefold() for line in policy_lines(lang, "controls")]
+    first_command = next(index for index, line in enumerate(lines) if line.startswith("- "))
+    conversation = " ".join(lines[:first_command])
+    assert history in conversation
+    assert "{consent}" in conversation and terminal in conversation
+    command, = [line for line in lines if line.startswith("- {consent}")]
+    assert terminal in command
+
+
+@pytest.mark.parametrize("lang", privacy.languages())
+def test_command_list_has_uniform_punctuation(lang):
+    commands = [line for line in policy_lines(lang, "controls") if line.startswith("- ")]
+    assert len({line.endswith((".", "。")) for line in commands}) == 1
+
+
+def test_portuguese_texts_keep_the_european_variant():
+    text = " ".join([*consent_ui._catalog()["pt"].values(), *privacy.notice("pt").split()]).casefold()
+    brazilian = r"\b(?:você|usuári\w+|banco de|registrar|conex\w+|controle)\b"
+    # European Portuguese puts an article before a possessive: "o seu", "da sua", "aos seus".
+    bare_possessive = r"\w*(?<![oaà])(?<![oaà]s) (?:seus?|suas?)\b"
+    assert re.findall(brazilian, text) == []
+    assert re.findall(bare_possessive, text) == []
+
+
+def test_chinese_texts_use_one_form_of_address():
+    assert "您" not in privacy.notice("zh") + "".join(consent_ui._catalog()["zh"].values())
 
 
 def test_receipt_is_local_and_custom_disclosure_is_separate(local, monkeypatch, capsys):
@@ -239,12 +355,13 @@ def test_plain_language_notice_and_custom_receiver(lang, weekday, capsys):
     dialog = consent_ui._catalog()[lang]
     assert weekday not in text.casefold() and "周一" not in text
     assert "D1" not in text
-    assert all(value in text for value in ("Cloudflare", "Google Workspace", "IP", "30", "180"))
+    assert all(value in text for value in ("Cloudflare", "Google Workspace", "IP"))
+    assert numbers(text) >= {stats.RETENTION_DAYS, SERVER_DAYS}
     consent_ui.details(dialog, "https://example.org/attempts", False, full=True)
     custom = " ".join(capsys.readouterr().out.split())
-    assert "IP" in custom and "30" in custom
+    assert "IP" in custom and stats.RETENTION_DAYS in numbers(custom)
     assert "Cloudflare" not in custom and "Google Workspace" not in custom
-    assert "180" not in custom and weekday not in custom.casefold()
+    assert SERVER_DAYS not in numbers(custom) and weekday not in custom.casefold()
 
 
 def test_closed_week_consent_never_enables_immediate_updates(local, monkeypatch):

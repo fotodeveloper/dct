@@ -66,6 +66,15 @@ HOOK_WIRING = [
 # hook (no symlink privilege) only finds the copy installed beside it.
 HOOK_LIBS = ["dct-changelog-count.lib.sh"]
 
+# sha256 of hook files dct 1.8.1 shipped and the package has changed since.
+# That installer copied hooks without recording it, so these exact bytes under
+# their own name are the only proof that such a copy is dct's.
+RELEASED_HOOK_COPIES = {
+    "dct-changelog-count.lib.sh": ("be4668d7324c669f833f5b1806e2d0e61710aeffcae4ac92519fe7417cd7c9f2",),
+    "dct-plan-autoscan.sh": ("ca689763a3ff5c7b3e4767e0c1ec74009e55a1e772fb51fbc98155611c6eec13",),
+}
+
+
 def discover_skills() -> list[str]:
     """Canonical inventory shared with Codex; missing outputs are diagnostics."""
     from dct.skill_render import skill_names
@@ -138,29 +147,70 @@ def _hook_copies():
     return path, data["files"]
 
 
+def _digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _unproven(path, copies=None):
+    """Whether ``path`` exists but is not provably dct's own unchanged asset.
+
+    Proof is a recorded link target, an unchanged skill inventory
+    (``copies=None``), or hook bytes matching the ``copies`` record or a
+    release (``RELEASED_HOOK_COPIES``). A familiar name or location proves
+    nothing, and a hard-linked file may also be someone else's.
+    """
+    if path.is_symlink():
+        return not integration_base.is_recorded_link(path)
+    if not path.exists():
+        return False
+    if copies is None:
+        return not is_managed_copy(path)
+    if not path.is_file() or path.stat().st_nlink != 1:
+        return True
+    digest = _digest(path)
+    return digest != copies.get(path.name) and digest not in RELEASED_HOOK_COPIES.get(path.name, ())
+
+
+def _manual_step(unproven):
+    """The way out for unproven files: a repair alone would preserve them again."""
+    subjects = ", ".join(
+        f"{path} (the link itself, to {os.readlink(path)})" if path.is_symlink() else str(path)
+        for path in unproven
+    )
+    return (f"To use the packaged version, first move {subjects} to another directory, keeping anything "
+            "you need, then run `dct integrate repair claude`. dct never moves or replaces a file it "
+            "cannot prove is its own.")
+
+
 def _install_asset(src, dst, copies=None):
+    """Install or refresh one packaged asset; False when ``dst`` was preserved.
+
+    A current asset without a record is adopted, so the next release or a
+    package move can refresh it: a hook copy with the packaged bytes and no
+    other hard link, or a link naming the packaged path itself. A link that
+    reaches the package through any other path is the user's and stays
+    unrecorded.
+    """
     if dst.is_symlink():
         if os.path.realpath(dst) == os.path.realpath(src):
+            if os.readlink(dst) == os.fspath(src) and not integration_base.is_recorded_link(dst):
+                integration_base.record_managed_link(dst)
             return True
-        if not integration_base.is_recorded_link(dst):
-            print(f"  Preserved unverified link: {dst}")
-            return False
+    elif copies is not None and dst.is_file() and dst.read_bytes() == src.read_bytes():
+        if dst.stat().st_nlink == 1:
+            copies[dst.name] = _digest(dst)
+        return True
+    if _unproven(dst, copies):
+        kind = "unverified link" if dst.is_symlink() else "modified or unverified asset"
+        print(f"  Preserved {kind}: {dst}\n    {_manual_step([dst])}")
+        return False
+    if dst.is_symlink():
         dst.unlink()
         forget_managed_link(dst)
+    elif dst.is_dir():
+        shutil.rmtree(dst)
     elif dst.exists():
-        if copies is not None and dst.is_file() and dst.stat().st_nlink == 1:
-            content = dst.read_bytes()
-            if content == src.read_bytes():
-                return True
-            if copies.get(dst.name) != hashlib.sha256(content).hexdigest():
-                print(f"  Preserved modified or unverified hook: {dst}")
-                return False
-            dst.unlink()
-        elif copies is None and is_managed_copy(dst):
-            shutil.rmtree(dst)
-        else:
-            print(f"  Preserved modified or unverified asset: {dst}")
-            return False
+        dst.unlink()
     result = _link_or_copy(src, dst)
     if result == "preserved":
         print(_appeared_note(dst))
@@ -169,7 +219,7 @@ def _install_asset(src, dst, copies=None):
         integration_base.record_managed_link(dst)
     if copies is not None:
         if result == "copy":
-            copies[dst.name] = hashlib.sha256(src.read_bytes()).hexdigest()
+            copies[dst.name] = _digest(src)
         else:
             copies.pop(dst.name, None)
     return True
@@ -217,8 +267,12 @@ def wire_hooks_into_settings(settings_path: Path | None = None) -> dict:
     - Before the first actual write of a pre-existing file, the original is
       copied to ``settings.json.bak-dct-<timestamp>`` next to it.
     - The write is atomic (temp file + ``os.replace``).
-    - Malformed JSON or a non-object ``hooks`` key raises ``ValueError`` and
-      NOTHING is written — never destructive.
+    - Malformed JSON, or a top level or ``hooks`` key that is not an object,
+      raises ``ValueError`` and NOTHING is written — never destructive.
+    - The same applies to an event that is not a list, a group that is not an
+      object or whose ``hooks`` is not a list, a hook entry that is not an
+      object, and a modified or unverified installed file of a hook that is
+      about to be wired. A group without a ``hooks`` field is accepted.
 
     Returns a summary dict: ``{"added": [script names], "skipped": [...],
     "backup": str | None, "settings_path": str}``.
@@ -514,9 +568,11 @@ class ClaudeIntegration(ClientIntegration):
                 valid = False
             if not valid or not (path / "SKILL.md").is_file():
                 invalid.append(name)
+        unproven = [CLAUDE_SKILLS_DIR / name for name in invalid if _unproven(CLAUDE_SKILLS_DIR / name)]
         rows.append({"check": "skills", "status": "error" if invalid else "ok",
                      "message": "Missing, modified or unowned skills: " + ", ".join(invalid)
-                     if invalid else "Packaged skills present"})
+                     if invalid else "Packaged skills present",
+                     **({"remedy": _manual_step(unproven)} if unproven else {})})
         try:
             rows.append(reference.instruction_row(CLAUDE_MD, reference.instruction_body("claude"), SNIPPET_START, SNIPPET_END))
         except (OSError, UnicodeError, ValueError) as exc:
@@ -537,9 +593,16 @@ class ClaudeIntegration(ClientIntegration):
                 valid = False
             if not valid:
                 missing_hooks.append(script)
+        try:
+            _, copies = _hook_copies()
+            unproven = [CLAUDE_HOOKS_DIR / name for name in missing_hooks
+                        if _unproven(CLAUDE_HOOKS_DIR / name, copies)]
+        except (OSError, ValueError):
+            unproven = []  # unreadable hook or record: moving a hook would not fix it
         rows.append({"check": "hook_assets", "status": "error" if missing_hooks else "ok",
                      "message": "Missing or outdated hook files: " + ", ".join(missing_hooks)
-                     if missing_hooks else "Current packaged hook files present"})
+                     if missing_hooks else "Current packaged hook files present",
+                     **({"remedy": _manual_step(unproven)} if unproven else {})})
         try:
             settings = json.loads(CLAUDE_SETTINGS.read_text(encoding="utf-8"))
             commands = [hook.get("command", "") for groups in settings.get("hooks", {}).values()
@@ -574,7 +637,11 @@ class ClaudeIntegration(ClientIntegration):
     def uninstall(self) -> dict:
         """Remove proven-owned assets only; keep MCP and hooks settings for review.
 
-        Older installers did not record ownership of JSON entries or hook copies.
+        Removed: links into the packaged skills and hooks, unchanged managed
+        skill copies, the owned legacy reference and the managed CLAUDE.md
+        block. JSON entries have no ownership record and stay. Copied hook
+        files and their record (``.dct-hook-copies.json``) stay too: this
+        command does not read the record, even where it proves a copy is dct's.
         Never infer permission to remove those from a familiar name alone.
         """
         require_default_profile()

@@ -1037,6 +1037,88 @@ def test_the_shipped_page_carries_the_export_in_its_block():
     assert "<" not in _block(page)
 
 
+class _Loads(HTMLParser):
+    """What a browser requests for the markup alone, before any script runs:
+    (tag, URL) of every resource attribute and of every url() / @import in CSS.
+    A link the reader follows (a href) and a data: URI request nothing."""
+
+    ATTRIBUTES = ("src", "srcset", "poster", "data", "background")
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.found: list[tuple[str, str]] = []
+        self._style = False
+
+    def _css(self, tag, css):
+        for quoted, bare in re.findall(r"@import\s+[\"']([^\"']+)|url\(\s*[\"']?([^\"')]+)", css):
+            self._add(tag, quoted or bare)
+
+    def _add(self, tag, url):
+        if not url.strip().lower().startswith("data:"):
+            self.found.append((tag, url))
+
+    def handle_starttag(self, tag, attrs):
+        self._style = tag == "style"
+        for name, value in attrs:
+            if name in self.ATTRIBUTES or (tag == "link" and name == "href"):
+                self._add(tag, value or "")
+            elif name == "style":
+                self._css(tag, value or "")
+
+    def handle_endtag(self, tag):
+        self._style = False
+
+    def handle_data(self, data):
+        if self._style:
+            self._css("style", data)
+
+
+def _loads(page: str) -> list[tuple[str, str]]:
+    parser = _Loads()
+    parser.feed(page)
+    parser.close()
+    return parser.found
+
+
+@pytest.mark.parametrize(("markup", "expected"), [
+    ('<link rel="stylesheet" href="https://fonts.example/css">', [("link", "https://fonts.example/css")]),
+    ('<script src="//cdn.example/x.js"></script>', [("script", "//cdn.example/x.js")]),
+    ("<style>@import 'https://a.example/x.css';</style>", [("style", "https://a.example/x.css")]),
+    ("<style>@font-face { src: url(https://a.example/f.woff2) }</style>",
+     [("style", "https://a.example/f.woff2")]),
+    ('<p style="background: url(\'x.png\')">', [("p", "x.png")]),
+    (('<!-- <link href="https://a.example"> --><a href="https://a.example">x</a>'
+      '<img src="data:image/png;base64,AA">'), []),
+])
+def test_the_load_scan_sees_every_way_markup_requests_a_file(markup, expected):
+    """Guards the scan the next test relies on: it must not pass by seeing nothing."""
+    assert _loads(markup) == expected
+
+
+@pytest.mark.parametrize("closed", [False, True], ids=["open", "closed"])
+def test_opening_the_shipped_page_requests_no_file_through_its_markup(closed):
+    """The page is described as local, so opening it tells no third party (a
+    font host included) who reads a review and when."""
+    assert _loads(_shipped_page(_closed_export() if closed else _export())) == []
+
+
+@pytest.mark.slow
+def test_the_shipped_page_fetches_only_the_plain_layer_beside_it(tmp_path):
+    """The other half of a local page: what its script requests on opening."""
+    fetched = _run_page(_shipped_page(_export()), "report(function () { return FETCHED; });",
+                        tmp_path, plain={"cards": {"K-1": {"problem": "Brief"}}})
+    assert fetched == ["plain.json"]
+
+
+def test_every_font_of_the_shipped_page_falls_back_to_a_generic_family():
+    """Without a font host the named fonts are there only when installed."""
+    css = SHIPPED_TEMPLATE.read_text(encoding="utf-8").split("<style>", 1)[1].split("</style>", 1)[0]
+    stacks = re.findall(r"font-family:\s*([^;}]+)", css)
+    assert stacks
+    for stack in stacks:
+        assert stack.split(",")[-1].strip() in {"serif", "sans-serif", "monospace"}, stack
+
+
 # ── strict JSON (K-52) ───────────────────────────────────────────────────────
 
 
@@ -1423,7 +1505,9 @@ globalThis.localStorage = {
 };
 globalThis.setTimeout = function () { return 0; };
 globalThis.clearTimeout = function () {};
-globalThis.fetch = STUB.plain === null ? undefined : function () {
+const FETCHED = [];
+globalThis.fetch = STUB.plain === null ? undefined : function (url) {
+  FETCHED.push(String(url));
   return Promise.resolve({ ok: true, json: function () { return Promise.resolve(STUB.plain); } });
 };
 function report(fn) { setImmediate(function () { process.stdout.write(JSON.stringify(fn())); }); }
@@ -1767,3 +1851,40 @@ def test_automatic_baseline_stays_in_closed_details_below_current_positions(tmp_
     assert details and "DCT" in details[1] and "Initial reason" in details[2]
     assert strings(lang)["decision.fix"] in details[2]
     assert strings(lang)["box.exchange"] not in html
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("voice", [
+    {"by": "Peer", "role": "counter", "rev": 2},
+    {"by": "Lead", "role": "coordinator", "rev": 1},
+    {"by": "Lead", "role": "coordinator", "rev": 2},
+], ids=["counter", "coordinator's first", "coordinator's later"])
+def test_only_a_current_move_with_a_reason_is_shown_as_a_change(tmp_path, voice):
+    """The rule an author of a custom template has to follow: a revision that
+    is current, changes the decision or the variant and carries a reason is a
+    change; each other card here misses one of those conditions. The
+    coordinator's first departure from the baseline goes to the collapsed
+    baseline block and never counts as "after the exchange"."""
+    moved = {**voice, "dec": "backlog", "opt": "a", "stale": False,
+             "was": {"dec": "fix", "opt": "a"}, "reason": "Because-X"}
+    cases = [
+        ("decision moved", moved, True),
+        ("variant moved", {**moved, "was": {"dec": "backlog", "opt": "b"}}, True),
+        ("stale", {**moved, "stale": True}, False),
+        ("same position", {**moved, "was": {"dec": "backlog", "opt": "a"}}, False),
+        ("no reason", {**moved, "reason": None}, False),
+        ("blank reason", {**moved, "reason": " \n "}, False),
+    ]
+    cards = [{**_export()["cards"][0], "id": f"K-{n}"} for n in range(1, len(cases) + 1)]
+    page = _shipped_page(_export(
+        cards=cards, version=2, digest="ab" * 32, cycle={"language": "en"},
+        proposals={card["id"]: [entry] for card, (_, entry, _) in zip(cards, cases, strict=True)}))
+    html = {x["id"]: x["html"] for x in _cards_shown(page, tmp_path) if x["tag"] == "ARTICLE"}
+    first = voice["role"] == "coordinator" and voice["rev"] == 1
+    words = strings("en")
+    for card, (name, _, counted) in zip(cards, cases, strict=True):
+        shown = html[f"card-{card['id']}"]
+        assert ("Because-X" in shown) == counted, name
+        assert ('<details class="baseline">' in shown) == (counted and first), name
+        for mark in ("chip.exchange", "box.exchange"):
+            assert (words[mark] in shown) == (counted and not first), (name, mark)

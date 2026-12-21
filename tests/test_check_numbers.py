@@ -4,8 +4,10 @@ The script is maintainer tooling outside the package, so it is loaded by path.
 """
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,6 +29,13 @@ def checker():
 DERIVED = {"version": "1.2.1", "tests": "946", "tools": "49", "skills": "13", "hooks": "4"}
 
 STATS_LINE = "Stats: 49 MCP tools · 13 skills · 4 hooks · ~940 tests.\n"
+
+# Every version label llms-full.txt renders: the section heading and the
+# client columns of the capability table.
+FULL_LABELS = (
+    "### dct — Deterministic Context Tracker (v1.2.1, available)\n"
+    "| Capability | Claude Code · v1.2.1 | Codex · v1.2.1 | Other MCP clients |\n"
+)
 
 
 @pytest.fixture
@@ -79,17 +88,17 @@ def test_claude_code_labelled_skill_and_hook_counts_still_verify(checker):
 # --- exact vs approximate ---
 
 def test_correct_page_produces_no_problems(checker, full_page):
-    page, patterns = full_page("### dct — Deterministic Context Tracker (v1.2.1, available)\n" + STATS_LINE)
+    page, patterns = full_page(FULL_LABELS + STATS_LINE)
 
     checked, problems = checker.check_file(page, patterns, DERIVED)
 
     assert problems == []
-    assert checked == 5
+    assert checked == 7, "3 version labels, tools, skills, hooks, tests"
 
 
 def test_approximate_test_count_within_tolerance_passes(checker, full_page):
     """The site is deployed once per release; an exact count is stale at once."""
-    page, patterns = full_page("(v1.2.1, available)\n" + STATS_LINE.replace("~940", "~900"))
+    page, patterns = full_page(FULL_LABELS + STATS_LINE.replace("~940", "~900"))
 
     _, problems = checker.check_file(page, patterns, DERIVED)
 
@@ -97,7 +106,7 @@ def test_approximate_test_count_within_tolerance_passes(checker, full_page):
 
 
 def test_approximate_test_count_beyond_tolerance_fails(checker, full_page):
-    page, patterns = full_page("(v1.2.1, available)\n" + STATS_LINE.replace("~940", "~820"))
+    page, patterns = full_page(FULL_LABELS + STATS_LINE.replace("~940", "~820"))
 
     _, problems = checker.check_file(page, patterns, DERIVED)
 
@@ -126,7 +135,9 @@ def test_readme_carries_no_volatile_number(checker):
 def test_version_drift_is_reported(checker, tmp_path):
     page = tmp_path / "index.html"
     page.write_text(
-        '"softwareVersion": "1.1.0",\n>v1.2.1 · available\n49 MCP tools 13 skills 4 hooks ~940 tests\n',
+        '"softwareVersion": "1.1.0",\n>v1.2.1 · available\n49 MCP tools 13 skills 4 hooks ~940 tests\n'
+        '<caption class="sr-only">DCT v1.2.1 client capabilities and experimental automation</caption>\n'
+        '<th scope="col">Claude Code · v1.2.1</th>\n<th scope="col">Codex · v1.2.1</th>\n',
         encoding="utf-8",
     )
 
@@ -140,7 +151,7 @@ def test_version_drift_is_reported(checker, tmp_path):
 
 def test_missing_tilde_on_the_site_fails(checker, full_page):
     """An exact count published on a rarely-deployed page is a promise we break."""
-    page, patterns = full_page("(v1.2.1, available)\n" + STATS_LINE.replace("~940", "946"))
+    page, patterns = full_page(FULL_LABELS + STATS_LINE.replace("~940", "946"))
 
     _, problems = checker.check_file(page, patterns, DERIVED)
 
@@ -212,7 +223,7 @@ def test_fix_refuses_when_a_pattern_matches_nothing(checker, tmp_path):
 
 def test_fix_writes_approximate_targets_with_a_tilde_rounded_down(checker, tmp_path):
     page = tmp_path / "llms-full.txt"
-    page.write_text("(v1.2.1, available)\n49 MCP tools · 13 skills · 4 hooks · ~820 tests\n", encoding="utf-8")
+    page.write_text(FULL_LABELS + "49 MCP tools · 13 skills · 4 hooks · ~820 tests\n", encoding="utf-8")
 
     checker.fix_file(page, checker.SITE_PATTERNS["public/llms-full.txt"], DERIVED)
 
@@ -222,7 +233,7 @@ def test_fix_writes_approximate_targets_with_a_tilde_rounded_down(checker, tmp_p
 def test_fix_canonicalizes_an_approximation_the_check_tolerates(checker, tmp_path):
     """check() is lenient so CI stays quiet; fix() normalizes to one rendering."""
     page = tmp_path / "llms-full.txt"
-    page.write_text("(v1.2.1, available)\n49 MCP tools · 13 skills · 4 hooks · ~900 tests\n", encoding="utf-8")
+    page.write_text(FULL_LABELS + "49 MCP tools · 13 skills · 4 hooks · ~900 tests\n", encoding="utf-8")
     patterns = checker.SITE_PATTERNS["public/llms-full.txt"]
 
     _, problems = checker.check_file(page, patterns, DERIVED)
@@ -251,3 +262,159 @@ def test_readme_stdio_feature_total_is_checked_with_the_other_tool_claims(checke
     count, problems = checker.check_file(readme, checker.README_PATTERNS, DERIVED)
     assert count == 2
     assert len(problems) == 1 and 'rendered as 48' in problems[0]
+
+
+# --- the release run: every label naming the current version ---
+
+# CURRENT is a version no shipped document quotes.
+STALE, CURRENT = "1.9.0", "99.10.0"
+
+# The surfaces a release run covers, with {v} wherever the text names the
+# version it currently describes. A version written out is not such a label: a
+# minimum requirement or history, which happens to equal the stale version.
+RELEASE_FILES = {
+    "dct/README.md": "49 MCP tools\n## What's new in 1.9.0\n",
+    "dct/docs/integrations.md": (
+        "Since **1.6.0** DCT includes both adapters.\n"
+        "In 1.9.0, the first successful interactive upgrade offers a choice.\n"
+        "For DCT {v}, start with [guided setup](#first-installation).\n"
+        "uv tool install 'dctracker[mcp]>=1.9.0'\n"
+        "This table describes DCT {v}. Both clients can use the same\n"
+    ),
+    "site/public/index.html": (
+        '"softwareVersion": "{v}",\n'
+        '<span class="dot dot-green"></span>v{v} · available</span>\n'
+        "49 MCP tools · 13 Claude Code skills · 4 Claude Code hooks · ~940 tests\n"
+        '<caption class="sr-only">DCT v{v} client capabilities and experimental automation</caption>\n'
+        '<th scope="col">Claude Code · v{v}</th>\n'
+        '<th scope="col">Codex · v{v}</th>\n'
+    ),
+    "site/public/llms.txt": (
+        "- dct v{v} — Python 3.11+\n49 MCP tools, 13 Claude Code skills, 4 Claude Code hooks\n"
+    ),
+    "site/public/llms-full.txt": (
+        "### DCT — Deterministic Context Tracker (v{v}, available)\n"
+        "49 MCP tools · 13 Claude Code skills · 4 Claude Code hooks · ~940 tests\n"
+        "| Capability | Claude Code · v{v} | Codex · v{v} | Other MCP clients |\n"
+    ),
+}
+
+CURRENT_LABELS = [
+    ("dct/docs/integrations.md", "For DCT {v}, start with"),
+    ("dct/docs/integrations.md", "This table describes DCT {v}."),
+    ("site/public/index.html", "DCT v{v} client capabilities"),
+    ("site/public/index.html", "Claude Code · v{v}</th>"),
+    ("site/public/index.html", "Codex · v{v}</th>"),
+    ("site/public/llms-full.txt", "| Claude Code · v{v} |"),
+    ("site/public/llms-full.txt", "| Codex · v{v} |"),
+]
+
+
+@pytest.fixture
+def release(checker, tmp_path, monkeypatch):
+    """A dct tree and a site checkout under tmp_path, and the script's own
+    main() over them with CURRENT as the version pyproject reports."""
+    monkeypatch.setattr(checker, "REPO", tmp_path / "dct")
+    monkeypatch.setattr(checker, "derive", lambda repo: {**DERIVED, "version": CURRENT})
+
+    def write(version):
+        for name, text in RELEASE_FILES.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text.replace("{v}", version), encoding="utf-8")
+
+    def run(*flags, site=True):
+        argv = [str(SCRIPT), *flags, *(["--site", str(tmp_path / "site")] if site else [])]
+        monkeypatch.setattr(sys, "argv", argv)
+        return checker.main()
+
+    def read():
+        return {name: (tmp_path / name).read_text(encoding="utf-8") for name in RELEASE_FILES}
+
+    return SimpleNamespace(root=tmp_path, write=write, run=run, read=read)
+
+
+def _expected(version):
+    return {name: text.replace("{v}", version) for name, text in RELEASE_FILES.items()}
+
+
+def test_a_release_run_accepts_surfaces_that_all_name_the_current_version(release):
+    """Neither the minimum version nor the history is read as a stale label,
+    and the period ending a sentence is not part of the version."""
+    release.write(CURRENT)
+
+    assert release.run() == 0
+
+
+@pytest.mark.parametrize(("name", "label"), CURRENT_LABELS)
+def test_a_release_run_reports_each_label_left_on_the_previous_version(release, capsys, name, label):
+    release.write(CURRENT)
+    page = release.root / name
+    text = page.read_text(encoding="utf-8")
+    current = label.replace("{v}", CURRENT)
+    assert text.count(current) == 1, "precondition: the label is on the page once"
+    page.write_text(text.replace(current, label.replace("{v}", STALE)), encoding="utf-8")
+
+    assert release.run() == 1
+    problems = [line for line in capsys.readouterr().err.splitlines() if str(page) in line]
+    assert len(problems) == 1
+    assert f"rendered as {STALE}" in problems[0] and f"source says {CURRENT}" in problems[0]
+
+
+@pytest.mark.parametrize(("name", "labels"), [
+    ("dct/docs/integrations.md", ["For DCT {v}, start with"]),
+    ("dct/docs/integrations.md", ["This table describes DCT {v}."]),
+    ("site/public/index.html", ["DCT v{v} client capabilities"]),
+    ("site/public/index.html", ["Claude Code · v{v}</th>", "Codex · v{v}</th>"]),
+    ("site/public/llms-full.txt", ["| Claude Code · v{v} | Codex · v{v} |"]),
+])
+def test_a_release_run_fails_when_a_label_loses_its_version(release, capsys, name, labels):
+    """Each label is a presence assertion too: rewording it out of reach must
+    not turn the check into one that matches nothing."""
+    release.write(CURRENT)
+    page = release.root / name
+    text = page.read_text(encoding="utf-8")
+    for label in labels:
+        current = label.replace("{v}", CURRENT)
+        assert current in text, "precondition: the label is on the page"
+        text = text.replace(current, "reworded")
+    page.write_text(text, encoding="utf-8")
+
+    assert release.run() == 1
+    assert str(page) in capsys.readouterr().err
+
+
+def test_fix_moves_every_current_label_and_leaves_minimums_and_history(release):
+    release.write(STALE)
+
+    assert release.run("--fix") == 0
+    assert release.read() == _expected(CURRENT)
+
+
+def test_without_site_only_the_readme_is_checked_or_rewritten(release, capsys):
+    """CI runs without --site between the docs announcing a release and the
+    version sync, so the docs' labels must neither fail it nor be rewritten."""
+    release.write(STALE)
+
+    assert release.run(site=False) == 0
+    assert release.run("--fix", site=False) == 0
+    assert release.read() == _expected(STALE)
+    assert "integrations.md" not in "".join(capsys.readouterr())
+
+
+def test_fix_on_the_shipped_guide_moves_exactly_its_two_current_labels(release):
+    """The real docs/integrations.md, whose install command and history quote
+    versions beside the labels."""
+    release.write(CURRENT)
+    guide = release.root / "dct/docs/integrations.md"
+    shipped = (SCRIPT.parent.parent / "docs" / "integrations.md").read_text(encoding="utf-8")
+    guide.write_text(shipped, encoding="utf-8")
+
+    assert release.run("--fix") == 0
+
+    fixed = guide.read_text(encoding="utf-8")
+    changed = [(old, new) for old, new in zip(shipped.splitlines(), fixed.splitlines(), strict=True)
+               if old != new]
+    assert [new.split(CURRENT)[0] for _, new in changed] == ["For DCT ", "This table describes DCT "]
+    for old, new in changed:
+        assert new == re.sub(r"(?<=DCT )\d+(\.\d+)*", CURRENT, old), "only the version moves"

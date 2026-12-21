@@ -26,6 +26,7 @@ import re
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -303,15 +304,117 @@ def _read_direct_url(dist_name: str = "dctracker") -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+_EXTRA_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+
+
+def _holds_version(entry: dict) -> bool:
+    """True when a uv receipt entry admits one version: an exact pin or an archive."""
+    from packaging.specifiers import SpecifierSet
+
+    clauses = SpecifierSet(entry.get("specifier", ""))
+    return "url" in entry or "path" in entry or any(
+        clause.operator == "===" or (clause.operator == "==" and not clause.version.endswith(".*"))
+        for clause in clauses
+    )
+
+
+def _uv_reinstall_command(document: dict) -> list[str] | None:
+    """The reinstall that drops the pin from a uv receipt, or ``None`` when the
+    extras and Python alone do not reproduce everything the receipt records."""
+    tool = document["tool"]
+    requirement, python = tool["requirements"][0], tool.get("python")
+    extras = requirement.get("extras", [])
+    plain = (
+        document.keys() == {"tool"}
+        and tool.keys() <= {"requirements", "python", "entrypoints"}
+        and len(tool["requirements"]) == 1
+        and requirement.keys() <= {"name", "extras", "specifier"}
+        and "," not in requirement["specifier"]
+        and isinstance(extras, list)
+        and all(isinstance(extra, str) and _EXTRA_RE.fullmatch(extra) for extra in extras)
+        and isinstance(python, str)
+        and re.match(r"[^\s-]", python)  # never empty, never read as an option
+        and all(command.get("from", dist_pkg()) == dist_pkg()
+                for command in tool.get("entrypoints", []))
+    )
+    if not plain:
+        return None
+    target = f"{dist_pkg()}[{','.join(extras)}]" if extras else dist_pkg()
+    return ["uv", "tool", "install", "--upgrade", "--python", python, target]
+
+
+def _uv_tool_dir() -> Path:
+    """The directory ``uv tool`` manages in this environment, by uv's own order:
+    its override, a legacy macOS directory that still exists, then XDG."""
+    if override := os.environ.get("UV_TOOL_DIR"):
+        return Path(override)
+    legacy = Path.home() / "Library" / "Application Support" / "uv"
+    if legacy.exists():
+        return legacy / "tools"
+    data = os.environ.get("XDG_DATA_HOME", "")
+    base = Path(data) if os.path.isabs(data) else Path.home() / ".local" / "share"
+    return base / "uv" / "tools"
+
+
+def _uv_upgrade_command() -> list[str]:
+    """``uv tool upgrade``, or a reinstall when the uv receipt pins dct.
+
+    uv upgrades within the requirement recorded at install time, so with an
+    exact pin (the release installer records one) ``uv tool upgrade`` exits 0 at
+    the old version. The pin is dropped by a reinstall only when the receipt
+    holds nothing beyond extras and a Python. Any other receipt that fixes the
+    version, and any unrecognised one, raises ``SystemExit`` with manual
+    instructions; receipt contents are not echoed (an index URL may carry
+    credentials).
+    """
+    import sys
+
+    prefix = Path(sys.prefix)
+    receipt = prefix / "uv-receipt.toml"
+    reason = "its uv receipt is missing or not in a layout DCT recognises"
+    try:
+        document = tomllib.loads(receipt.read_text(encoding="utf-8"))
+        tool = document["tool"]
+        own = [entry for entry in tool["requirements"] if entry.get("name") == dist_pkg()]
+        limits = [entry for key in ("constraints", "overrides") for entry in tool.get(key, [])
+                  if entry.get("name") == dist_pkg()]
+        if own and not any(_holds_version(entry) for entry in own + limits):
+            return ["uv", "tool", "upgrade", dist_pkg()]
+        if own:
+            reason = ("its uv receipt holds DCT at one version, and a reinstall from the "
+                      "recorded extras and Python alone could lose or change other settings")
+            command = _uv_reinstall_command(document)
+            managed = _uv_tool_dir()
+            if command and os.path.realpath(managed / dist_pkg()) == os.path.realpath(prefix):
+                return command
+            if command:
+                reason = (f"uv would install a second copy in {managed}. "
+                          f"Set UV_TOOL_DIR to {prefix.parent} first")
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        pass  # not a receipt in uv's layout — refuse below
+    raise SystemExit(
+        f"✗ DCT was not upgraded: {reason}.\n"
+        f"  Receipt: {receipt}\n"
+        "  Reinstall it manually without the recorded version:\n"
+        f"    uv tool install --upgrade --python <python> '{dist_pkg()}[<extras>]'\n"
+        "  Use the Python and extras from the receipt and repeat its other packages, commands,\n"
+        "  constraints, overrides, index and options. Keep its source: for an archive, name\n"
+        "  the archive of the new release."
+    )
+
+
 def upgrade_command(method: str) -> list[str] | None:
     """The shell command that upgrades dct for a given install method.
 
     Returns ``None`` for ``editable`` (no automated upgrade — pull the repo).
+    For ``uv`` it depends on the installation's receipt and may raise
+    ``SystemExit`` with manual instructions (see ``_uv_upgrade_command``).
     """
     import sys
 
+    if method == "uv":
+        return _uv_upgrade_command()
     return {
-        "uv": ["uv", "tool", "upgrade", dist_pkg()],
         "pipx": ["pipx", "upgrade", dist_pkg()],
         "pip": [sys.executable, "-m", "pip", "install", "-U", dist_pkg()],
     }.get(method)

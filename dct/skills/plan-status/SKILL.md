@@ -47,8 +47,7 @@ Active plans: 3
 ### Step 5: Optional drill-down
 
 The table is the final text of the turn — a report with no decision attached,
-so no dialog follows it: text written before a dialog can land in the
-thinking block, which the user sees only as a one-line summary. End it with one line: "Name a plan to see its sections." When the
+so no dialog follows it. End it with one line: "Name a plan to see its sections." When the
 user names one: `mcp__dct__get_plan(plan_id=<integer primary key>)` full dump + structured section
 tree.
 
@@ -66,6 +65,8 @@ tree.
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
+- **Readable decision material.** The owner can read everything a decision
+  rests on before answering it; in Claude Code the next rule says where.
 - **The screen travels inside the dialog.** What the owner must read before
   answering is the preview of the option it belongs to, at most 15 lines as
   the dialog shows them. The dialog wraps long lines itself, about 60

@@ -63,11 +63,12 @@ then re-call `pickup_work(<slug>, ...)` the same way.
 - **The user must decide** (several matching handoffs, Step 3): each handoff
   is the preview of its option.
 
-A handoff as a screen — header line, then the prompt verbatim, one line per
+A handoff as a screen — header line (`consumed` once it was consumed,
+`waiting` while it is only offered), then the prompt verbatim, one line per
 paragraph (the dialog wraps it), then its `context_summary` when present:
 
 ```
-Handoff #N [scope: X] from <created_at> by <created_by> — consumed
+Handoff #N [scope: X] from <created_at> by <created_by> — consumed | waiting
 --- BEGIN HANDOFF PROMPT ---
 <the full prompt text, verbatim>
 --- END HANDOFF PROMPT ---

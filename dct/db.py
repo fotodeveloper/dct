@@ -390,10 +390,10 @@ decisions = sa.Table(
 # One row per release of a project version, written in the SAME transaction as
 # the changelog stamp (core/changelog.release_entries) and advanced
 # forward-only by the release workflow (core/releases.advance_release):
-# stamped → files_written → committed → tagged → completed, or ended by an
-# explicit abandon_release (status 'abandoned', K-60) — the state machine lives
-# in core/releases.TRANSITIONS. `entry_ids` is the JSON array of the release's
-# exact entry set ([] for a version-only release). K-61: `candidate_sha` is
+# stamped → files_written → committed → tagged → pushed → completed, or ended
+# by an explicit abandon_release (status 'abandoned', K-60) — the state machine
+# lives in core/releases.TRANSITIONS. `entry_ids` is the JSON array of the
+# release's exact entry set ([] for a version-only release). K-61: `candidate_sha` is
 # immutable once written; `release_commit_sha` is set once. `manifest` (JSON
 # object: the expected artifacts and their content hashes) and `proof` (JSON
 # object: entry id → proving commits) are write-once per key.
@@ -732,8 +732,10 @@ sa.Index("ix_changelog_project_version_deleted", changelog_entries.c.project_id,
 sa.Index("ix_changelog_related_item", changelog_entries.c.related_item_id)
 sa.Index("ix_item_notes_item_deleted", item_notes.c.item_id, item_notes.c.deleted_at)
 sa.Index("ix_checkpoints_item_status_deleted", item_checkpoints.c.item_id, item_checkpoints.c.status, item_checkpoints.c.deleted_at)
-# Partial index: fast lookup of pending gates per item (hot path in resolve_item).
-# Condition must match the predicate in resolve_item exactly for planner to use it.
+# Partial index: pending gates per item (hot path in resolve_item). The query's
+# predicate (kind NOT IN NON_GATE_KINDS, core/checkpoints.py) implies this one
+# (kind != 'task'), so the index holds every row the query can return; keep that
+# implication when either side changes.
 sa.Index(
     "ix_checkpoints_pending_gate",
     item_checkpoints.c.item_id,

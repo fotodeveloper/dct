@@ -389,19 +389,7 @@ a new label.
    agent that edited a page file instead: take its proposals from what it
    wrote and NEVER publish the edited file — the page is rebuilt from the
    ledger below.
-   Which transport the agent can use depends on how it runs: an agent in an
-   INTERACTIVE session with the dct MCP server (the owner's Codex session, a
-   Claude Code session) writes `suggest_findings` itself under its own label
-   — then step 2 is already done (check `export_triage`: its participant and
-   its positions are there; never write them a second time). An agent run
-   NON-INTERACTIVELY (a fresh `codex exec` session as the counter-model, a
-   background subagent) cannot call MCP tools (its approval policy refuses
-   them): give it the blind export file and the checkout, run it in the
-   background and wait for it to finish (never cut it short with a short
-   timeout), ask it to write its answers as a file holding the map above
-   (e.g. `proposals-<label>.json` in the session scratchpad), and do step 2
-   yourself with `by` = that agent's label. The ledger records the proposer
-   either way; it never records who transported the file.
+   Every agent, the counter-model and a consultant alike, reads the cards from the blind export (`cards-blind.json`), never from `cards.json` or the page's HTML. Use the actual available transport: an agent with permitted DCT MCP writes `suggest_findings` directly under its own label, then the coordinator verifies the stored positions (`export_triage`) and skips duplicate writes. An agent without permitted MCP leaves its answers as a file holding the map above, for the coordinator to record with `by` = the actual proposer. A counter-model runs in a fresh session; wait for it to finish rather than cutting it short. Background/noninteractive execution alone neither proves nor disproves MCP availability. Never require Claude login or pretend an unavailable tool was called; inspect actual authorization/capability. The ledger records the proposer rather than the file transporter.
 2. Record them under the proposer's label, never under the transporter's:
    `dct triage suggest <code> --project <slug> --from-file <file> --by
    <proposer>` (role counter). The file holds exactly that map, never the
@@ -537,18 +525,32 @@ message".
    with its `plain.json`, and a description starting with the word "Closed" and the date, in the
    language of the conversation ("Closed <YYYY-MM-DD>" in English,
    "Zamknięty <YYYY-MM-DD>" in Polish).
-6. **Backlog → dct.** `mcp__dct__list_findings(project=<slug>,
-   cycle_id=<the closing cycle's id>, decision="backlog", limit=0)` — only
-   THIS cycle's backlog (never the project's whole backlog: earlier cycles
-   were handled at their own close), and of those only the findings whose
-   `item_id` is still empty (an already linked one is skipped).
-   When there are any, ONE AskUserQuestion: "Create dct items for the
-   backlog findings of <code>?" with the options "Promote to dct"
-   (recommended) — its preview: the screen, one line per finding (`K-n ·
-   title`, under 60 characters) — and "Not now". On "Promote to dct":
-   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>)` per
-   finding. Neither deciding nor closing creates an item by itself; note and
-   reject never create one.
+6. **Findings → dct.** `mcp__dct__list_findings(project=<slug>,
+   cycle_id=<the closing cycle's id>, decision="backlog", limit=0)`, and the
+   same call for `fix` and for `verify` — only THIS cycle's findings (never
+   the project's whole backlog: earlier cycles were handled at their own
+   close), and of those only the ones whose `item_id` is still empty (an
+   already linked one is skipped). When any are left, ONE optional
+   AskUserQuestion covers them all: "Create dct items for the findings of
+   <code>?" with the options:
+   - "Promote to dct" (recommended) — its preview: the screen, one line per
+     backlog finding (`K-n · title`, under 60 characters); left out when no
+     backlog finding is left;
+   - "Promote fix/verify too" — its preview: the same lines plus one per fix /
+     verify finding, marked `fix`, `verify` or `verify, not reproduced`; left
+     out when there is none;
+   - "Not now" — no item is created.
+
+   On a yes, one call per finding the chosen preview listed:
+   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>)`. The
+   one exception is a `verify` finding whose latest recorded verification
+   (the export's `verified`) is `not_reproduced`:
+   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>,
+   unconfirmed=true, checked_conditions=<what that verification checked>,
+   reopen_condition=<when to reopen, per the rubric>)` — it tags the item
+   `unreproduced`. Never pass `unconfirmed` for a `fix` or `backlog` finding,
+   nor for a check that was not run. Neither deciding nor closing creates an
+   item by itself; note and reject never create one.
 7. **Closure note.** When the review belongs to a tracked item (the item the
    reviewed work was done for), `mcp__dct__add_note(item_id, note="Triage
    <code> closed <YYYY-MM-DD>: <n> fix, <n> verify, <n> backlog, <n> reject,
@@ -557,12 +559,11 @@ message".
 8. **Report**: the link; which decisions approve fixes (each fix / verify K-n
    with its variant); for every open fix / verify finding one explicit
    follow-up sentence — who does what next (the fix to implement, or the
-   check to run and its reopen condition per the rubric; an unreproduced
-   verify goes to dct tagged `unreproduced`), since closing the triage
-   finished none of them; every `discuss` card as still open, the left-open
-   ones named as unanswered; the skipped cards, if any; the items promoted;
-   and, in plain words, that commit, push and release are NOT approved by
-   these answers.
+   check to run and its reopen condition per the rubric), with its item when
+   step 6 promoted it, since closing the triage finished none of them; every
+   `discuss` card as still open, the left-open ones named as unanswered; the
+   skipped cards, if any; the items promoted; and, in plain words, that
+   commit, push and release are NOT approved by these answers.
 
 ## Rules
 
@@ -572,6 +573,8 @@ message".
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
+- **Readable decision material.** The owner can read everything a decision
+  rests on before answering it; in Claude Code the next rule says where.
 - **The screen travels inside the dialog.** What the owner must read before
   answering is the preview of the option it belongs to, at most 15 lines as
   the dialog shows them. The dialog wraps long lines itself, about 60

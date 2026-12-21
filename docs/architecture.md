@@ -52,7 +52,7 @@ dct/core/engine.py       — [one impl] Engine bootstrap: bootstrap_engine
                            db.check_schema_ready; for every command that
                            promises no side effects)
 dct/core/limits.py       — [one impl] ensure_fits: column-length guard shared
-                           by every core writer (#792) — a value longer than
+                           by the core writers (#792) — a value longer than
                            its VARCHAR(N) is refused, never truncated; limits
                            read from the schema, never typed in
 dct/core/text.py         — [one impl] Free-text helpers shared by every
@@ -380,7 +380,7 @@ At runtime, the engine creates every MISSING table with all its indexes (`_creat
 
 Schema updates run on every engine bootstrap — verify destructive changes against a throwaway database and keep each step idempotent.
 
-Read-only commands (`dct pickup --consume never`, the MCP `get_context_snapshot` / `pickup_work(consume="false")` paths including project resolution, `dct release plan` / `status`, `dct clog candidates`, the previews of `dct release reconstruct` / `takeover` / `version-files`, `dct triage export` / `page` and the MCP `export_triage`, the cycle's resolution included) never bootstrap (K-84): they open the database read-only (`core.engine.readonly_engine` — SQLite `mode=ro` without a journal-mode change or file creation, PostgreSQL READ ONLY transactions), check that every table and column of the current schema exists (`db.check_schema_ready`) and otherwise refuse with a message naming `dct db upgrade`, the explicit bootstrap. Caveat: on a SQLite database already in WAL mode SQLite itself may create the `-wal` / `-shm` sidecar files for any reader, also a read-only one — the database file, its schema and its data stay unchanged.
+Read-only commands (`dct pickup --consume never`, the MCP `get_context_snapshot` / `pickup_work(consume="false")` paths including project resolution, the MCP `preview_plan_file` tool, `dct release plan` / `status`, `dct clog candidates`, the previews of `dct release reconstruct` / `takeover` / `version-files`, `dct triage export` / `page` and the MCP `export_triage`, the cycle's resolution included) never bootstrap (K-84): they open the database read-only (`core.engine.readonly_engine` — SQLite `mode=ro` without a journal-mode change or file creation, PostgreSQL READ ONLY transactions), check that every table and column of the current schema exists (`db.check_schema_ready`) and otherwise refuse with a message naming `dct db upgrade`, the explicit bootstrap. Caveat: on a SQLite database already in WAL mode SQLite itself may create the `-wal` / `-shm` sidecar files for any reader, also a read-only one — the database file, its schema and its data stay unchanged.
 
 SQLite URLs are built and parsed in ONE place (K-99): `dct.paths.sqlite_url(path)` renders through SQLAlchemy's own URL object and `dct.paths.sqlite_database_path(url)` parses with `make_url` — never by concatenating or slicing `sqlite:///`. SQLAlchemy 2.1 percent-decodes the database part of a URL and 2.0 does not, so a hand-built URL names another file on 2.1 as soon as the path holds a `%`; the helpers behave the same on both (the supported floor stays `sqlalchemy>=2.0.52`). A path the installed SQLAlchemy cannot express (a `?` on the 2.0 line) is refused instead of silently opening another file. A URL you write by hand into `dct.toml` follows the rules of the SQLAlchemy you run.
 
@@ -473,6 +473,13 @@ timeout_seconds = 30
 #   off  — disable the task-mirror hook entirely
 task_mirror = "auto"
 
+[integrations.codex]
+# Native plan mirroring (experimental; needs the host's update_plan events):
+#   auto      — append observed plan snapshots as checkpoints
+#   ask / off — skip
+# An unknown value is treated as "off" (the Claude key falls back to "auto").
+task_mirror = "auto"
+
 [web]
 host = "127.0.0.1"       # localhost-only by design
 port = 8787              # preferred port; auto_fallback scans upward if busy
@@ -512,7 +519,11 @@ cache read (zero network) that returns a one-line "newer release available" noti
 when the cached `latest` is strictly newer than the installed version. CLI commands
 print the notice on stderr; the MCP server appends it to its instructions at start.
 `dct upgrade` detects the install method (editable / uv tool / pipx / pip), runs the
-matching upgrade, and refreshes the skill/hook symlinks. Opt out via `[update] check = false`.
+matching upgrade, and refreshes detected integrations. For a standard uv tool
+pinned by the installer, DCT reinstalls the package without the pin and keeps
+the recorded Python and extras. If a pinned receipt includes other settings
+DCT cannot preserve, it stops with manual instructions.
+Use `[update] check = false` to disable the passive update check.
 
 ### MCP server registration: `~/.claude.json`
 
@@ -545,7 +556,7 @@ claude mcp add dct --scope user -- dct server
 
 Each Claude Code session spawns its own `dct server` subprocess, inheriting the session's working directory. MCP tools call `os.getcwd()` + `get_project_by_path()`, so zero-argument calls like `mcp__dct__add_changelog(category="fixed", entry="…")` auto-resolve the project from where you opened Claude Code. Pass `project=<slug>` explicitly to override.
 
-Project paths are stored canonically (`os.path.realpath`), and detection canonicalizes both sides before matching, so CWD detection works under symlinked roots (e.g. `/tmp` → `/private/tmp`) instead of silently failing.
+Project paths are stored canonically (`os.path.realpath`), and detection canonicalizes both sides before matching, so CWD detection works under symlinked roots (e.g. `/tmp` → `/private/tmp`) instead of silently failing. `dct project rename <slug> --path .` therefore stores the directory it is run in, and a blank `--path` is refused.
 
 ## Project registration & version detection
 

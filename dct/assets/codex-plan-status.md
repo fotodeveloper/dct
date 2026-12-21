@@ -47,8 +47,7 @@ Active plans: 3
 ### Step 5: Optional drill-down
 
 The table is the final text of the turn — a report with no decision attached,
-so no dialog follows it: text written before a dialog can land in the
-thinking block, which the user sees only as a one-line summary. End it with one line: "Name a plan to see its sections." When the
+so no dialog follows it. End it with one line: "Name a plan to see its sections." When the
 user names one: `mcp__dct__get_plan(plan_id=<integer primary key>)` full dump + structured section
 tree.
 
@@ -66,7 +65,7 @@ tree.
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
+**Readable decision material.** Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.

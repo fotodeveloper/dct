@@ -79,7 +79,7 @@ entry_tool = "list_plans / get_plan"
 [[skills]]
 name = "release"
 short_description = "Preview and execute an explicitly approved release"
-description = "[dct] Release a version with ONE question — dct first checks everything the release will do (the commit of uncommitted changes, the entries, the changelog section, the version files, the push), the owner sees one screen and answers once, then the local `dct release` workflow commits, stamps, tags and pushes, each verified. Use when: \"release\", \"bump version\", \"ship it\" — in any language."
+description = "[dct] Release a version on ONE screen — dct first checks everything the release will do (the commit of uncommitted changes, the entries, the changelog section, the version files, the push), the owner sees one screen and answers it once (the action and the version), then the local `dct release` workflow commits, stamps, tags and pushes, each verified. Use when: \"release\", \"bump version\", \"ship it\" — in any language."
 explicit_only = false
 body = "workflows/release.md"
 entry_tool = "dct release plan"

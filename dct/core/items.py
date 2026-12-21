@@ -561,14 +561,12 @@ def update_item(engine: sa.Engine, item_id: int, **kwargs) -> dict | None:
     no field, tag or note is written."""
     # v0.2+ guard: direct writes to `in_current_sprint` are forbidden.
     # The boolean is now derived from item_sprints; callers must use
-    # assign_item_to_sprint / remove_item_from_sprint instead. Internal
-    # auto-clear on terminal status transitions remains (see below).
+    # assign_item_to_sprint / remove_item_from_sprint instead.
     if "in_current_sprint" in kwargs:
         raise ValueError(
             "items.in_current_sprint is deprecated in v0.2.0 — use "
             "assign_item_to_sprint(item_id, sprint_id) or "
-            "remove_item_from_sprint(item_id, sprint_id) instead. "
-            "See docs/superpowers/specs/2026-04-17-plans-roadmaps-decisions-design.md §5.2."
+            "remove_item_from_sprint(item_id, sprint_id) instead."
         )
 
     # Tags are no longer a column (#611) — pull them out of kwargs as a

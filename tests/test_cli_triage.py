@@ -1312,7 +1312,7 @@ def test_a_code_outside_a_registered_project_needs_project(monkeypatch, capsys, 
     monkeypatch.chdir(elsewhere)
     code, _o, err = _run(monkeypatch, capsys, _subcommand(name), "rev-m",
                          *_command(name, tmp_path, template))
-    assert code == 1 and "Cannot detect project" in err
+    assert code == 1 and "--project <slug>" in err, err
 
 
 def test_config_get_prints_an_unset_template_as_empty(monkeypatch, capsys, tmp_path):

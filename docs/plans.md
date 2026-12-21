@@ -1,6 +1,6 @@
 # dct — Plans, Roadmaps & Decisions
 
-How dct indexes markdown plans, specs, roadmaps, ADRs, and retros: stable ULID anchors, DB-owned state, the ingest pipeline, and LLM-assisted classification. ← back to the [README](../README.md).
+How dct indexes markdown plans, specs, roadmaps, ADRs, and retros: stable ULID anchors, DB-owned state, the ingest pipeline, and rules-first classification with an optional configured command. ← back to the [README](../README.md).
 
 dct extends the flat items model with **hierarchical plans** — plan markdown files stay the source of truth for content, while dct indexes their structure (sections, checkpoints, decisions) and owns their state (done/pending/rejected, resolved/superseded).
 
@@ -10,7 +10,7 @@ dct extends the flat items model with **hierarchical plans** — plan markdown f
 |---|---|---|---|
 | **plan** | Markdown document indexed by dct (plan/spec/roadmap/ADR/retro/backlog) | MD file + DB index | DB |
 | **plan_section** | Heading (H1-H6) within a plan, ULID-anchored | MD (heading text) | DB (section_type, status) |
-| **plan_checkpoint** | `- [ ]` checkbox under a section | MD (text) | DB (pending/done/rejected) |
+| **plan_checkpoint** | `- [ ]` checkbox under a section | Markdown on first import, then the stored text | DB (pending/done/rejected) |
 | **sprint** | Named lifecycle-tracked unit of work | DB (first-class) | DB |
 | **decision** | ADR, sprint amendment, inline plan decision | DB (first-class) | DB |
 | **item** | tracked unit (issue/todo/feature/…) — can be promoted from a plan_section or plan_checkpoint | DB | DB |
@@ -39,10 +39,11 @@ Outside fenced code and front matter, HTML comments beginning with the reserved 
 
 ## State semantics
 
-- **MD file defines WHAT** the checkpoints and sections are.
+- **Markdown defines the initial content** of sections and checkpoints.
 - **DB owns WHEN** they are done (checkpoint status, section status, sprint assignment, decision lifecycle).
 - User edits `- [ ]` → `[x]` in MD **are NOT** read after first import — state is DB-only (use `complete_plan_checkpoint` MCP tool or CLI).
 - **First-import gate** (`plans.imported_at IS NULL`) reads `[x]` as `status='done'` once to capture pre-dct history; subsequent rescans ignore MD brackets.
+- **A rescan adds new checkboxes and updates headings.** It does not change the stored text, order or parent of a checkpoint that already has an anchor, and it keeps rows whose checkbox or heading was removed from the file (the preview lists them as retained). Reject a removed checkpoint with `reject_plan_checkpoint`.
 
 ## Discovery patterns
 
@@ -72,11 +73,11 @@ When `/dct-import` or the hook ingests a file:
 
 1. **Parse and prevalidate** (mechanical, code-fence-aware) → sections, checkpoints, existing ULID anchors, warnings. Refuse foreign/deleted plan, section or checkpoint identities before source-file or database effects.
 2. **Ensure ULIDs** — missing plan/section/checkpoint ULIDs are generated + structurally-derived parents filled.
-3. **Write-back** (atomic, `os.replace` via a private temporary file beside the plan) — insert missing ULID HTML comments while preserving original text, mixed line endings and the presence or absence of a final newline. DCT checks file identity and preserves POSIX mode bits and group ownership. It refuses to replace multiply linked files, files with unsupported ACLs, or files whose access controls cannot be safely preserved. New anchor lines use a nearby CR, LF or CRLF separator. If a database write fails after insertion, preview the anchored file again before retrying.
+3. **Write-back** (atomic, `os.replace` via a private temporary file beside the plan) — insert missing ULID HTML comments while preserving original text, mixed line endings and the presence or absence of a final newline. DCT checks file identity and preserves POSIX mode bits and group ownership. It refuses to replace multiply linked files, files with unsupported ACLs, or files whose access controls cannot be safely preserved. The plan must be a regular file; on Linux and macOS it must also be owned by the user running DCT and carry no setuid/setgid bits. Anchor write-back is supported on Linux, macOS and Windows; on another platform, or where DCT cannot read the file's ACL, the import stops before the file or the database changes. These conditions cover only the write-back: a file that already carries every anchor needs none. New anchor lines use a nearby CR, LF or CRLF separator. If a database write fails after insertion, preview the anchored file again before retrying.
 4. **Hash** → `sha256(file)` stored as `plans.source_hash`. Rescans match rows by ULID, including when the file hash is unchanged.
 5. **Upsert** plans/sections/checkpoints. On first import reads `[x]` as historical done-state. On rescan, MD brackets are ignored (DB owns state).
 6. **Classify uncertain sections** (when enabled) — apply the configured provider. Local rules are the default; unknown headings remain `uncertain`. An explicitly configured command can enrich them.
-7. **Manual precedence**: `classification_source="manual"` with a resolved type survives all later rescans, including changed headings and positive automatic inference, until explicitly reset to `uncertain` or another manual type. Heading/order/content still update normally. Automatic results use primary key, observed classification revision and unchanged inference input; stale results never overwrite an owner decision.
+7. **Manual precedence**: `classification_source="manual"` with a resolved type survives all later rescans, including changed headings and positive automatic inference, until explicitly reset to `uncertain` or another manual type. The section's heading, depth, order and parent still update normally. Automatic results use primary key, observed classification revision and unchanged inference input; stale results never overwrite an owner decision.
 
 ## Rules-first classification
 
@@ -86,7 +87,7 @@ To retain optional Claude enrichment, explicitly set `provider = "command"` and 
 
 Commands run as argv without a shell, with the classification prompt appended as one argument. Only a Claude executable receives the legacy `--model` option. A custom command receives its configured arguments unchanged plus the prompt. Before an ingest with effectively enabled command classification or an explicit batch begins, the known effective Claude model (explicit `--model` / `--model=` overrides the legacy default) is validated against the metadata storage limit. Invalid configuration on those paths runs no command and writes nothing. An explicit false ingest flag or false configuration default still imports structure without validating unused command configuration or invoking a provider; custom-command models remain unknown. A later command failure preserves and reports successful earlier batch sections. Missing executables, timeouts, errors and ambiguous output leave the section uncertain. Remote provider implementations remain future work. Successful classifications record actual rules/command/manual source, provider, known model, UTC classification time and a monotonic revision. Unknown legacy provenance stays null; prompt bodies, credentials and argv are never stored. A rules hit under command configuration is recorded as rules.
 
-`[plans].auto_resolve_uncertain` and the existing CLI/MCP switches still control whether the configured provider is consulted. Enabling resolution does not implicitly enable a network model.
+`[plans].auto_resolve_uncertain` and the existing CLI/MCP switches still control whether the configured provider is consulted. An MCP `preview_plan_file` or `ingest_plan_file` call that omits `auto_resolve_uncertain` uses the configured value; an explicit `true` or `false` overrides it for that call. Enabling resolution does not implicitly enable a network model.
 
 ## Explicit resolution of indexed sections
 
@@ -104,26 +105,25 @@ The setter returns `{id, ulid, section_type, classification_source, changed}`; s
 
 ## Classification rules
 
-The parser first applies regex patterns (high confidence, instant, no cost):
+The parser first applies regex patterns (high confidence, instant, no cost) to the heading text alone, whatever the heading level or the plan's `kind`. All patterns are case-insensitive; first match wins.
 
-- `sprint` — `^Sprint \d+:?`
-- `phase` — `^Phase \d+\b` or `^Phase [A-Z]\b`
-- `task` — `^Task \d[\d.-]*`
-- `block` — `^Block [A-Z]\d*`
-- `milestone` — `^Milestone [MA-Z]\d+`
-- `decision` — `^ADR[- ]\d+`
-- `changelog` — `^(Added|Changed|Fixed|Removed)$` (as H3 inside a plan)
-- `adr_section` — `^(Context|Decision|Consequences|Alternatives)$` (inside an ADR)
-- `reference` — `^(Appendix|References?|Open questions?)\b`
+- `sprint` — `^sprint\s+[\d.]+`
+- `phase` — `^phase\s+([\d]+|[a-z])\b`
+- `task` — `^task\s+[\w.-]+` (any word after "Task", so `Task list` matches too)
+- `block` — `^block\s+[a-z]\d*` (any word starting with a letter, so `Block diagram` matches too)
+- `milestone` — `^milestone\s+[a-z]\d+`
+- `decision` — `^adr[- ]\d+`
+- `changelog` — `^(added|changed|fixed|removed)\s*$` at any heading level, in any plan
+- `adr_section` — `^(context|decision|consequences|alternatives)\s*$` in any plan
+- `reference` — `^(appendix|references?|open\s+questions?)\b`
 - `prose` — numbered spec/plan headings: `^\d+(\.\d+)*\.?\s+\S` (covers `1. Problem`, `4.1 Glossary`, etc.)
-- **fallback** → `uncertain` with `needs_llm_review=true` → the LLM classifier picks up the slack.
+- **fallback** → `uncertain` with `needs_llm_review=true`. It stays uncertain until you set a type manually or an explicitly configured command resolves it.
 
 ## Hook-driven passive sync
 
-`dct/hooks/dct-plan-autoscan.sh` is a PostToolUse hook installed by `dct init`. It fires after `Edit`/`Write`/`MultiEdit` on files matching the discovery patterns.
+`dct/hooks/dct-plan-autoscan.sh` is a PostToolUse hook installed by `dct init`. It fires after `Edit`/`Write`/`MultiEdit` on files matching the discovery patterns. This entry in `~/.claude/settings.json` wires the hook:
 
-```bash
-# ~/.claude/settings.json — wire the hook
+```json
 {
   "hooks": {
     "PostToolUse": [
@@ -144,17 +144,19 @@ The parser first applies regex patterns (high confidence, instant, no cost):
 
 **Handles two cases**:
 - Brand-new plan file without ULIDs → full ingest + ULID injection on first save.
-- Already-tracked plan edit → hash compare → re-parse → upsert changed rows.
+- Already-tracked plan edit → re-parse → rows matched by ULID; new sections and checkboxes are added, changed headings updated.
 
 ## Promote section/checkpoint → item or sprint
 
 Plan fragments that deserve their own lifecycle can be promoted:
 
 ```
-mcp__dct__promote_section_to_item(section_id, item_type, priority?, title?)
-mcp__dct__promote_checkpoint_to_item(checkpoint_id, item_type, priority?, title?)
+mcp__dct__promote_section_to_item(section_id, item_type, priority?, title?, short_title?)
+mcp__dct__promote_checkpoint_to_item(checkpoint_id, item_type, priority?, title?, short_title?)
 mcp__dct__promote_section_to_sprint(section_id, code, name?, goal?, kind?)
 ```
+
+For the two item promotions, always pass `short_title`, a 2-4 word label; without it the new item has none. Each call creates a new item; promoting the same section or checkpoint again creates a second one.
 
 **`promote_section_to_sprint`** is the opt-in materialization of a `## Sprint N` plan heading into a first-class `sprints` row with a unique project-scoped `code`, lifecycle, and optional goal. Sections labeled `section_type='sprint'` are **not** auto-materialized — automatic promotion would cause namespace collisions (plan A's "Sprint 1" vs plan B's "Sprint 1" vs DB sprint "v0.2-ship"). The user picks `code` explicitly (e.g. `v0.2-hub`).
 

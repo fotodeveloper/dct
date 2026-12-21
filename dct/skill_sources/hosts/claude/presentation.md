@@ -1,3 +1,5 @@
+- **Readable decision material.** The owner can read everything a decision
+  rests on before answering it; in Claude Code the next rule says where.
 - **The screen travels inside the dialog.** What the owner must read before
   answering is the preview of the option it belongs to, at most 15 lines as
   the dialog shows them. The dialog wraps long lines itself, about 60

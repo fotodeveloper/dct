@@ -52,12 +52,16 @@
   and changes of decision or variant, verifications — card.verified, card.orig —, dependencies), fingerprint, options
   (radio variants tagged at the root | hotfix, every position of card.positions as a tag
   "voices: decision" on the variant it names — a position without a variant below the options —
-  and each holder's note under it), then at the bottom one accept action per position (D1) and
+  and each holder's note under it), then, collapsed, the coordinator's first departure from its
+  baseline (box.baseline: the baseline, the first proposal and its reason; never an exchange
+  change), then at the bottom one accept action per position (D1) and
   the owner's own decision and comment; a comment typed with an acceptance means "accepted with
-  changes". A card without positions keeps the coordinator's baseline decision (card.baseline,
-  §2.2) marked (data-rec-mark). TICK-OFF ROWS: an agreed card (card.agreed) of agreed_other /
-  agreed_fix is a row (by K-n): title, brief context, the chosen variant in full,
-  collapsed "rationale, other variants and full text" and "otherwise or a question", and an
+  changes". A revision counts as an exchange change only when it is current (not stale), changes
+  the decision or variant and carries a reason; note-only revisions and confirmations show their
+  note under the position and nothing else. A card without positions keeps the coordinator's
+  baseline decision (card.baseline, §2.2) marked (data-rec-mark). TICK-OFF ROWS: an agreed card
+  (card.agreed) of agreed_other / agreed_fix is a row (by K-n): title, brief context, the chosen
+  variant in full, collapsed "rationale, other variants and full text" and "otherwise or a question", and an
   "agree" tick at the bottom right whose label turns into "own decision" or "noted
   automatically"; the spot check row (card.spot) is expanded. Each of key_agreed / agreed_other
   / agreed_fix ends with a bar "decided n of m" and the bulk action, which accepts only
@@ -98,10 +102,10 @@
   texts per card (codex — the proposals in short — as a line of the card's plain block, under no
   voice's label), with a side-panel toggle plain / full / both (remembered per viewer under
   STORAGE_KEY + '-plain'). Plain texts never touch state, the decision text or the page data;
-  without the file nothing changes. It is the only file the page fetches.
+  without the file nothing changes. It is the only file the page fetches: a named font is used
+  only when the reader has it installed, otherwise the next one in its font-family.
 -->
 <title>Triage {{TOPIC}}</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
   :root {
     --bg: #f5f6f8; --surface: #ffffff; --surface-2: #eef0f4;

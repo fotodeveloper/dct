@@ -25,10 +25,10 @@ What you expected instead.
 **Environment**
 
 - dct version (`dct --version`):
-- Install method (uv tool / pipx / uvx / pip):
+- Install method (install_dct.sh / uv tool / pipx / uvx / pip):
 - Database backend (sqlite / postgresql):
 - OS:
-- Claude Code version (if MCP/skill related):
+- Client and version (Claude Code / Codex / other MCP client):
 
 **Logs / output**
 

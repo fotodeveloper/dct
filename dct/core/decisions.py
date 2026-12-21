@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 import sqlalchemy as sa
 
 from dct.core.ids import new_ulid
+from dct.core.limits import ensure_fits
 from dct.core.projects import resolve_project_id
 from dct.db import decisions, row_to_dict
 
@@ -46,10 +47,19 @@ def create_decision(
     source_lines: str | None = None,
     ulid: str | None = None,
 ) -> dict:
+    """Create a decision record. ValueError, with nothing written, on an
+    invalid kind / status, a blank title, a duplicate ref_code, or a title
+    (stripped) / ref_code / source_file / source_lines / ulid longer than its
+    column (ensure_fits — refused, never truncated)."""
     _validate(kind, VALID_KINDS, "kind")
     _validate(status, VALID_STATUSES, "status")
     if not title or not title.strip():
         raise ValueError("Decision title cannot be empty")
+    title = title.strip()
+    ensure_fits(decisions, {
+        "title": title, "ref_code": ref_code, "source_file": source_file,
+        "source_lines": source_lines, "ulid": ulid,
+    })
 
     decision_ulid = ulid or new_ulid()
     with engine.begin() as conn:
@@ -72,7 +82,7 @@ def create_decision(
                 project_id=project_id,
                 kind=kind,
                 ref_code=ref_code,
-                title=title.strip(),
+                title=title,
                 context=context,
                 decision=decision,
                 consequences=consequences,
@@ -189,6 +199,9 @@ def get_decision_by_ref_code(
 
 
 def update_decision(engine: sa.Engine, decision_id: int, **kwargs) -> dict | None:
+    """Update the given fields → the full decision dict, or None for an unknown
+    / soft-deleted id. ValueError, with nothing written, on an invalid kind /
+    status, no field to change, or a value longer than its column."""
     allowed = {
         "title", "context", "decision", "consequences", "alternatives",
         "status", "kind", "ref_code",
@@ -206,6 +219,7 @@ def update_decision(engine: sa.Engine, decision_id: int, **kwargs) -> dict | Non
         values[k] = v
     if not values:
         raise ValueError("No valid fields to update")
+    ensure_fits(decisions, values)
     values["updated_at"] = datetime.now(UTC)
 
     with engine.begin() as conn:

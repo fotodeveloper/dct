@@ -78,7 +78,7 @@ def test_manual_and_batch_plan_classification_have_real_typed_writers():
 def test_historical_import_preserves_history_without_a_release_workflow():
     """A history row cannot stamp unrelated unreleased entries or advance a version."""
     text = workflow("dct-import")
-    section = text[text.index("### Format F"):text.index("### Format G")]
+    section = text[text.index("### Format D"):text.index("### Format E")]
     assert "import_released_changelog(project=<slug>" in section
     assert 'released_at_source="import_time"' in section
     assert "neither current_version, unrelated unreleased entries nor release records" in section
@@ -191,3 +191,205 @@ def test_plan_import_consent_maps_to_a_real_boolean(host):
     assert 'auto_resolve_uncertain=true' in text
     assert 'auto_resolve_uncertain=false' in text
     assert '<the approved configured strategy>' not in text
+
+
+HOSTS = ("claude", "codex", "fallback")
+ROOT = SOURCES.parents[1]
+
+
+def flat(name, host):
+    return " ".join(workflow(name, host).split())
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_first_setup_on_a_machine_is_the_guided_setup(host):
+    """`dct init` covers Claude Code only: a Codex user sent there stays without DCT."""
+    from dct.cli import build_parser
+
+    text = flat("dct-init", host)
+    assert "never set up on this machine, run `dct setup` in the project directory" in text
+    assert "The legacy `dct init` still installs Claude Code only" in text
+    assert "run `dct init`" not in text
+    assert build_parser().parse_args(["setup"]).command == "setup"
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_version_probe_lists_the_files_in_the_order_the_code_reads_them(host):
+    """The version the preview shows is the one `dct project add` would detect."""
+    from dct.core.version import VERSION_FILES
+
+    text = flat("dct-init", host)
+    start = text.index("read the version from the first of")
+    probe = text[start:text.index("the same order `dct project add` uses", start)]
+    assert tuple(re.findall(r"`([^`]+)`", probe)) == VERSION_FILES
+    assert "malformed" in text[start:start + 500]
+    assert "detect_version(" not in text  # no command or tool exposes the function
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_import_questions_fit_four_options_and_keep_subset_and_cancel(host):
+    """A question dialog holds at most four options; a fifth cannot be shown."""
+    text = workflow("dct-import", host)
+    step = text[text.index("### Step 4"):text.index("### Step 5")]
+    _, files, entries = step.split("- options (at most 4):")
+    files = " ".join(files.split())
+    assert "up to 3 files" in files and '"All detected files"' in files
+    assert "names any subset" in files and "cancels the import" in files
+    options = re.findall(r'(?m)^  - `"([^"]+)"`', entries)
+    assert len(options) <= 4 and "Import all as listed" in options
+    assert any("skip" in o.lower() and "cancel" in o.lower() for o in options)
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_import_catalog_is_contiguous_and_names_the_configured_provider(host):
+    """Local rules are the default classifier; the text must not promise a model."""
+    text = workflow("dct-import", host)
+    assert "".join(re.findall(r"(?m)^### Format ([A-Z]) ", text)) == "ABCDEFGH"
+    assert "configured provider (local rules by default, or a configured command)" in " ".join(text.split())
+    for stale in ("LLM classification", "v0.1", "v0.2"):
+        assert stale not in text
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_triage_close_offers_one_promotion_question_for_every_promotable_decision(host):
+    """Fix and verify findings reach the ledger too; a failed check keeps its conditions."""
+    import inspect
+
+    from dct.mcp import server
+    from dct.workflows.triage import VERIFICATION_RESULTS
+
+    text = flat("triage", host)
+    step = text[text.index("6. **Findings → dct.**"):text.index("7. **Closure note.**")]
+    assert step.count("Create dct items for") == 1
+    for option in ('"Promote to dct"', '"Promote fix/verify too"', '"Not now"'):
+        assert option in step
+    calls = re.findall(r"promote_finding_to_item\(([^()]*)\)", step)
+    names = [set(re.findall(r"(\w+)=", call)) for call in calls]
+    assert names == [{"finding_id", "project"},
+                     {"finding_id", "project", "unconfirmed", "checked_conditions", "reopen_condition"}]
+    assert names[1] <= set(inspect.signature(server.promote_finding_to_item).parameters)
+    assert "not_reproduced" in VERIFICATION_RESULTS and "is `not_reproduced`" in step
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_listing_can_ask_for_items_waiting_on_a_gate(host):
+    """"What waits for my approval?" has a filter; the listing must offer it."""
+    import inspect
+
+    from dct.mcp import server
+
+    text = flat("track-list", host)
+    call = re.search(r"Call `mcp__dct__list_items\(([^)]*)\)`", text).group(1)
+    names = {arg.split("=")[0].strip() for arg in call.split(",")}
+    assert {"gate", "tag"} <= names <= set(inspect.signature(server.list_items).parameters)
+    assert "track-list --gates`" in text
+    assert 'pass `status=""` and show the `open` and `in_progress` rows' in text
+
+
+def test_a_waiting_item_in_progress_is_found_only_with_the_widened_status(srv):
+    """The reason for the `status=""` rule above, on the real tool."""
+    item = srv.create_item("feature", "Awaiting approval", project="test")
+    srv.add_checkpoint(item["id"], "Owner approves", kind="approval")
+    srv.update_item(item["id"], status="in_progress")
+    assert srv.list_items(project="test", gate="any")["rows"] == []
+    rows = srv.list_items(project="test", status="", gate="any")["rows"]
+    assert [row[0] for row in rows] == [item["id"]]
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_commit_carries_the_proof_rules_once(host):
+    """An installed skill has no docs/ beside it: the rules it cites travel with it."""
+    text = workflow("commit", host)
+    assert text.count("## Changelog proof: trailers and range") == 1
+    assert text.index("## Changelog proof") < text.index("## Workflow")
+
+
+def test_fallback_document_carries_the_proof_rules_once():
+    from dct.skill_render import render_all
+
+    text = render_all(ROOT)["docs/assistant-fallbacks.md"]
+    assert text.count("Changelog proof: trailers and range") == 1
+
+
+@pytest.mark.parametrize("host", HOSTS)
+@pytest.mark.parametrize("name", WORKFLOWS)
+def test_repository_docs_are_linked_by_a_full_url_with_a_real_anchor(host, name):
+    """A repo-relative path is dead once the skill is installed elsewhere."""
+    text = workflow(name, host)
+    assert not re.findall(r"(?<!/blob/main/)docs/(?:release-workflow|assistant-fallbacks)\.md", text)
+    assert "](release-workflow.md" not in text
+    doc = (ROOT / "docs/release-workflow.md").read_text(encoding="utf-8")
+    anchors = {re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+               for heading in re.findall(r"(?m)^#{1,6} (.+)$", doc)}
+    assert set(re.findall(r"docs/release-workflow\.md#([\w-]+)", text)) <= anchors
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_every_cited_rule_exists_in_the_same_rendering(host):
+    """A citation of another client's rule leaves the reader without the rule."""
+    cited = 0
+    for name in WORKFLOWS:
+        text = flat(name, host).lower()
+        rules = text[text.index("## rules"):]
+        for rule in re.findall(r"\(rules: ([^)]+)\)", text):
+            cited += 1
+            assert f"**{rule.strip(chr(34))}.**" in rules, (name, rule)
+        if host != "claude":
+            assert "thinking block" not in text, name
+    assert cited >= 3
+
+
+def test_proposal_transport_is_the_same_rule_for_every_client():
+    """How an agent runs does not prove whether it may call the MCP tools."""
+    texts = {(SOURCES / "hosts" / host / "proposal-transport.md").read_text(encoding="utf-8")
+             for host in HOSTS}
+    assert len(texts) == 1
+    assert "neither proves nor disproves MCP availability" in texts.pop()
+
+
+def test_handoff_probe_cites_a_line_the_draft_has():
+    text = workflow("handoff", "claude")
+    label = re.search(r"see the `([^`]+)` line in Step 2", text).group(1)
+    assert label in text[text.index("### Step 2"):text.index("### Step 3")]
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_handoff_report_is_english_and_counts_the_probe_only_when_it_runs(host):
+    text = flat("handoff", host)
+    assert "✓ Handoff #N saved" in text and "3 items (#22, #21, #6)" in text
+    assert "2 only when the Step 1 mirror probe runs" in text
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_pickup_header_tells_a_waiting_handoff_from_a_consumed_one(host):
+    """An option preview shows a handoff nobody has consumed yet."""
+    assert "by <created_by> — consumed | waiting" in workflow("pickup", host)
+
+
+def test_trailer_preferences_name_no_step_of_another_workflow():
+    """The fragment is shared by /commit and the reference, which has no Step 1."""
+    text = " ".join((SOURCES / "shared/trailer-preferences.md").read_text(encoding="utf-8").split())
+    assert "the project's `list_projects` row" in text and "before the commit screen" in text
+    assert "Step" not in text
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_release_promises_one_screen_not_one_question(host):
+    """The dialog asks for the action and the version: two answers on one screen."""
+    from dct.skill_render import load_manifest
+
+    text = flat("release", host)
+    assert text.count("the hand-over explanation (Rare cases)") == 2
+    assert "hand-over sentence" not in text
+    [entry] = [e for e in load_manifest(ROOT)["skills"] if e["name"] == "release"]
+    assert "ONE question" not in entry["description"]
+    assert "answers it once (the action and the version)" in entry["description"]
+
+
+def test_claude_md_snippet_names_the_place_the_installer_uses():
+    from dct import assets, paths
+
+    intro = " ".join(assets.claude_snippet_path().read_text(encoding="utf-8").split("\n---\n")[0].split())
+    installed = paths.dct_reference_path()
+    assert (f"places as `{installed.name}` in the platform config directory "
+            f"(normally `~/.config/{paths.FAMILY}/`)") in intro

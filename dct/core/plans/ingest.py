@@ -467,7 +467,7 @@ def _preview(engine, source):
     return view
 
 
-def preview_file(engine, file_path, project_slug, auto_resolve_uncertain=True):
+def preview_file(engine, file_path, project_slug, auto_resolve_uncertain=None):
     source = _read_source(engine, file_path, project_slug, auto_resolve_uncertain, bind_target=True)
     return _preview(engine, source)
 
@@ -583,6 +583,8 @@ def ingest_file(
         if section_id is None:
             continue
         existing_cp = get_plan_checkpoint_by_ulid(engine, cp.ulid)
+        # A rescan leaves an existing checkpoint alone on purpose: its state,
+        # text, order and parent stay as stored, even when its line changed.
         if existing_cp is None:
             initial_status = _checkpoint_status(cp, is_first_import)
             add_plan_checkpoint(

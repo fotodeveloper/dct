@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 import sqlalchemy as sa
 
 from dct.core.items import TERMINAL_STATUSES, _item_to_dict, _membership_count_exprs
+from dct.core.limits import ensure_fits
 from dct.core.projects import resolve_project_id
 from dct.core.records import validate_project_rows
 from dct.core.tags import tags_for_items_conn
@@ -76,9 +77,13 @@ def create_sprint(
 
     `code` (optional) is a short handle — "0.5", "M0", "sprint-v0.1-ship".
     If provided, uniqueness is enforced per project (partial-index in db.py).
+    A stripped `name` or a `code` longer than its column raises ValueError
+    before any write (ensure_fits — refused, never truncated).
     """
     if not name or not name.strip():
         raise ValueError("Sprint name cannot be empty")
+    name = name.strip()
+    ensure_fits(sprints, {"name": name, "code": code})
     _validate(kind, VALID_KINDS, "kind")
     _validate(status, VALID_STATUSES, "status")
     if status == "deferred":
@@ -105,7 +110,7 @@ def create_sprint(
             sprints.insert()
             .values(
                 project_id=project_id,
-                name=name.strip(),
+                name=name,
                 code=code,
                 kind=kind,
                 status=status,
@@ -251,7 +256,8 @@ def update_sprint(engine: sa.Engine, sprint_id: int, **kwargs) -> dict | None:
     `code` gets the same per-project uniqueness pre-check as create_sprint —
     a friendly ValueError instead of a raw IntegrityError. `name`, when
     supplied, is stripped and rejected if blank (same rule as create_sprint) so
-    update can never store a name create_sprint would have refused.
+    update can never store a name create_sprint would have refused. A `name` or
+    `code` longer than its column refuses the whole call (ValueError).
 
     Returns the updated sprint dict, or None when the id is unknown / deleted.
     """
@@ -273,6 +279,7 @@ def update_sprint(engine: sa.Engine, sprint_id: int, **kwargs) -> dict | None:
         values[k] = v
     if not values:
         raise ValueError("No valid fields to update")
+    ensure_fits(sprints, values)
 
     now = datetime.now(UTC)
 
@@ -535,6 +542,7 @@ def _ensure_current_sprint_conn(
     sprint_name = (name or "Current sprint").strip()
     if not sprint_name:
         raise ValueError("Sprint name cannot be empty")
+    ensure_fits(sprints, {"name": sprint_name})
     row = conn.execute(
         sprints.insert()
         .values(

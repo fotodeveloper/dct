@@ -13,12 +13,13 @@ Markdown files fall into three buckets; each uses a different tool:
 
 | Bucket       | Files                                                       | Tool                                     |
 | ------------ | ----------------------------------------------------------- | ---------------------------------------- |
-| **Plan-like**| plans, specs, ADRs, roadmaps, retros, backlogs              | `mcp__dct__ingest_plan_file` (v0.2 pipeline) |
-| **Issue-like**| ORCH-N / BUG-N custom-field files, TODOS with inline status | v0.1 items + checkpoints (see Pattern Catalog below) |
+| **Plan-like**| plans, specs, ADRs, roadmaps, retros, backlogs              | `mcp__dct__ingest_plan_file` (plan pipeline) |
+| **Issue-like**| ORCH-N / BUG-N custom-field files, TODOS with inline status | items + checkpoints (item path, see Pattern Catalog below) |
 | **Changelog**| CHANGELOG.md, changelog.md, changelog_unreleased.md         | `add_changelog` for unreleased; `import_released_changelog` for history |
 
-The v0.2 pipeline handles ULID injection, `[x]` historical state, and
-optional LLM classification of uncertain sections in one call — you don't
+The plan pipeline handles ULID injection, `[x]` historical state, and
+optional classification of uncertain sections with the configured provider
+(local rules by default, or a configured command) in one call — you don't
 re-implement Pattern Catalog logic for plan-like files.
 
 ## Key principle
@@ -39,9 +40,9 @@ Typical patterns (file name heuristic):
   - `docs/plans/*.md`, `docs/specs/*.md`, `docs/adr/*.md`, `docs/retros/*.md`
   - `ROADMAP.md`, `TODOS.md`, `FUTURE.md`, `BACKLOG.md`
   - `SPRINT*.md`, `PLAN*.md`
-- **Issue-like** (→ v0.1 items path):
+- **Issue-like** (→ item path):
   - `ISSUES.md`, `BUGS.md`, `*issues*.md`, `*orchestrator*.md`
-- **Changelog** (→ `add_changelog`):
+- **Changelog** (→ `add_changelog` / `import_released_changelog`):
   - `CHANGELOG.md`, `changelog.md`, `changelog_unreleased.md`
 
 ### Step 2: Choose one import path per file
@@ -52,17 +53,22 @@ Use the filename and content to distinguish plan structure, independent issues a
 
 **Plan-like file.** Request `mcp__dct__preview_plan_file(file_path, project, auto_resolve_uncertain=false)` on the same server as the import. For proposed enrichment, preview again with `auto_resolve_uncertain=true` before approval. Preview reads the complete file and existing rows without writing anchors or running a provider. If the tool is missing, returns an error or cannot read the intended project, stop this file before approval.
 
-Show the returned project, resolved absolute path, title, kind, existing plan ID if present, first-import status and whether the file will be rewritten. Use the returned sections and checkpoints in source order. Explain structural updates with their previous values, manual types, retained rows, orphan skips, missing anchors with line numbers (including `plan_anchor_insert_line` after any YAML front matter), warnings and which classifications remain pending. A line reference denotes a new parent. Show the effective provider and the possible external command cost before asking permission. Never invent future identifiers or classification outcomes. Keep the exact `preview_digest` with that proposal.
+Show the returned project, resolved absolute path, title, kind, existing plan ID if present, first-import status and whether the file will be rewritten. Use the returned sections and checkpoints in source order. Explain structural updates with their previous values, manual types, retained rows, orphan skips, missing anchors with line numbers (including `plan_anchor_insert_line` after any YAML front matter), warnings and which classifications remain pending. A checkpoint whose parent section has no anchor yet names that parent by its line number. Show the effective provider and the possible external command cost before asking permission. Never invent future identifiers or classification outcomes. Keep the exact `preview_digest` with that proposal.
 
 **Issue-like or changelog file.** Use the applicable Pattern Catalog mapping to preview the proposed rows, duplicates and ambiguities.
 
 ### Step 4: Present review — AskUserQuestion pipeline
 
 First AskUserQuestion:
-- question: "Found N files. Which to import?"
-- options: one per file formatted `TODOS.md (304 lines) — checkbox TODOs`,
-  plus `"All detected files"`, `"Pick subset (I'll list)"`, `"Cancel"`.
-- On subset: follow-up multi-select AskUserQuestion.
+- question: "Found N files. Which to import? Under Other: name any set of
+  files, or cancel." — with more than 3 files it also names the rest ("Also
+  found: <file>, <file>.")
+- options (at most 4): up to 3 files, one per option, formatted
+  `TODOS.md (304 lines) — checkbox TODOs`, plus `"All detected files"` (with
+  one file: that file and `"Cancel"`).
+- Other names any subset, listed files included ("TODOS.md and BUGS.md");
+  "cancel" there, or dismissing the dialog, cancels the import: nothing is
+  written.
 
 For a selected plan-like file, collect approval for exactly one `ingest_plan_file` call. Use the complete Step 3 preview with its exact `preview_digest`. Size the presentation by displayed lines after wrapping, including headings and explanations. These plan-specific rules take precedence over the general dialog layout below.
 
@@ -74,29 +80,32 @@ Offer “Import this plan”, “Edit in my own editor”, “Skip this file” 
 
 For each selected issue-like or changelog file, ONE AskUserQuestion with the proposed table inside
 it — the preview of "Import all as listed", on "Details" pages when longer
-than 15 lines (Rules: "The screen travels inside the dialog"):
+than 15 lines (Rules: readable decision material):
 - question: "Proceed with <file>? (N entries, M ambiguous)"
-- options:
+- options (at most 4):
   - `"Import all as listed"`
   - `"Resolve ambiguities one-by-one"` — one AskUserQuestion per flagged row
   - `"Edit first"` — free-text AskUserQuestion, parse corrections, ask
     again with the corrected table
-  - `"Skip this file"`
-  - `"Cancel import"`
+  - `"Skip / cancel — I will say which"` — the owner says "skip" (this file
+    only, the next selected file follows) or "cancel" (the import ends
+    here); neither writes a row of this file, and rows of files already
+    imported stay
 
 ### Step 5: Execute
 
 For issue-like and changelog files, check existing items/history before importing to avoid a known duplicate. Imports are per operation, not a whole-file transaction; retain every acknowledged id and report partial completion. After an ambiguous write response inspect its result before retrying.
 
-**For plan-like files** (v0.2 pipeline):
+**For plan-like files** (plan pipeline):
 - Call `mcp__dct__ingest_plan_file` with separate top-level parameters: the approved absolute `file_path`, `project`, the same boolean `auto_resolve_uncertain` and the exact `preview_digest`. Use true only with approval for the configured strategy. If any input changes or approval is stale, show a fresh preview and obtain approval again. Never drop the digest to bypass a refusal.
 - The tool handles ULID injection, DB upsert, first-import `[x]` historical
-  state, and optional LLM classification in one call.
+  state, and optional classification with the configured provider in one
+  call.
 - This DOES modify the MD file by injecting `<!-- dct:plan/section/cp:<ULID> -->`
   HTML comments — this is intentional; the anchors are the stable cross-cut
   between file and DB. A later database error can leave the source already anchored.
 
-For each confirmed issue-like or changelog entry (legacy v0.1 path):
+For each confirmed issue-like or changelog entry (item path):
 1. Items: `mcp__dct__create_item(...)` — **REMEMBER the returned `id`** per entry.
    Pass a `short_title` for every item: a 2-4 word English noun phrase naming
    what it is about (≤ 50 chars, no item number, no project name), derived
@@ -143,7 +152,7 @@ Mapping:
 - `item_type` defaults to `todo` unless entry text matches type triggers
   ("bug", "crash", "error" → issue; "add X" → feature; etc.)
 
-### Format C — Custom issue format (ORCH-N, BUG-N)
+### Format B — Custom issue format (ORCH-N, BUG-N)
 
 ```markdown
 ## ORCH-3 — Scheduler race on concurrent writes
@@ -171,7 +180,7 @@ rolled back. Default to the suggested existing tag; when the new bucket is
 genuinely wanted, call `mcp__dct__add_tag(name=..., force=true)` once, then
 re-run the import batch.
 
-### Format E — Keep-a-Changelog with [Unreleased]
+### Format C — Keep-a-Changelog with [Unreleased]
 
 Standard format:
 ```markdown
@@ -188,7 +197,7 @@ Mapping:
 - Bullet → `entry`
 - Only import `[Unreleased]` section by default (past versions already released)
 
-### Format F — Keep-a-Changelog WITHOUT [Unreleased]
+### Format D — Keep-a-Changelog WITHOUT [Unreleased]
 
 Some projects have only historical version sections. Ask whether to import the latest version as explicitly unreleased, import the exact historical rows with their stated versions/dates, or skip. A latest-as-unreleased choice uses `add_changelog` and is explicitly shown as such; it is not a discovered historical release.
 
@@ -200,7 +209,7 @@ A stated date-only value becomes 00:00:00 UTC on that day; full timestamps requi
 
 Per-row failure leaves earlier successful rows intact: report exact acknowledged ids, failed/unattempted rows and cause. An ambiguous response is inspected before any retry, never blindly imported again. No automatic branch/worktree attribution is made for historical events. Historical import changes neither current_version, unrelated unreleased entries nor release records. Never use add→release stamping, `release_changelog`, advance, tags, commits, reconstruction or compensating deletion for import. Preserve source Markdown for changelog/issue rows.
 
-### Format G — Empty subsections
+### Format E — Empty subsections
 
 ```markdown
 ## [Unreleased]
@@ -214,7 +223,7 @@ Skip empty subsections gracefully — do not create placeholder items. If
 ALL subsections under [Unreleased] are empty, treat the file as "no
 unreleased content" and move on.
 
-### Format H — Independent ideas (prose or loose bullets)
+### Format F — Independent ideas (prose or loose bullets)
 
 ```markdown
 ## Maybe someday
@@ -228,7 +237,7 @@ Mapping:
 - Each H2/bullet → `item_type="idea"`, `priority="future"`
 - Description = the prose underneath (first 500 chars)
 
-### Format I — Conventional-commit style entries
+### Format G — Conventional-commit style entries
 
 ```markdown
 - feat(parser): add Python support
@@ -243,7 +252,7 @@ Mapping (useful when importing from git log turned into markdown):
 - `revert:` / `remove:` → `category="removed"`
 - Text after `:` → `entry`
 
-### Format J — No-changelog graceful case
+### Format H — No-changelog graceful case
 
 If the project has NO changelog file, do NOT error. Report: `"No changelog
 file found — skipping changelog import"` and continue with items only.
@@ -300,6 +309,8 @@ If an issue-like file is pure prose without structure, offer to import as a sing
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
+- **Readable decision material.** The owner can read everything a decision
+  rests on before answering it; in Claude Code the next rule says where.
 - **The screen travels inside the dialog.** What the owner must read before
   answering is the preview of the option it belongs to, at most 15 lines as
   the dialog shows them. The dialog wraps long lines itself, about 60
@@ -313,14 +324,14 @@ The common consent boundary is the exact readable proposal before the user's exp
   4), each with that page as its preview; its answer is not a decision.
 
 When a user decision is needed, use `AskUserQuestion`. Long text is in previews and Details pages, never in option labels or descriptions. A Details answer is reading, not approval.
-- **Plan-like files → `ingest_plan_file`** — v0.2 pipeline owns ULID injection
+- **Plan-like files → `ingest_plan_file`** — the plan pipeline owns ULID injection
   and first-import state semantics. Do not re-implement these inline.
 - **Issue-like / changelog files → items / changelog path** — uses the Pattern
   Catalog above.
 - **Plan-like ingest DOES modify source files** — it injects HTML-comment
   ULID anchors. Preview their locations at Step 3.
   Other formats: NEVER modify source files.
-- **Provenance notes are mandatory for v0.1 items** — every legacy-path
+- **Provenance notes are mandatory on the item path** — every imported
   item gets `add_note("Imported from <file> on <date>")`. Plan-like entries
   have `plans.source_file` + `plans.imported_at` which serve the same role.
 - **Respect stale-file skip list** — do not even offer those to the user.

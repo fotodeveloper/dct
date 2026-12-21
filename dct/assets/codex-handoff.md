@@ -182,10 +182,10 @@ Remember the returned `handoff_id`.
 ### Step 4: Report
 
 ```
-✓ Handoff #N zapisany
-  Sprint: 3 itemy (#22, #21, #6)
+✓ Handoff #N saved
+  Sprint: 3 items (#22, #21, #6)
   Scope: sprint-v0.2
-  Prompt: "Zacznij od #22..." (142 chars)
+  Prompt: "Start with #22..." (142 chars)
 
 Next session: $pickup
 ```
@@ -198,7 +198,7 @@ Next session: $pickup
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
+**Readable decision material.** Codex uses only an eligible question UI that is available and allowed in the current mode and can display the complete decision material. Never use a Plan-only or optional-question-only tool for permission. Otherwise present the complete proposal in visible assistant text and ask directly for an explicit reply, keeping the action choices named by the workflow. Do not switch mode or force a new conversation to ask. Long content is shown in full before acceptance. Workflow references to option previews, dialogs and Details pages describe the readable decision material: when that UI is unavailable, render those same complete screens/pages visibly and obtain the reply in text; a summary page alone is not acceptance of omitted pages. Version and action choices stay separate semantic choices even when one visible reply names both.
 - Never modify sprint membership without the user's "Save" on a draft whose
   `Sprint:` line shows the change. The default is "unchanged" — a sprint spans
   sessions (ADR #57); a handoff designates the next slice, it does not re-plan
@@ -221,7 +221,8 @@ Codex uses only an eligible question UI that is available and allowed in the cur
   `remove_item_from_current_sprint`). Never pick one silently.
 - Unknown/foreign item ids make `handoff_work` fail atomically (nothing
   written) — report the error verbatim and re-ask, don't retry blindly.
-- Round-trip budget: preflight = 1 parallel message (2 calls), finale = 1 call.
+- Round-trip budget: preflight = 1 parallel message (1 call, 2 only when the
+  Step 1 mirror probe runs), finale = 1 call.
   If you find yourself sequencing `set_sprint` → `create_handoff`, you are off
   the rails (the "sprint only, no prompt" branch writes no handoff at all,
   and uses `set_sprint` only for an accepted replace).

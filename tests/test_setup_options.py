@@ -163,8 +163,15 @@ def test_both_clients_are_attempted_and_missing_jq_is_reported_separately(tmp_pa
         assert "claude (hooks)" in result.stderr and "dct doctor --client claude" in result.stdout
         assert result.stdout.count("Missing: jq") >= 2
     else:
-        assert "claude" in result.stderr
+        assert "claude: MCP and skills installed" not in result.stdout
         assert "claude: installed" not in result.stdout
+        # Claude itself is incomplete, not only its hooks (the healthy case).
+        assert "dct doctor (claude, codex (hooks))" in result.stderr
+        if claude_state == "malformed":
+            assert "claude: Client setup incomplete" in result.stderr
+            assert claude.read_text() == "{"
+        else:
+            assert "claude: DCT MCP disabled" in result.stdout
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")

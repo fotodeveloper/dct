@@ -166,7 +166,8 @@ def assistant_question(words, endpoint, official, renewal, review):
         "options": [{"value": key, "label": words[key].split(" ", 1)[1]} for key in ("yes", "no", "details")],
     }
     if official:
-        question.update(policy=["dct", "privacy", "--lang", language_code(words)], policy_label=words["policy"])
+        question.update(policy=["dct", "privacy", "--lang", language_code(words)],
+                        policy_label=words["policy"].split(" ", 1)[1])
     return question
 
 
@@ -175,19 +176,21 @@ class Back(Exception):
 
 
 def ask(words, endpoint, official, navigation=None):
-    yes, no, more = [words[key].split(" ", 1) for key in ("yes", "no", "details")]
+    yes, no, more, policy = [words[key].split(" ", 1) for key in ("yes", "no", "details", "policy")]
     labels = [f"[{yes[0]} / Enter] {yes[1]}", f"[{no[0]}] {no[1]}"]
     answers = {"n": False, "no": False, "y": True, "yes": True}
     for choice, tokens in ((True, yes), (False, no), ("details", more)):
         for token in tokens:
             answers[token.casefold()] = choice
+    # Latin P stays valid in every language, like the English yes and no.
+    policy_replies = {"p", *(token.casefold() for token in policy)}
     page = "summary"
     while True:
         buttons = labels.copy()
         if page == "summary":
             buttons.append(f"[{more[0]}] {more[1]}")
         elif page == "details" and official:
-            buttons.append(f"[P] {words['policy']}")
+            buttons.append(f"[{policy[0]}] {policy[1]}")
         can_go_back = page != "summary" or (navigation and navigation["back"])
         if can_go_back:
             buttons.append(f"[<] {words['back']}")
@@ -207,7 +210,7 @@ def ask(words, endpoint, official, navigation=None):
                 page = "summary"
                 preview(words, endpoint, official)
             continue
-        if page == "details" and official and reply in ("p", words["policy"].casefold()):
+        if page == "details" and official and reply in policy_replies:
             show_notice(language_code(words))
             page = "policy"
             continue

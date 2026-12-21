@@ -11,7 +11,7 @@ The native workflows for the current client are preferred. When a named skill is
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
 
@@ -28,63 +28,6 @@ No mandatory extra lookup or preflight is added to AUTO pickup. Preserve its one
 Identify the actual assistant client. Capability and identity information must come from the running host.
 
 When a shared read (`get_context_snapshot` or `pickup_work(consume="false")`, CLI `dct pickup --consume never`) refuses with SchemaNotReady, explain that setup or a schema upgrade is required. Propose `dct db upgrade` with explicit consent, then retry the original read only after that migration succeeds. Never invoke an unrelated writer to trigger a hidden migration. A SQLite reader may create WAL/SHM sidecars; it does not initialize the database, change journal mode, schema or data. Do not infer this guarantee for other list/get tools.
-
-## Changelog proof: trailers and range (shared by `commit` and `release`)
-
-A changelog entry is **proven** for a release when a commit in the release
-range names its id in a `Changelog:` trailer. `commit` writes the trailers,
-the release workflow reads them. The rules are implemented ONCE in code —
-`dct/workflows/release/proof.py` (trailers, reverts, squash signals) and
-`dct/workflows/release/plan.py` (range, provenance, candidates) — and
-computed read-only by two commands whose JSON schemas, range rule (K-71),
-revert rule (K-68), squash heuristic and its limits (K-69) and provenance
-(K-70) are documented in [release-workflow.md](release-workflow.md):
-
-- `dct release plan [-P slug] [--version V | --patch|--minor|--major]
-  [--entries <ids> | --no-entries] --json` — the release plan of the
-  current checkout; on the CLI path its `snapshot` / `snapshot_digest` is
-  what the owner approves (K-80) — `release` reads it for routing and
-  approves the preview's screen instead. No side effects.
-- `dct clog candidates [-P slug] --json` — `commit`'s candidates:
-  `confirmed` vs `uncertain`, minus the ids the range already proves, plus
-  the staged file list.
-
-The essentials an assistant must know to write and read proof (the code is
-authoritative):
-
-- **Trailer format** (written by `commit`): one line `Changelog: <id>, <id>`
-  — ids ascending, comma + space — in the final trailer block, before
-  `Co-Authored-By:`. Release commits (`release: vX.Y.Z`) carry none.
-- **What counts** (per commit of the range): git's trailer parser
-  (`%(trailers:key=Changelog,valueonly,separator=%x2C)`) plus every body line
-  matching `^Changelog: [0-9]+(, [0-9]+)*$` in column 0. The strict format is
-  RESERVED (K-66): a column-0 line in an example counts too, so quote or
-  indent examples; quoted, bulleted and indented lines never count.
-- **Range**: from the nearest release tag that is an ancestor of the
-  candidate; the plan flags `confirm_required` when that is not the tag of
-  `current_version` (show it, the owner confirms) and `approximate` when no
-  ancestor tag exists (warn).
-- **Reverts**: `commit` writes reverts with git's standard message
-  (`Revert "<subject>"` + `This reverts commit <sha>.`) — that is what the
-  workflow detects; the reverted commit's ids lose their proof.
-- **Squash merges lose trailers**: a title-only squash drops the bodies, a
-  local `git merge --squash` indents them. The plan proposes ONE collective
-  attestation per source branch (`attestation_groups`) — a proposal the
-  owner confirms, never an automatic assignment. Recommended merge modes:
-  [release-workflow.md](release-workflow.md#merge-policy).
-- **Uncertain entries** (`branch_source='server'` — the MCP server's own
-  checkout — or no provenance) and every entry on a **detached HEAD** are
-  never attached as found: match them against the staged diff, ask, and
-  confirm them with `update_changelog(entry_id, branch=<current>,
-  worktree=<toplevel>)` (detached: `worktree` only) first. Never fall into an
-  unfiltered list of every branch. The commit hook's count is only a gate
-  (are there entries at all?), never proof that an entry belongs to the
-  commit — the trailer set is always chosen from the final staged diff.
-- **Attestation** — the only way to add proof after the fact — is the empty
-  commit `chore: attest changelog entries` created by `dct release attest
-  --entries <ids> --confirm` once the owner confirms the changes are in the
-  candidate (in `release`: the owner's "Release with all N" or "Change
-  something" answer, and `apply --consent` makes the same commit).
 
 ## `/clog` fallback
 
@@ -177,7 +120,7 @@ release time.
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
@@ -202,10 +145,66 @@ Use the available MCP discovery mechanism. No client-specific discovery tool, ta
 Load `list_projects`, `count_unreleased_changelog`, `list_changelog` and `update_changelog` before preflight when deferred.
 
 The trailer format and the range / proof rules are implemented ONCE by the
-release workflow (`dct clog candidates --json`, `dct release plan --json`;
-schemas in `docs/release-workflow.md`) and described in
-`docs/assistant-fallbacks.md` ("Changelog proof: trailers and range") — on
-divergence the code and that doc win.
+release workflow (`dct clog candidates --json`, `dct release plan --json`);
+see "Changelog proof" below. On divergence the code wins.
+
+#### Changelog proof: trailers and range (shared by `commit` and `release`)
+
+A changelog entry is **proven** for a release when a commit in the release
+range names its id in a `Changelog:` trailer. `commit` writes the trailers,
+the release workflow reads them. The rules are implemented ONCE in code —
+`dct/workflows/release/proof.py` (trailers, reverts, squash signals) and
+`dct/workflows/release/plan.py` (range, provenance, candidates) — and
+computed read-only by two commands whose JSON schemas, range rule, revert
+rule, squash heuristic and its limits and provenance are documented in the
+DCT repository
+(https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md):
+
+- `dct release plan [-P slug] [--version V | --patch|--minor|--major]
+  [--entries <ids> | --no-entries] --json` — the release plan of the
+  current checkout; on the CLI path its `snapshot` / `snapshot_digest` is
+  what the owner approves — `release` reads it for routing and
+  approves the preview's screen instead. No side effects.
+- `dct clog candidates [-P slug] --json` — `commit`'s candidates:
+  `confirmed` vs `uncertain`, minus the ids the range already proves, plus
+  the staged file list.
+
+The essentials an assistant must know to write and read proof (the code is
+authoritative):
+
+- **Trailer format** (written by `commit`): one line `Changelog: <id>, <id>`
+  — ids ascending, comma + space — in the final trailer block, before
+  `Co-Authored-By:`. Release commits (`release: vX.Y.Z`) carry none.
+- **What counts** (per commit of the range): git's trailer parser
+  (`%(trailers:key=Changelog,valueonly,separator=%x2C)`) plus every body line
+  matching `^Changelog: [0-9]+(, [0-9]+)*$` in column 0. The strict format is
+  RESERVED: a column-0 line in an example counts too, so quote or
+  indent examples; quoted, bulleted and indented lines never count.
+- **Range**: from the nearest release tag that is an ancestor of the
+  candidate; the plan flags `confirm_required` when that is not the tag of
+  `current_version` (show it, the owner confirms) and `approximate` when no
+  ancestor tag exists (warn).
+- **Reverts**: `commit` writes reverts with git's standard message
+  (`Revert "<subject>"` + `This reverts commit <sha>.`) — that is what the
+  workflow detects; the reverted commit's ids lose their proof.
+- **Squash merges lose trailers**: a title-only squash drops the bodies, a
+  local `git merge --squash` indents them. The plan proposes ONE collective
+  attestation per source branch (`attestation_groups`) — a proposal the
+  owner confirms, never an automatic assignment. Recommended merge modes:
+  https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md#merge-policy
+- **Uncertain entries** (`branch_source='server'` — the MCP server's own
+  checkout — or no provenance) and every entry on a **detached HEAD** are
+  never attached as found: match them against the staged diff, ask, and
+  confirm them with `update_changelog(entry_id, branch=<current>,
+  worktree=<toplevel>)` (detached: `worktree` only) first. Never fall into an
+  unfiltered list of every branch. The commit hook's count is only a gate
+  (are there entries at all?), never proof that an entry belongs to the
+  commit — the trailer set is always chosen from the final staged diff.
+- **Attestation** — the only way to add proof after the fact — is the empty
+  commit `chore: attest changelog entries` created by `dct release attest
+  --entries <ids> --confirm` once the owner confirms the changes are in the
+  candidate (in `release`: the owner's "Release with all N" or "Change
+  something" answer, and `apply --consent` makes the same commit).
 
 #### Workflow
 
@@ -322,8 +321,7 @@ screen lists it. The files staged here are shown on the Step 6 screen, where
 
 The trailer is the proof the release workflow reads later: an entry no
 commit names is released only after an explicit attestation. The rules are
-computed by the workflow, not by this skill (`dct/workflows/release/`,
-schema `docs/release-workflow.md`):
+computed by the workflow, not by this skill (see "Changelog proof" above):
 
 1. **Candidates** — Step 4 is done, the index is final. Run
    `dct clog candidates --json` in the current checkout. It returns
@@ -342,10 +340,9 @@ schema `docs/release-workflow.md`):
    HEAD no row is confirmed: this checkout's candidates remain uncertain.
    Client rows from another branch remain `other_branch`, never a confirmed
    list of every branch. Exclude `already_proven` ids under the same release
-   range, trailer, revert and squash rules of "Changelog proof: trailers and
-   range" (Tool discovery); disclose an
-   approximate or unverifiable range, never treat the raw list as proof.
-   Then apply Steps 2–5 below: compare the complete staged diff and obtain
+   range, trailer, revert and squash rules of "Changelog proof" above;
+   disclose an approximate or unverifiable range, never treat the raw list
+   as proof. Then apply items 2–5 below: compare the complete staged diff and obtain
    consent before confirming an uncertain row against the actual checkout.
 2. **Match against the complete `git diff --cached`** (and `staged_files`):
    keep the `confirmed` candidates whose entry text / `source_file` describe
@@ -378,7 +375,7 @@ schema `docs/release-workflow.md`):
 
 The screen — the staged files, the full message and the entries the trailer
 marks as done — travels inside the dialog, as the preview of the "Commit"
-option (Rules: "The screen travels inside the dialog"):
+option (Rules: readable decision material):
 
 ```
 Commit on feat/x — 2 files
@@ -406,7 +403,7 @@ dialog. NEVER commit without the owner's "Commit" on this screen.
   new `git diff --cached`, then ask the dialog again with the new screen.
 - **"Stop"** → nothing is committed; the index stays as it is.
 
-**Trailers** follow the project's stored preferences from the Step 1
+**Trailers** follow the project's stored preferences from the project's
 `list_projects` row, applied without a question:
 
 - `commit_co_authored_by` true → a `Co-Authored-By:` trailer (the actual host-supplied identity); false → none.
@@ -414,7 +411,7 @@ dialog. NEVER commit without the owner's "Commit" on this screen.
   session (only its real host-supplied link); false → none. A session
   link is written only on a stored true (yes).
 - null = not answered yet (never a "no"): ask ONCE — one decision interaction
-  before the screen, both preferences in it — store the answers with
+  before the commit screen, both preferences in it — store the answers with
   `dct project trailers <slug> --co-authored-by on|off --session-link on|off`
   and apply them; the question never comes again for that project.
 
@@ -493,7 +490,7 @@ Report: `✓ Committed abc1234 — feat(core): add checkpoint CRUD (v0.1.0) · C
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 - NEVER commit without the owner's "Commit" on the Step 6 screen (files,
   message, entries); "Stop" commits nothing.
 - NEVER select the `Changelog:` trailer before the staging is final, and NEVER
@@ -526,12 +523,13 @@ Markdown files fall into three buckets; each uses a different tool:
 
 | Bucket       | Files                                                       | Tool                                     |
 | ------------ | ----------------------------------------------------------- | ---------------------------------------- |
-| **Plan-like**| plans, specs, ADRs, roadmaps, retros, backlogs              | `mcp__dct__ingest_plan_file` (v0.2 pipeline) |
-| **Issue-like**| ORCH-N / BUG-N custom-field files, TODOS with inline status | v0.1 items + checkpoints (see Pattern Catalog below) |
+| **Plan-like**| plans, specs, ADRs, roadmaps, retros, backlogs              | `mcp__dct__ingest_plan_file` (plan pipeline) |
+| **Issue-like**| ORCH-N / BUG-N custom-field files, TODOS with inline status | items + checkpoints (item path, see Pattern Catalog below) |
 | **Changelog**| CHANGELOG.md, changelog.md, changelog_unreleased.md         | `add_changelog` for unreleased; `import_released_changelog` for history |
 
-The v0.2 pipeline handles ULID injection, `[x]` historical state, and
-optional LLM classification of uncertain sections in one call — you don't
+The plan pipeline handles ULID injection, `[x]` historical state, and
+optional classification of uncertain sections with the configured provider
+(local rules by default, or a configured command) in one call — you don't
 re-implement Pattern Catalog logic for plan-like files.
 
 #### Key principle
@@ -552,9 +550,9 @@ Typical patterns (file name heuristic):
   - `docs/plans/*.md`, `docs/specs/*.md`, `docs/adr/*.md`, `docs/retros/*.md`
   - `ROADMAP.md`, `TODOS.md`, `FUTURE.md`, `BACKLOG.md`
   - `SPRINT*.md`, `PLAN*.md`
-- **Issue-like** (→ v0.1 items path):
+- **Issue-like** (→ item path):
   - `ISSUES.md`, `BUGS.md`, `*issues*.md`, `*orchestrator*.md`
-- **Changelog** (→ `add_changelog`):
+- **Changelog** (→ `add_changelog` / `import_released_changelog`):
   - `CHANGELOG.md`, `changelog.md`, `changelog_unreleased.md`
 
 ##### Step 2: Choose one import path per file
@@ -565,17 +563,22 @@ Use the filename and content to distinguish plan structure, independent issues a
 
 **Plan-like file.** Request `mcp__dct__preview_plan_file(file_path, project, auto_resolve_uncertain=false)` on the same server as the import. For proposed enrichment, preview again with `auto_resolve_uncertain=true` before approval. Preview reads the complete file and existing rows without writing anchors or running a provider. If the tool is missing, returns an error or cannot read the intended project, stop this file before approval.
 
-Show the returned project, resolved absolute path, title, kind, existing plan ID if present, first-import status and whether the file will be rewritten. Use the returned sections and checkpoints in source order. Explain structural updates with their previous values, manual types, retained rows, orphan skips, missing anchors with line numbers (including `plan_anchor_insert_line` after any YAML front matter), warnings and which classifications remain pending. A line reference denotes a new parent. Show the effective provider and the possible external command cost before asking permission. Never invent future identifiers or classification outcomes. Keep the exact `preview_digest` with that proposal.
+Show the returned project, resolved absolute path, title, kind, existing plan ID if present, first-import status and whether the file will be rewritten. Use the returned sections and checkpoints in source order. Explain structural updates with their previous values, manual types, retained rows, orphan skips, missing anchors with line numbers (including `plan_anchor_insert_line` after any YAML front matter), warnings and which classifications remain pending. A checkpoint whose parent section has no anchor yet names that parent by its line number. Show the effective provider and the possible external command cost before asking permission. Never invent future identifiers or classification outcomes. Keep the exact `preview_digest` with that proposal.
 
 **Issue-like or changelog file.** Use the applicable Pattern Catalog mapping to preview the proposed rows, duplicates and ambiguities.
 
 ##### Step 4: Present review — decision interaction pipeline
 
 First decision interaction:
-- question: "Found N files. Which to import?"
-- options: one per file formatted `TODOS.md (304 lines) — checkbox TODOs`,
-  plus `"All detected files"`, `"Pick subset (I'll list)"`, `"Cancel"`.
-- On subset: follow-up multi-select decision interaction.
+- question: "Found N files. Which to import? Under Other: name any set of
+  files, or cancel." — with more than 3 files it also names the rest ("Also
+  found: <file>, <file>.")
+- options (at most 4): up to 3 files, one per option, formatted
+  `TODOS.md (304 lines) — checkbox TODOs`, plus `"All detected files"` (with
+  one file: that file and `"Cancel"`).
+- Other names any subset, listed files included ("TODOS.md and BUGS.md");
+  "cancel" there, or dismissing the dialog, cancels the import: nothing is
+  written.
 
 For a selected plan-like file, collect approval for exactly one `ingest_plan_file` call. Use the complete Step 3 preview with its exact `preview_digest`. Size the presentation by displayed lines after wrapping, including headings and explanations. These plan-specific rules take precedence over the general dialog layout below.
 
@@ -587,29 +590,32 @@ Offer “Import this plan”, “Edit in my own editor”, “Skip this file” 
 
 For each selected issue-like or changelog file, ONE decision interaction with the proposed table inside
 it — the preview of "Import all as listed", on "Details" pages when longer
-than 15 lines (Rules: "The screen travels inside the dialog"):
+than 15 lines (Rules: readable decision material):
 - question: "Proceed with <file>? (N entries, M ambiguous)"
-- options:
+- options (at most 4):
   - `"Import all as listed"`
   - `"Resolve ambiguities one-by-one"` — one decision interaction per flagged row
   - `"Edit first"` — free-text decision interaction, parse corrections, ask
     again with the corrected table
-  - `"Skip this file"`
-  - `"Cancel import"`
+  - `"Skip / cancel — I will say which"` — the owner says "skip" (this file
+    only, the next selected file follows) or "cancel" (the import ends
+    here); neither writes a row of this file, and rows of files already
+    imported stay
 
 ##### Step 5: Execute
 
 For issue-like and changelog files, check existing items/history before importing to avoid a known duplicate. Imports are per operation, not a whole-file transaction; retain every acknowledged id and report partial completion. After an ambiguous write response inspect its result before retrying.
 
-**For plan-like files** (v0.2 pipeline):
+**For plan-like files** (plan pipeline):
 - Call `mcp__dct__ingest_plan_file` with separate top-level parameters: the approved absolute `file_path`, `project`, the same boolean `auto_resolve_uncertain` and the exact `preview_digest`. Use true only with approval for the configured strategy. If any input changes or approval is stale, show a fresh preview and obtain approval again. Never drop the digest to bypass a refusal.
 - The tool handles ULID injection, DB upsert, first-import `[x]` historical
-  state, and optional LLM classification in one call.
+  state, and optional classification with the configured provider in one
+  call.
 - This DOES modify the MD file by injecting `<!-- dct:plan/section/cp:<ULID> -->`
   HTML comments — this is intentional; the anchors are the stable cross-cut
   between file and DB. A later database error can leave the source already anchored.
 
-For each confirmed issue-like or changelog entry (legacy v0.1 path):
+For each confirmed issue-like or changelog entry (item path):
 1. Items: `mcp__dct__create_item(...)` — **REMEMBER the returned `id`** per entry.
    Pass a `short_title` for every item: a 2-4 word English noun phrase naming
    what it is about (≤ 50 chars, no item number, no project name), derived
@@ -656,7 +662,7 @@ Mapping:
 - `item_type` defaults to `todo` unless entry text matches type triggers
   ("bug", "crash", "error" → issue; "add X" → feature; etc.)
 
-##### Format C — Custom issue format (ORCH-N, BUG-N)
+##### Format B — Custom issue format (ORCH-N, BUG-N)
 
 ```markdown
 ## ORCH-3 — Scheduler race on concurrent writes
@@ -684,7 +690,7 @@ rolled back. Default to the suggested existing tag; when the new bucket is
 genuinely wanted, call `mcp__dct__add_tag(name=..., force=true)` once, then
 re-run the import batch.
 
-##### Format E — Keep-a-Changelog with [Unreleased]
+##### Format C — Keep-a-Changelog with [Unreleased]
 
 Standard format:
 ```markdown
@@ -701,7 +707,7 @@ Mapping:
 - Bullet → `entry`
 - Only import `[Unreleased]` section by default (past versions already released)
 
-##### Format F — Keep-a-Changelog WITHOUT [Unreleased]
+##### Format D — Keep-a-Changelog WITHOUT [Unreleased]
 
 Some projects have only historical version sections. Ask whether to import the latest version as explicitly unreleased, import the exact historical rows with their stated versions/dates, or skip. A latest-as-unreleased choice uses `add_changelog` and is explicitly shown as such; it is not a discovered historical release.
 
@@ -713,7 +719,7 @@ A stated date-only value becomes 00:00:00 UTC on that day; full timestamps requi
 
 Per-row failure leaves earlier successful rows intact: report exact acknowledged ids, failed/unattempted rows and cause. An ambiguous response is inspected before any retry, never blindly imported again. No automatic branch/worktree attribution is made for historical events. Historical import changes neither current_version, unrelated unreleased entries nor release records. Never use add→release stamping, `release_changelog`, advance, tags, commits, reconstruction or compensating deletion for import. Preserve source Markdown for changelog/issue rows.
 
-##### Format G — Empty subsections
+##### Format E — Empty subsections
 
 ```markdown
 ## [Unreleased]
@@ -727,7 +733,7 @@ Skip empty subsections gracefully — do not create placeholder items. If
 ALL subsections under [Unreleased] are empty, treat the file as "no
 unreleased content" and move on.
 
-##### Format H — Independent ideas (prose or loose bullets)
+##### Format F — Independent ideas (prose or loose bullets)
 
 ```markdown
 ## Maybe someday
@@ -741,7 +747,7 @@ Mapping:
 - Each H2/bullet → `item_type="idea"`, `priority="future"`
 - Description = the prose underneath (first 500 chars)
 
-##### Format I — Conventional-commit style entries
+##### Format G — Conventional-commit style entries
 
 ```markdown
 - feat(parser): add Python support
@@ -756,7 +762,7 @@ Mapping (useful when importing from git log turned into markdown):
 - `revert:` / `remove:` → `category="removed"`
 - Text after `:` → `entry`
 
-##### Format J — No-changelog graceful case
+##### Format H — No-changelog graceful case
 
 If the project has NO changelog file, do NOT error. Report: `"No changelog
 file found — skipping changelog import"` and continue with items only.
@@ -813,15 +819,15 @@ If an issue-like file is pure prose without structure, offer to import as a sing
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
-- **Plan-like files → `ingest_plan_file`** — v0.2 pipeline owns ULID injection
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+- **Plan-like files → `ingest_plan_file`** — the plan pipeline owns ULID injection
   and first-import state semantics. Do not re-implement these inline.
 - **Issue-like / changelog files → items / changelog path** — uses the Pattern
   Catalog above.
 - **Plan-like ingest DOES modify source files** — it injects HTML-comment
   ULID anchors. Preview their locations at Step 3.
   Other formats: NEVER modify source files.
-- **Provenance notes are mandatory for v0.1 items** — every legacy-path
+- **Provenance notes are mandatory on the item path** — every imported
   item gets `add_note("Imported from <file> on <date>")`. Plan-like entries
   have `plans.source_file` + `plans.imported_at` which serve the same role.
 - **Respect stale-file skip list** — do not even offer those to the user.
@@ -839,20 +845,20 @@ Use the available MCP discovery mechanism. No client-specific discovery tool, ta
 ### dct-init — bootstrap or register
 
 Diagnoses dct's integration for this client, repairs it on the owner's answer, and
-registers the current project. The machine-wide `dct init` stays with the owner, in a terminal.
+registers the current project. The first setup on a machine is `dct setup` (Step 1), not this skill.
 
 This is often the owner's FIRST contact with dct, so it leads by the hand:
 the probes run silently, then ONE dialog explains what dct does and what
 registering changes, shows what was detected instead of asking for it, and
 asks only what the owner really chooses — each option saying in plain words
 what it does and why. Everything the owner reads before answering travels
-through the supported host presentation (Rules: exact readable consent).
+through the supported host presentation (Rules: readable decision material).
 
 #### Workflow
 
 ##### Step 1: Probe global bootstrap state
 
-Identify the actual client, then use its supported `dct integrate status <client> --json` and `dct doctor --client <client> --json` diagnostics. A generic MCP connection does not prove installed skills, hooks or publishing. For a packaged client, offer its full repair only after showing exact effects and receiving Repair consent; re-probe afterwards. Missing/outdated owned reference can be repaired; foreign/edited content remains untouched with path/remedy. Valid JSON on exit 1 is still a diagnosis; absent reference JSON means unknown, not foreign. A reference problem alone does not block registration. Without a supported adapter, give the manual MCP registration/reconnect next step and report the limitation, never invent a client repair or use Claude installation on another client. Interactive `dct init` runs only in the owner's terminal and currently installs Claude; package upgrade is separate from integration repair.
+Identify the actual client, then use its supported `dct integrate status <client> --json` and `dct doctor --client <client> --json` diagnostics. A generic MCP connection does not prove installed skills, hooks or publishing. For a packaged client, offer its full repair only after showing exact effects and receiving Repair consent; re-probe afterwards. Missing/outdated owned reference can be repaired; foreign/edited content remains untouched with path/remedy. Valid JSON on exit 1 is still a diagnosis; absent reference JSON means unknown, not foreign. A reference problem alone does not block registration. Without a supported adapter, give the manual MCP registration/reconnect next step and report the limitation, never invent a client repair or use Claude installation on another client. If DCT was never set up on this machine, run `dct setup` in the project directory (in a terminal, or ask the assistant to run it and answer its questions in the conversation); it configures the database and the selected clients. Any other client still needs the manual registration above. The legacy `dct init` still installs Claude Code only. Package upgrade is separate from integration repair.
 
 ##### Step 2: Probe current project registration (before any setup question)
 
@@ -918,7 +924,12 @@ Step 5:
    Q2); none → no script yet (Step 5, Q2).
 4. **What to show instead of asking**: folder = CWD; slug =
    `basename(CWD)`, lowercased, non-alnum → `-`; name = the slug;
-   `(detected_version, source_file)` = `dct.core.version.detect_version(folder)`.
+   `(detected_version, source_file)`: read the version from the first of
+   `VERSION`, `pyproject.toml`, `package.json`, `Cargo.toml`,
+   `src-tauri/tauri.conf.json` — the same order `dct project add` uses — and
+   pass it with `--version` (Step 6). A file that is missing, malformed or
+   holds no version is skipped, the next one is tried; none left → no
+   version detected.
 5. **Tracking files** for the report's `Next:` line (Step 7).
 
 What the version-sync script is, for the questions below: dct's release
@@ -927,7 +938,8 @@ What the version-sync script is, for the questions below: dct's release
 else a script named exactly `./scripts/version-sync.sh`, automatically, with
 no setting to switch it on — once, in an isolated temporary worktree — and
 the owner approves the files it changes as the project's version-file
-contract at the first release (`docs/release-workflow.md`).
+contract at the first release (in the DCT repository:
+https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md).
 
 **The script changes ONLY the version files** (the version fields of
 `pyproject.toml`, `package.json`, `Cargo.toml`, …) and nothing else.
@@ -963,7 +975,8 @@ Each decision is recorded for the Step 7 report: "✓ Handled N conflicts:
 
 ##### Step 5: The registration dialog — ONE decision interaction
 
-Up to four questions in ONE dialog. A question is asked only when it is a
+ONE dialog holds Q1, then Q2 and Q3 where they apply, and Q4 only where this
+client's section below defines it. A question is asked only when it is a
 real choice; what was detected is shown, never asked. Plain words: no
 "slug", "template" or "sentinel" in a question or an option.
 
@@ -1039,7 +1052,7 @@ the other script does. Branch on the path found:
           version = "0.2.1"  →  version = "0.3.0"
         It never builds, tags, pushes or publishes anything.
 
-        When it runs: once per release, before you approve it, in a temporary copy of the project; the release screen shows the change it makes. It works once it is committed — commit takes it along with your work.
+        When it runs: before you approve it, in a temporary project copy. Each preview or version option can run it again. The release screen shows its changes. It works once it is committed — commit takes it along with your work.
 
         Why: the released package then carries the same version as its tag and its changelog section.
         ```
@@ -1141,7 +1154,7 @@ nothing), so the hint says where to go — the owner runs it when they want.
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 - **Idempotent probes first.** Safe to re-run at any time — an already
   registered project gets its configuration status (Step 2) and no setup
   question; only a commit-line preference that is not answered yet is
@@ -1150,9 +1163,10 @@ Use the current host's eligible consent UI when it exposes complete previews; ot
   version are shown in the "Register" preview, never asked one by one;
   "Change the name or version" covers the unusual case.
 - **Single source of truth for bootstrap.** The skill never
-  re-implements MCP/skill/hook installation and never runs `dct init`
-  (interactive — the owner runs it in a terminal) or `dct upgrade` (it also
-  upgrades the package). A partial current-client integration or a missing
+  re-implements MCP/skill/hook installation and never runs the legacy
+  `dct init` (interactive, installs Claude Code only) or `dct upgrade` (it
+  also upgrades the package). A machine without DCT gets the `dct setup`
+  line of Step 1. A partial current-client integration or a missing
   owned reference is repaired with its client-specific command from Step 1,
   only after the owner's Repair answer.
 - **Single source of truth for registration and the script.** Skill calls
@@ -1346,10 +1360,10 @@ Remember the returned `handoff_id`.
 ##### Step 4: Report
 
 ```
-✓ Handoff #N zapisany
-  Sprint: 3 itemy (#22, #21, #6)
+✓ Handoff #N saved
+  Sprint: 3 items (#22, #21, #6)
   Scope: sprint-v0.2
-  Prompt: "Zacznij od #22..." (142 chars)
+  Prompt: "Start with #22..." (142 chars)
 
 Next session: pickup
 ```
@@ -1362,7 +1376,7 @@ Next session: pickup
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 - Never modify sprint membership without the user's "Save" on a draft whose
   `Sprint:` line shows the change. The default is "unchanged" — a sprint spans
   sessions (ADR #57); a handoff designates the next slice, it does not re-plan
@@ -1385,7 +1399,8 @@ Use the current host's eligible consent UI when it exposes complete previews; ot
   `remove_item_from_current_sprint`). Never pick one silently.
 - Unknown/foreign item ids make `handoff_work` fail atomically (nothing
   written) — report the error verbatim and re-ask, don't retry blindly.
-- Round-trip budget: preflight = 1 parallel message (2 calls), finale = 1 call.
+- Round-trip budget: preflight = 1 parallel message (1 call, 2 only when the
+  Step 1 mirror probe runs), finale = 1 call.
   If you find yourself sequencing `set_sprint` → `create_handoff`, you are off
   the rails (the "sprint only, no prompt" branch writes no handoff at all,
   and uses `set_sprint` only for an accepted replace).
@@ -1488,11 +1503,12 @@ A handoff the user must read before choosing must be completely visible in the s
 - **The user must decide** (several matching handoffs, Step 3): each handoff
   is the preview of its option.
 
-A handoff as a screen — header line, then the prompt verbatim, one line per
+A handoff as a screen — header line (`consumed` once it was consumed,
+`waiting` while it is only offered), then the prompt verbatim, one line per
 paragraph (the dialog wraps it), then its `context_summary` when present:
 
 ```
-Handoff #N [scope: X] from <created_at> by <created_by> — consumed
+Handoff #N [scope: X] from <created_at> by <created_by> — consumed | waiting
 --- BEGIN HANDOFF PROMPT ---
 <the full prompt text, verbatim>
 --- END HANDOFF PROMPT ---
@@ -1610,7 +1626,7 @@ work is in flight.
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 - **Long text never goes into the question text or an option label or
   description** — they stay short and self-contained. A handoff prompt or
   context_summary the user must read before deciding is a preview of that
@@ -1703,7 +1719,7 @@ Report acknowledged ids, remaining uncertain count and reasons for unresolved/sk
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
 
@@ -1756,8 +1772,7 @@ Active plans: 3
 ##### Step 5: Optional drill-down
 
 The table is the final text of the turn — a report with no decision attached,
-so no dialog follows it: text written before a dialog can land in the
-thinking block, which the user sees only as a one-line summary. End it with one line: "Name a plan to see its sections." When the
+so no dialog follows it. End it with one line: "Name a plan to see its sections." When the
 user names one: `mcp__dct__get_plan(plan_id=<integer primary key>)` full dump + structured section
 tree.
 
@@ -1775,7 +1790,7 @@ tree.
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
@@ -1784,12 +1799,14 @@ Use the available MCP discovery mechanism. No client-specific discovery tool, ta
 
 ## `/release` fallback
 
-### release — one screen, one answer
+### release — one screen, one dialog
 
 The release is EXECUTED by the local workflow — `dct release plan / prepare /
 apply / resume / abandon / reconstruct / takeover / version-files / status`,
-all with `--json` (schemas, order of effects, refusals:
-`docs/release-workflow.md`; code: `dct/workflows/release/`). This skill runs
+all with `--json` (schemas, order of effects, refusals, in the DCT
+repository:
+https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md;
+code: `dct/workflows/release/`). This skill runs
 the DIALOG, in ONE workflow from the first plan to the pushed tag: it reads
 what the workflow reports, shows the owner one screen, and passes the
 owner's answer back as flags.
@@ -1891,7 +1908,7 @@ future releases changed; one line saying so is enough.
 | `kind == "resume"` and `executor.record.progress_owner == "dct"` | dct, on the consent STORED on the record | **Resume path** → `dct release resume` at once when the owner asked to continue (no second question) |
 | `kind == "resume"` and `executor.record.executor == "own"` | the project's own release tool | **Resume path** → hand over: its tool finishes it through the ledger path; dct runs nothing and takes nothing over |
 | `kind == "resume"` and `executor.record.consent == false` | nobody automatically — a `dct` record stamped outside `apply` | **Resume path** → offer `dct release takeover` (a NEW consent the owner approves) or the ledger path |
-| `kind == "release"` and `executor.project == "own"` | the project's own release tool | the hand-over sentence (Rare cases), then STOP |
+| `kind == "release"` and `executor.project == "own"` | the project's own release tool | the hand-over explanation (Rare cases), then STOP |
 | `kind == "release"` and `executor.project == "dct"` | dct | Step 2 |
 
 Every later plan of this dialog is routed by the same table. For a new
@@ -2206,9 +2223,10 @@ project before any write (`details.executor`). Explain the handover briefly and 
 "proj-a is released with its own tool, not by dct. Ready for it: #3, #4;
 waiting: #1, #2. Run that tool; it records the release in dct." (the ids
 from the plan's `entries.proven` and `entries.unproven`). Its tool follows
-`docs/release-workflow.md#integrating-a-projects-own-release-tool`: it
-stamps through the ledger with `expected_executor="own"` and reports each
-verified effect, the tag with its `tag_proof`. Never run a command stored
+https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md#integrating-a-projects-own-release-tool
+(in the DCT repository): it stamps through the ledger with
+`expected_executor="own"` and reports each verified effect, the tag with its
+`tag_proof`. Never run a command stored
 anywhere in its place. A release its tool made before release records
 existed is recorded by the **Legacy path** (the `--evidence` row) only when
 the owner asks for it.
@@ -2580,7 +2598,7 @@ middle column, the identifiers only under Technical details:
 | `details.process_groups`, `details.process_group` | a dct that was killed left processes running (`process_groups`, beside `lock` and `holder`; `[]` = it cannot be verified), or a version script could not be stopped (`process_group`) — the repository may still be written to | never loop and never clear it yourself: show the groups and the hint of `details.error`; the owner decides (ends those processes and clears the lock file as the message says); only then the same command once |
 | `details.lock` WITH `details.reason` | `lock: null` — the lock's identity cannot be determined: the project has no registered path (`reason: "no_path"`) or its path cannot be verified (`"unverifiable_path"`, with its `path`); dct never locks on a substitute key: "dct doesn't know where proj-a lives on this computer." | this is not a busy lock: the owner registers or corrects the path (`dct project rename <slug> --path <dir>`), or the command is run where the registered path exists; then the same command once |
 | `details.lock` WITH `details.holder` (no `process_groups`) | exit 1: another release command holds the repository's operation lock (pid, action, start): "Another release command is running (process 4242, since 12:03)." | stop with the sentence; the same command again only when the owner says the other command has ended ("run release again" → the Finish question when a commit was made) — never on your own, never loop |
-| `details.executor`, `details.consent` | the project (`executor: "own"`) or the record (`own`, or `consent: null` — stamped outside `apply`) is not executed by dct: "proj-a is released with its own tool." | a new release: the hand-over sentence (Rare cases); a record: the Resume path — the own tool's ledger path, or for a `dct` record the takeover (a NEW consent); this dialog runs nothing in its place |
+| `details.executor`, `details.consent` | the project (`executor: "own"`) or the record (`own`, or `consent: null` — stamped outside `apply`) is not executed by dct: "proj-a is released with its own tool." | a new release: the hand-over explanation (Rare cases); a record: the Resume path — the own tool's ledger path, or for a `dct` record the takeover (a NEW consent); this dialog runs nothing in its place |
 | `details.git_version`, `details.required_git_version` | git is older than the workflow needs (the hooks are run explicitly) — refused before any effect, never a fallback that skips hooks: "Your git is too old for dct's release (2.36 or newer needed)." | the owner upgrades git; then run release again |
 | `details.staged`, `details.unstaged`, `details.conflicted`, `details.untracked`, `details.in_progress` | the tree is not clean or a release artifact is untracked: "Something changed in your files after the screen." — a merge / rebase / cherry-pick / revert in progress or a conflicted path: the first table's `in_progress` sentence | uncommitted changes are committed by the screen: preview again (Step 2); `in_progress` / `conflicted` → the sentence and stop of the first table's `in_progress` row (never "something changed") |
 | `details.unfinished` | an unfinished release exists: "Release 0.2.0 isn't finished yet." | the Resume path |
@@ -2719,11 +2737,11 @@ happens instead.
 - **The record's `executor` is `own`** → the project's own tool finishes it
   through the ledger path: its stamp carried `expected_executor="own"`, and
   it reports each effect it verified (the tag with its `tag_proof`, a push
-  with its `push_proof`) —
-  `docs/release-workflow.md#integrating-a-projects-own-release-tool`. Say so
-  and hand over; this dialog performs none of it. An `own` record stays with
-  its tool: dct never offers the takeover for it, whatever the project's
-  setting says today.
+  with its `push_proof`; in the DCT repository:
+  https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md#integrating-a-projects-own-release-tool).
+  Say so and hand over; this dialog performs none of it. An `own` record
+  stays with its tool: dct never offers the takeover for it, whatever the
+  project's setting says today.
 - **The record's `executor` is `dct` (or null) and it has no consent** — it
   was stamped outside `dct release apply` (the MCP stamp, an older record, a
   reconstruction that ended at `committed`). Two ways to finish it; the
@@ -2760,7 +2778,8 @@ happens instead.
      nothing made; `details.contradictions`; a digest that no longer
      matches → preview again) → show it; the ledger path stays.
   2. **The ledger path** — whoever performs the missing effects verifies
-     them and records the progress (`docs/release-workflow.md#executor-k-85`).
+     them and records the progress (in the DCT repository:
+     https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md#executor-k-85).
      Never this dialog.
 
 #### Legacy path (a release without a record)
@@ -2806,7 +2825,7 @@ each refusal and for finishing:
 | the release commit changed older changelog history (`details.history`) | show the diff (`state`, `diff`, `diff_lines`); nothing is recorded and no flag or waiver exists — also for a typo fix; the release stays without a record |
 | outside git, the contract is unknown (`details.contract`, `state: "unknown"`) | `dct release version-files --json` (outcome `none` = UNKNOWN, `found` = confirmed); ask the owner which files hold the version, or none; with THAT answer `dct release version-files --set <a,b> --confirm --json` or `dct release version-files --none --confirm --json` (outcome `confirmed`); then reconstruct again |
 | the project's executor is `own` (`details.executor: "own"`) | its tool supplies the evidence file: `dct release reconstruct --version V --evidence <file.json> --json`, then the same with `--confirm` — the file comes from the own tool, never composed by this dialog |
-| the record ends at `committed` (`details.finish`) | way `takeover` → the takeover of the **Resume path** above (preview, the owner approves that digest, resume); way `ledger` → whoever performs the missing tag and push records them (`docs/release-workflow.md#executor-k-85`; the only way for an `own` record) |
+| the record ends at `committed` (`details.finish`) | way `takeover` → the takeover of the **Resume path** above (preview, the owner approves that digest, resume); way `ledger` → whoever performs the missing tag and push records them (in the DCT repository: https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md#executor-k-85; the only way for an `own` record) |
 
 #### Question count
 
@@ -2838,7 +2857,7 @@ screen longer than 15 lines is reading, not a decision, and is not counted.
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 - The owner decides on ONE screen; "Release" IS the yes. Nothing is
   committed, stamped, tagged or pushed before it, and the version released
   is the one the screen shows — dct's proposal listed first in Q2, changed
@@ -2992,7 +3011,7 @@ Reject an obsolete task checkpoint within the agreed scope; a gate only on the u
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
@@ -3038,6 +3057,8 @@ Extract from the request:
 - **priority**: `P1`/`P2`/`P3`/`future`, or empty
 - **component**: match exact component name
 - **in_current_sprint**: `"true"` (only sprint), `"false"` (exclude sprint), or empty
+- **gate**: `"any"` or a gate kind ("waiting for approval" → `approval`, "needs dogfood" → `dogfood`) → items with a pending matching gate, in a sprint or not. An item already in progress can be the one waiting: unless the user named a status, pass `status=""` and show the `open` and `in_progress` rows
+- **tag**: one tag name
 - **search**: free-text, searched in `title` + `description` (server-side — a brief row may match on a description it does not show)
 - **limit**: default 50
 
@@ -3047,7 +3068,7 @@ ID normalization (from `#42`, `42`, `ITEM-42`, `item-42`, `ITEM_42`, `item_42`, 
 
 An empty `project` means CWD auto-detection; from a registered checkout it is NOT cross-project. For an explicit cross-project request, call `list_projects()` and `list_items(project=<each slug>, ...)`, retaining project attribution while merging. A missing project on an ordinary request requires a choice, not silent cross-project fallback. Respect each list limit and disclose when the result is capped; do not claim a capped row count is the total.
 
-Call `mcp__dct__list_items(project, status, item_type, priority, component, in_current_sprint, search, tag, limit, format="structured")`. `view` defaults to `"brief"` (no `description`); pass `view="full"` only when the task genuinely needs descriptions.
+Call `mcp__dct__list_items(project, status, item_type, priority, component, in_current_sprint, search, tag, gate, limit, format="structured")`. `view` defaults to `"brief"` (no `description`); pass `view="full"` only when the task genuinely needs descriptions.
 
 `tag` narrows to items carrying that tag (server-side; the dictionary is global, the listing stays project-scoped). An unknown tag returns `{"error": ...}` naming the closest known tags (up to 3, plus a count of the rest and a pointer to `list_tags`) — surface it, do not silently fall back to an unfiltered list.
 
@@ -3122,6 +3143,7 @@ Showing 13 open items in dct. Use track-list --include-resolved to show closed.
 - `track-list P1` — P1-only filter
 - `track-list parser` — search "parser" in title/description
 - `track-list --sprint` — only `in_current_sprint=true`
+- `track-list --gates` — items waiting on a gate (`gate="any"`, open and in progress)
 - `track-list --hotspots` — force hotspot section
 - `track-list --include-resolved` — include resolved + wont_fix
 
@@ -3140,7 +3162,7 @@ Showing 13 open items in dct. Use track-list --include-resolved to show closed.
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
@@ -3265,7 +3287,7 @@ also clears `resolved_at`).
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
@@ -3484,7 +3506,7 @@ previous value (`update_item`). A batch is one line too:
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 
 Discover only tools needed by the selected branch, using the current host's available discovery mechanism. Invoke tools with separate top-level parameters from their actual descriptions; illustrative `mcp__dct__` prefixes name DCT tools, not a requirement for one host's namespace. An unavailable operation is a readable capability refusal, never a reason for direct SQL or ad hoc Python writes.
@@ -3995,18 +4017,32 @@ message".
    with its `plain.json`, and a description starting with the word "Closed" and the date, in the
    language of the conversation ("Closed <YYYY-MM-DD>" in English,
    "Zamknięty <YYYY-MM-DD>" in Polish).
-6. **Backlog → dct.** `mcp__dct__list_findings(project=<slug>,
-   cycle_id=<the closing cycle's id>, decision="backlog", limit=0)` — only
-   THIS cycle's backlog (never the project's whole backlog: earlier cycles
-   were handled at their own close), and of those only the findings whose
-   `item_id` is still empty (an already linked one is skipped).
-   When there are any, ONE decision interaction: "Create dct items for the
-   backlog findings of <code>?" with the options "Promote to dct"
-   (recommended) — its preview: the screen, one line per finding (`K-n ·
-   title`, under 60 characters) — and "Not now". On "Promote to dct":
-   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>)` per
-   finding. Neither deciding nor closing creates an item by itself; note and
-   reject never create one.
+6. **Findings → dct.** `mcp__dct__list_findings(project=<slug>,
+   cycle_id=<the closing cycle's id>, decision="backlog", limit=0)`, and the
+   same call for `fix` and for `verify` — only THIS cycle's findings (never
+   the project's whole backlog: earlier cycles were handled at their own
+   close), and of those only the ones whose `item_id` is still empty (an
+   already linked one is skipped). When any are left, ONE optional
+   decision interaction covers them all: "Create dct items for the findings of
+   <code>?" with the options:
+   - "Promote to dct" (recommended) — its preview: the screen, one line per
+     backlog finding (`K-n · title`, under 60 characters); left out when no
+     backlog finding is left;
+   - "Promote fix/verify too" — its preview: the same lines plus one per fix /
+     verify finding, marked `fix`, `verify` or `verify, not reproduced`; left
+     out when there is none;
+   - "Not now" — no item is created.
+
+   On a yes, one call per finding the chosen preview listed:
+   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>)`. The
+   one exception is a `verify` finding whose latest recorded verification
+   (the export's `verified`) is `not_reproduced`:
+   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>,
+   unconfirmed=true, checked_conditions=<what that verification checked>,
+   reopen_condition=<when to reopen, per the rubric>)` — it tags the item
+   `unreproduced`. Never pass `unconfirmed` for a `fix` or `backlog` finding,
+   nor for a check that was not run. Neither deciding nor closing creates an
+   item by itself; note and reject never create one.
 7. **Closure note.** When the review belongs to a tracked item (the item the
    reviewed work was done for), `mcp__dct__add_note(item_id, note="Triage
    <code> closed <YYYY-MM-DD>: <n> fix, <n> verify, <n> backlog, <n> reject,
@@ -4015,12 +4051,11 @@ message".
 8. **Report**: the link; which decisions approve fixes (each fix / verify K-n
    with its variant); for every open fix / verify finding one explicit
    follow-up sentence — who does what next (the fix to implement, or the
-   check to run and its reopen condition per the rubric; an unreproduced
-   verify goes to dct tagged `unreproduced`), since closing the triage
-   finished none of them; every `discuss` card as still open, the left-open
-   ones named as unanswered; the skipped cards, if any; the items promoted;
-   and, in plain words, that commit, push and release are NOT approved by
-   these answers.
+   check to run and its reopen condition per the rubric), with its item when
+   step 6 promoted it, since closing the triage finished none of them; every
+   `discuss` card as still open, the left-open ones named as unanswered; the
+   skipped cards, if any; the items promoted; and, in plain words, that
+   commit, push and release are NOT approved by these answers.
 
 #### Rules
 
@@ -4030,7 +4065,7 @@ message".
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 - **Consent.** Decisions come only from the owner's own text. An agent's
   proposals never become decisions without the owner's acceptance.
   Agreement between voices is a reading aid, never consent: nothing turns

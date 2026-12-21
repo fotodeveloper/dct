@@ -44,8 +44,12 @@ request_migration() {
 Upgrade this installation with its original package manager, then rerun setup.
 Keep its Python, package source, extras and other installed tools/dependencies.
 For a uv-managed tool, inspect its uv-receipt.toml and use uv tool upgrade dctracker
-when its recorded requirements include the needed extras. Include mcp for
-assistant use and pg for PostgreSQL alongside the original extras. For an editable
+when its recorded requirements include the needed extras and no exact version.
+uv keeps a version recorded with ==, so reinstall such a tool without it:
+    uv tool install --upgrade --python 3.13 'dctracker[mcp,pg]'
+Replace 3.13 with the recorded Python and repeat the other recorded extras,
+packages, commands, constraints, overrides, index, source and options. Include mcp
+for assistant use and pg for PostgreSQL alongside the original extras. For an editable
 installation, update the original checkout and keep its editable source when
 refreshing dependencies in the same environment.
 GUIDANCE

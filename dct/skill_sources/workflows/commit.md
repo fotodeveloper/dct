@@ -12,10 +12,10 @@ and answers it once (Step 6).
 Load `list_projects`, `count_unreleased_changelog`, `list_changelog` and `update_changelog` before preflight when deferred.
 
 The trailer format and the range / proof rules are implemented ONCE by the
-release workflow (`dct clog candidates --json`, `dct release plan --json`;
-schemas in `docs/release-workflow.md`) and described in
-`docs/assistant-fallbacks.md` ("Changelog proof: trailers and range") — on
-divergence the code and that doc win.
+release workflow (`dct clog candidates --json`, `dct release plan --json`);
+see "Changelog proof" below. On divergence the code wins.
+
+{{shared.changelog-proof}}
 
 ## Workflow
 
@@ -132,8 +132,7 @@ screen lists it. The files staged here are shown on the Step 6 screen, where
 
 The trailer is the proof the release workflow reads later: an entry no
 commit names is released only after an explicit attestation. The rules are
-computed by the workflow, not by this skill (`dct/workflows/release/`,
-schema `docs/release-workflow.md`):
+computed by the workflow, not by this skill (see "Changelog proof" above):
 
 1. **Candidates** — Step 4 is done, the index is final. Run
    `dct clog candidates --json` in the current checkout. It returns
@@ -152,10 +151,9 @@ schema `docs/release-workflow.md`):
    HEAD no row is confirmed: this checkout's candidates remain uncertain.
    Client rows from another branch remain `other_branch`, never a confirmed
    list of every branch. Exclude `already_proven` ids under the same release
-   range, trailer, revert and squash rules of "Changelog proof: trailers and
-   range" (Tool discovery); disclose an
-   approximate or unverifiable range, never treat the raw list as proof.
-   Then apply Steps 2–5 below: compare the complete staged diff and obtain
+   range, trailer, revert and squash rules of "Changelog proof" above;
+   disclose an approximate or unverifiable range, never treat the raw list
+   as proof. Then apply items 2–5 below: compare the complete staged diff and obtain
    consent before confirming an uncertain row against the actual checkout.
 2. **Match against the complete `git diff --cached`** (and `staged_files`):
    keep the `confirmed` candidates whose entry text / `source_file` describe
@@ -188,7 +186,7 @@ schema `docs/release-workflow.md`):
 
 The screen — the staged files, the full message and the entries the trailer
 marks as done — travels inside the dialog, as the preview of the "Commit"
-option (Rules: "The screen travels inside the dialog"):
+option (Rules: readable decision material):
 
 ```
 Commit on feat/x — 2 files

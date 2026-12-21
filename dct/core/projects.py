@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 import sqlalchemy as sa
 
+from dct.core.limits import ensure_fits
 from dct.db import COMMIT_TRAILER_COLUMNS, projects, row_to_dict
 
 
@@ -18,6 +19,9 @@ def create_project(
     *, restore_deleted: bool = True,
 ) -> dict:
     """Create a project, restoring a deleted slug only when restore_deleted is enabled.
+
+    A `slug`, `name` or canonical `path` longer than its column raises
+    ValueError before any write (ensure_fits — refused, never truncated).
 
     An explicit `current_version` passes the version write contract
     (core.version.storable_version — normalized, refused with ValueError when
@@ -41,6 +45,7 @@ def create_project(
     # passes os.getcwd() (physical) — always matches what we persisted here.
     if path is not None:
         path = os.path.realpath(path)
+    ensure_fits(projects, {"slug": slug, "name": name, "path": path})
 
     from dct.core.version import detect_version, storable_version
 
@@ -236,16 +241,18 @@ def set_changelog_path(engine: sa.Engine, slug: str, relpath: str) -> dict | Non
 
     Written under the stamp's project lock (_set_release_setting, K-44).
     Returns the updated project row, or None when the slug does not resolve to a
-    live project. Raises ValueError on an empty path or a '..' escape
-    (nothing written — the marker stays as it was).
+    live project. Raises ValueError on an empty path, a '..' escape or a
+    normalized value longer than the column (nothing written — the marker
+    stays as it was).
     """
     if relpath is None or not relpath.strip():
         raise ValueError("changelog_path cannot be empty")
     rel = os.path.normpath(relpath.strip().lstrip("/"))
     if rel.startswith("..") or os.path.isabs(rel):
         raise ValueError("changelog_path must stay within the project root (no '..' escape)")
-    return _set_release_setting(engine, slug, changelog_path=rel.replace(os.sep, "/"),
-                                changelog_path_explicit=True)
+    rel = rel.replace(os.sep, "/")
+    ensure_fits(projects, {"changelog_path": rel})
+    return _set_release_setting(engine, slug, changelog_path=rel, changelog_path_explicit=True)
 
 
 def reset_changelog_path(engine: sa.Engine, slug: str) -> dict | None:
@@ -382,10 +389,14 @@ def update_project(
 ) -> dict | None:
     """Update one or more mutable fields on a project row.
 
-    Any non-None kwarg overwrites. Returns the updated row, or None if the
-    source `slug` does not resolve to a live project. Raises ValueError when:
+    Any non-None kwarg overwrites. `new_path` is stored canonically
+    (os.path.realpath, like create_project): a relative path means the
+    directory it names NOW, in this process. Returns the updated row, or None
+    if the source `slug` does not resolve to a live project. Raises ValueError,
+    with nothing written, when:
       - no fields are supplied (nothing to do — caller bug)
-      - `new_slug` or `new_name` is an empty/whitespace string
+      - `new_slug`, `new_name` or `new_path` is an empty/whitespace string
+      - `new_slug`, `new_name` or the canonical path is longer than its column
       - `new_slug` collides with an existing live project
 
     project_id stays stable: items/changelog/checkpoints/handoffs keep their
@@ -403,10 +414,17 @@ def update_project(
     if new_description is not None:
         updates["description"] = new_description
     if new_path is not None:
-        updates["path"] = new_path
+        # realpath("") is the current directory, so a blank path is refused
+        # before it is canonicalized. A relative path stored as given would be
+        # re-read against the CWD of whichever process runs detection later:
+        # "." would then match every directory.
+        if not new_path.strip():
+            raise ValueError("new_path cannot be empty")
+        updates["path"] = os.path.realpath(new_path)
 
     if not updates:
         raise ValueError("update_project: no fields supplied (pass at least one new_* kwarg)")
+    ensure_fits(projects, updates)
 
     updates["updated_at"] = datetime.now(UTC)
 

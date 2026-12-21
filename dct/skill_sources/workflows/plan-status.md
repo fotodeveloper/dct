@@ -41,8 +41,7 @@ Active plans: 3
 ### Step 5: Optional drill-down
 
 The table is the final text of the turn — a report with no decision attached,
-so no dialog follows it: text written before a dialog can land in the
-thinking block, which the user sees only as a one-line summary. End it with one line: "Name a plan to see its sections." When the
+so no dialog follows it. End it with one line: "Name a plan to see its sections." When the
 user names one: `mcp__dct__get_plan(plan_id=<integer primary key>)` full dump + structured section
 tree.
 

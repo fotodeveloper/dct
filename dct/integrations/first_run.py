@@ -136,7 +136,7 @@ def register_directory(engine, directory, slug, words=None):
             existing = get_project_by_path(engine, str(main_directory))
             if not existing:
                 raise ValueError(f"{words['main']} {main_directory}")
-            print(f"{words['project']} --project {existing['slug']}")
+            print(words["worktree"].format(slug=existing["slug"]))
     if existing:
         if slug and slug != existing["slug"]:
             raise ValueError(f"{words['slug']} ({existing['slug']})")
@@ -461,7 +461,7 @@ def _settings(args, words, interactive, agent, response):
                     except ValueError:
                         if not interactive:
                             raise
-                        raise ValueError(f"{words['config_error']} (CLAUDE_CONFIG_DIR)") from None
+                        raise ValueError(words["claude_profile"]) from None
                 if ask_client:
                     history.append(step)
                 step = "database"

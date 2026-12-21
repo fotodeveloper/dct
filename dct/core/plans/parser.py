@@ -5,13 +5,15 @@ no DB, no LLM. Deterministic regex + state machine, code-fence-aware.
 
 Grammar per spec §7:
   1. YAML frontmatter  — skip an initial --- block through its --- or ... delimiter.
-  2. Plan ULID anchor  — first ``<!-- dct:plan:<ULID> -->`` on any line.
+  2. Plan ULID anchor  — at most one ``<!-- dct:plan:<ULID> -->`` line (none
+                          before the first import); a second one, or one on a
+                          checkbox line, stops the parse.
   3. Code fences       — ``` ``` ``` or ``~~~`` open/close; skip rules inside.
   4. Headings          — `^(#{1,6})\s+(.+)$` outside fences.
   5. Section anchor    — a line following a heading may be
                           ``<!-- dct:section:<ULID> parent=<ULID> -->``.
   6. Section type      — regex heuristic on heading text (sprint/task/...).
-  7. Checkboxes        — `^(\s*)-\s+\[([ x])\]\s+(.*)$`.
+  7. Checkboxes        — `RE_CHECKBOX` (``x`` in either case).
   8. Checkpoint anchor — ``<!-- dct:cp:<ULID> parent=<ULID> -->`` between
                           ``[x/' ']`` and the text.
   9. Checkpoint state  — reported as 'done' / 'pending' based on

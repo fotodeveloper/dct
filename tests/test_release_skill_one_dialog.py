@@ -640,10 +640,9 @@ def test_4_refusal_explains_the_cause_and_next_step_in_plain_language(text):
 
 
 @pytest.mark.parametrize("text", RELEASE_DIALOGS)
-def test_4_nothing_proven_with_more_than_four_waiting_asks_one_multiselect_first(text):
+def test_4_nothing_proven_with_more_than_four_waiting_asks_one_question_first(text):
     plain = _plain(_new_release(text()))
     assert '"Which of these are already in your commits?"' in plain
-    assert "multiSelect" in plain
     assert any({"--preview", "--attest"} <= set(f)
                for f in _release_calls(text(), "prepare")), "no preview with --attest"
 

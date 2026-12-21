@@ -42,8 +42,9 @@ def refresh_integrations() -> list[dict]:
     ``"error"`` (the failing checks' messages) when not ok, and for each client
     ``"reference"`` (the shared reference installation result). ``remedies``
     lists, per failing check, its own remedy when the check carries one
-    (a foreign reference must be moved aside first — a repair would only
-    preserve it again), otherwise the client's ``dct integrate repair``.
+    (a foreign reference, or a skill or hook dct cannot prove is its own, must
+    be moved aside first — a repair would only preserve it again), otherwise
+    the client's ``dct integrate repair``.
     """
     results = []
     for name in ("claude", "codex"):

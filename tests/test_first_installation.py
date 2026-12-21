@@ -13,8 +13,66 @@ from pathlib import Path
 import pytest
 
 from dct import install_stats
+from dct.cli import build_parser
 from dct.core.projects import create_project, delete_project, list_projects
+from dct.integrations import consent_ui, first_run, setup_ui
 from dct.integrations.first_run import register_directory
+
+LANGUAGES = list(setup_ui.catalog())
+
+
+def profile_refusal(monkeypatch, language, *flags):
+    """The error interactive setup shows for the current CLAUDE_CONFIG_DIR."""
+    monkeypatch.setattr(consent_ui, "language", lambda: language)
+    monkeypatch.setattr(first_run, "assistant_session", lambda: False)
+    monkeypatch.setattr(first_run.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(first_run, "detected_clients", lambda: ["claude"])
+    monkeypatch.setattr(first_run, "installed_executable", lambda: sys.executable)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("unexpected prompt"))
+    with pytest.raises(ValueError) as refusal:
+        first_run.setup(build_parser().parse_args(["setup", "--quick", *flags]))
+    return str(refusal.value)
+
+
+@pytest.mark.parametrize("language, flags", [
+    *((language, ("--client", "claude")) for language in LANGUAGES),
+    ("en", ("--client", "both")),
+    ("en", ()),  # the only detected client is selected without a menu
+])
+def test_custom_claude_profile_is_not_reported_as_a_database_problem(
+        tmp_path, monkeypatch, capsys, language, flags):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
+
+    message = profile_refusal(monkeypatch, language, *flags)
+
+    assert "CLAUDE_CONFIG_DIR" in message
+    assert "--client codex" in message
+    assert "dct.toml" not in message
+    assert language == "en" or message != profile_refusal(monkeypatch, "en", *flags)
+    assert not list(profile.iterdir())
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_linked_worktree_explains_its_project_and_the_flag(engine, tmp_path, monkeypatch, capsys, language):
+    main, linked = tmp_path / "main", tmp_path / "linked"
+    main.mkdir()
+    linked.mkdir()
+    project = create_project(engine, "example", "Example", str(main))
+    monkeypatch.setattr(first_run, "git_common_dir", lambda _: str(main / ".git"))
+    monkeypatch.setattr(first_run, "git_toplevel", lambda _: str(linked))
+
+    def announced(words):
+        assert register_directory(engine, linked, None, words)["id"] == project["id"]
+        return " ".join(capsys.readouterr().out.split())
+
+    message = announced(setup_ui.catalog()[language])
+
+    assert "--project example" in message
+    assert "example" in message.replace("--project example", ""), "the project itself is not named"
+    assert "{" not in message
+    assert language == "en" or message != announced(setup_ui.catalog()["en"])
 
 
 @pytest.mark.slow

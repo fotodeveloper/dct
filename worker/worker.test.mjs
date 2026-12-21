@@ -5,6 +5,7 @@ import { test } from "node:test";
 import worker, { archive, validRecord } from "./worker.mjs";
 import { formatReport } from "./report.mjs";
 
+const DAY = 86400000;
 const now = new Date();
 now.setUTCHours(0,0,0,0);
 now.setUTCDate(now.getUTCDate() - (now.getUTCDay() + 6) % 7 - 7);
@@ -110,7 +111,7 @@ test("cumulative reports accept older retries, reject identity changes and survi
     assert.deepEqual({...env.sql.prepare("SELECT * FROM hybrid_weekly_usage").get()},usage);
     assert.deepEqual({...env.sql.prepare("SELECT * FROM hybrid_installation_totals").get()},installations);
     assert.match(formatReport(week, usage,[installations]), /Claude Code\s+1\s+50.0%\s+1.0/);
-    assert.match(formatReport(week, undefined, []),/Active consenting installations: 0/);
+    assert.match(formatReport(week, undefined, []),/Active consenting profiles: 0/);
 });
 
 
@@ -128,6 +129,61 @@ test("active days cannot exceed elapsed days at either the edge or D1", async ()
     assert.equal(response.headers.get("Retry-After"), "60");
     assert.equal(env.sql.prepare("SELECT count(*) AS n FROM hybrid_activity").get().n,0);
 });
+
+// Only the edge clock is fixed. D1 keeps real time, which is already past `week`,
+// so a record the edge admits too early would be stored and answered with 204.
+function edgeAt(t) {
+    t.mock.timers.enable({apis: ["Date"], now: +now});
+    const env = environment();
+    const edge = {queries: 0, async send(row, clock) {
+        t.mock.timers.setTime(clock);
+        const DB = {prepare(query) { edge.queries++; return env.DB.prepare(query); }};
+        return worker.fetch(request(row), {...env, DB});
+    }};
+    return edge;
+}
+
+for (const [name, row, early, due] of [
+    ["an attempt 5 seconds before its week", attempt, +now - 5000, +now],
+    ["an attempt 1 ms less than a day before its week", attempt, +now - DAY + 1, +now],
+    ["CLI-only activity 5 seconds before its week", {...activity, claude_days: 0}, +now - 5000, +now],
+    ["a first active day 1 ms before its week", activity, +now - 1, +now],
+    ["a second Claude Code day 5 seconds early", {...activity, claude_days: 2}, +now + DAY - 5000, +now + DAY],
+    ["a second Codex day 1 ms early", {...activity, claude_days: 0, codex_days: 2}, +now + DAY - 1, +now + DAY],
+    ["a seventh day in both clients 1 ms early", {...activity, claude_days: 7, codex_days: 7},
+        +now + 6 * DAY - 1, +now + 6 * DAY]
+]) {
+    test("a fast client clock defers without reaching D1: " + name, async t => {
+        const edge = edgeAt(t);
+        const deferred = await edge.send(row, early);
+        assert.equal(deferred.status, 425);
+        assert.equal(deferred.headers.get("Retry-After"), "60");
+        assert.equal(edge.queries, 0);
+        assert.equal((await edge.send(row, due)).status, 204);
+    });
+}
+
+for (const [name, row, clock] of [
+    ["an attempt exactly 24 hours before its week", attempt, +now - DAY],
+    ["CLI-only activity exactly 24 hours before its week", {...activity, claude_days: 0}, +now - DAY],
+    ["Claude Code days 2 above elapsed", {...activity, claude_days: 3}, +now],
+    ["Codex days 2 above elapsed", {...activity, claude_days: 0, codex_days: 3}, +now + DAY - 1],
+    ["one client 1 above and the other 2 above elapsed", {...activity, claude_days: 2, codex_days: 3}, +now],
+    ["2 active days before the week starts", {...activity, claude_days: 2}, +now - 5000],
+    ["an attempt at the 30-day cutoff", attempt, +now + 30 * DAY],
+    ["activity at the 30-day cutoff", activity, +now + 30 * DAY],
+    ["an unknown stage before the week starts", {...attempt, stage: 0}, +now - 5000],
+    ["an extra field before the week starts", {...attempt, path: "private"}, +now - 5000],
+    ["an eighth day on the seventh day", {...activity, claude_days: 8}, +now + 6 * DAY]
+]) {
+    test("clock tolerance does not extend to " + name, async t => {
+        const edge = edgeAt(t);
+        const refused = await edge.send(row, clock);
+        assert.equal(refused.status, 400);
+        assert.equal(refused.headers.get("Retry-After"), null);
+        assert.equal(edge.queries, 0);
+    });
+}
 
 test("rate limits use distinct source and location keys before any write", async () => {
     for (const blocked of ["SOURCE_RATE", "LOCATION_RATE"]) {
@@ -190,6 +246,31 @@ test("operator reports mark partial weeks up to the exact UTC cutoff", () => {
     assert.match(partial, /Partial data/);
     assert.ok(partial.includes(new Date(cutoff).toISOString()));
     assert.doesNotMatch(formatReport(week, undefined, [], cutoff), /Partial data/);
+});
+
+test("operator reports count usage in profiles and setup in installation attempts", async () => {
+    const env = environment();
+    assert.equal((await worker.fetch(request({...activity, codex_days: 1}), env)).status, 204);
+    for (const [id, client] of [["2", "claude"], ["3", "claude"], ["4", "codex"]]) {
+        const row = {...attempt, attempt: attempt.attempt.slice(0, -1) + id, client};
+        assert.equal((await worker.fetch(request(row), env)).status, 204);
+    }
+    const usage = env.sql.prepare("SELECT * FROM hybrid_weekly_usage").get();
+    const attempts = env.sql.prepare("SELECT * FROM hybrid_installation_totals").all();
+    const [usageReport, attemptReport] = formatReport(week, usage, attempts).split("Installation attempts");
+    assert.match(usageReport, /Active consenting profiles: 1\n/);
+    assert.match(usageReport, /Client +Profiles +Share.*\nClaude Code +1 .*\nCodex +1 /);
+    assert.doesNotMatch(usageReport, /installations/i);
+    assert.match(attemptReport, /Client +Started.*\nClaude Code +2 .*\nCodex +1 /);
+});
+
+test("sharing re-enabled within a week is reported as another first measured week", async () => {
+    const env = environment();
+    for (const report of [activity.report, "22222222222242228222222222222222"]) {
+        assert.equal((await worker.fetch(request({...activity, report}), env)).status, 204);
+    }
+    const usage = env.sql.prepare("SELECT * FROM hybrid_weekly_usage").get();
+    assert.match(formatReport(week, usage, []), /First measured week: 2\b/);
 });
 
 function retire(sql) {

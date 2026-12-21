@@ -14,7 +14,7 @@ This client-neutral reference is installed at `paths.config_dir() / "dct-referen
 - `pickup` — [dct] Start-of-session workflow — read last handoff, show current sprint, propose first action. Use when: "pickup", "resume", "where were we", "what’s next", "back to work" — in any language. Entry: `pickup_work`. Explicit only: false.
 - `plan-resolve-uncertain` — [dct] Explicitly classify indexed uncertain plan sections with configured rules/command or manual choices. Entry: `set_plan_section_type / resolve_uncertain_sections`. Explicit only: true.
 - `plan-status` — [dct] Show active plans, checkpoint progress and uncertain sections. Use when the user asks about plan status, progress or remaining work, including a plan overview at session start, during handoff or while planning the next steps. Entry: `list_plans / get_plan`. Explicit only: false.
-- `release` — [dct] Release a version with ONE question — dct first checks everything the release will do (the commit of uncommitted changes, the entries, the changelog section, the version files, the push), the owner sees one screen and answers once, then the local `dct release` workflow commits, stamps, tags and pushes, each verified. Use when: "release", "bump version", "ship it" — in any language. Entry: `dct release plan`. Explicit only: false.
+- `release` — [dct] Release a version on ONE screen — dct first checks everything the release will do (the commit of uncommitted changes, the entries, the changelog section, the version files, the push), the owner sees one screen and answers it once (the action and the version), then the local `dct release` workflow commits, stamps, tags and pushes, each verified. Use when: "release", "bump version", "ship it" — in any language. Entry: `dct release plan`. Explicit only: false.
 - `track` — [dct] Create a tracked item (issue / todo / feature / idea / improvement). Use when: "track this", "add issue/todo/feature", "bug", "idea", "refactor" — in any language. Type mapping lives in the create_item tool description. Entry: `create_item`. Explicit only: false.
 - `track-list` — [dct] List and search tracked items across projects, priority-grouped, with file hotspots. Use when: "list issues", "what’s open", "backlog", "show todos" — in any language. Entry: `list_items`. Explicit only: false.
 - `track-resolve` — [dct] Resolve or close a tracked item. Use when: "resolve issue", "close item", "done with #42", "wont fix" — in any language. Entry: `resolve_item`. Explicit only: false.
@@ -56,7 +56,7 @@ Each installed native skill contains its complete workflow and refusal/recovery 
 
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
-Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
+**Readable decision material.** Use the current host's eligible consent UI when it exposes complete previews; otherwise show the full decision material in visible text and ask for the explicit reply. Workflow references to dialog previews/Details pages mean the same complete readable content, translated to the current host's supported presentation. Never depend on hidden thinking, omitted pages or a Plan-only/optional-question-only permission tool.
 
 ## Type triggers — natural language → item_type
 
@@ -133,7 +133,7 @@ fixed minimum taken from its type.
 
 ## Stored commit preferences
 
-**Trailers** follow the project's stored preferences from the Step 1
+**Trailers** follow the project's stored preferences from the project's
 `list_projects` row, applied without a question:
 
 - `commit_co_authored_by` true → a `Co-Authored-By:` trailer (the actual host-supplied identity); false → none.
@@ -141,6 +141,6 @@ fixed minimum taken from its type.
   session (only its real host-supplied link); false → none. A session
   link is written only on a stored true (yes).
 - null = not answered yet (never a "no"): ask ONCE — one decision interaction
-  before the screen, both preferences in it — store the answers with
+  before the commit screen, both preferences in it — store the answers with
   `dct project trailers <slug> --co-authored-by on|off --session-link on|off`
   and apply them; the question never comes again for that project.

@@ -6,12 +6,13 @@
 #
 #   scripts/dct-version-sync.sh 0.3.0
 #
-# When: once per release, BEFORE you approve the release, in an isolated
-# temporary checkout of the commit being released — so the script runs only
-# once it is committed. What it may do: change the version fields of the
-# version files, nothing else. Never build, tag, push, publish or call a
-# release command from here: it runs before your approval, and the isolated
-# checkout is no sandbox (it can reach the network and your home directory).
+# When: BEFORE you approve the release, possibly more than once (for each
+# preview and each offered version), in an isolated temporary checkout of the
+# commit being released — so the script itself must be committed first.
+# What it may do: change the version fields of the version files, nothing
+# else. Never build, tag, push, publish or call a release command from here:
+# it runs before your approval, and the isolated checkout is no sandbox (it
+# can reach the network and your home directory).
 #
 # Each block between ">>> <file>" and "<<< <file>" sets the version in one
 # file. `dct project version-sync-script` switches on the block of the version

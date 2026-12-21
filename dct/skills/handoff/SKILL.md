@@ -24,7 +24,7 @@ Gather all state in a single parallel message:
   `decisions`, `recent_changes` and `summary`. Gates and decisions FEED THE
   DRAFT: an unresolved gate or open ADR question belongs in the handoff text.
 - `mcp__dct__list_items(project="", search="CC task list", tag="cc-task-list")` —
-  the cc-task-list mirror probe (see the `CC tasks:` line in Step 2). The `tag`
+  the cc-task-list mirror probe (see the `Native tasks:` line in Step 2). The `tag`
   filter runs SERVER-SIDE; no client-side post-filtering is needed. The tag
   dictionary is closed: if `cc-task-list` was never registered the call
   returns `{"error": ...}` — that means "no mirror items exist", so treat it as
@@ -190,10 +190,10 @@ Remember the returned `handoff_id`.
 ### Step 4: Report
 
 ```
-✓ Handoff #N zapisany
-  Sprint: 3 itemy (#22, #21, #6)
+✓ Handoff #N saved
+  Sprint: 3 items (#22, #21, #6)
   Scope: sprint-v0.2
-  Prompt: "Zacznij od #22..." (142 chars)
+  Prompt: "Start with #22..." (142 chars)
 
 Next session: /pickup
 ```
@@ -206,6 +206,8 @@ Next session: /pickup
   changelog entries, short titles and anything shown verbatim.
 The common consent boundary is the exact readable proposal before the user's explicit response. A selected default, timeout, silence, unattended run, old handoff or generated proposal is never approval. Changed scope requires a fresh concrete preview; reuse unchanged explicit consent already given. A report is not a consent request. Keep every proposal word visible before acceptance; hidden thinking, truncated content and a reference to an unavailable screen do not suffice.
 
+- **Readable decision material.** The owner can read everything a decision
+  rests on before answering it; in Claude Code the next rule says where.
 - **The screen travels inside the dialog.** What the owner must read before
   answering is the preview of the option it belongs to, at most 15 lines as
   the dialog shows them. The dialog wraps long lines itself, about 60
@@ -241,7 +243,8 @@ When a user decision is needed, use `AskUserQuestion`. Long text is in previews 
   `remove_item_from_current_sprint`). Never pick one silently.
 - Unknown/foreign item ids make `handoff_work` fail atomically (nothing
   written) — report the error verbatim and re-ask, don't retry blindly.
-- Round-trip budget: preflight = 1 parallel message (2 calls), finale = 1 call.
+- Round-trip budget: preflight = 1 parallel message (1 call, 2 only when the
+  Step 1 mirror probe runs), finale = 1 call.
   If you find yourself sequencing `set_sprint` → `create_handoff`, you are off
   the rails (the "sprint only, no prompt" branch writes no handoff at all,
   and uses `set_sprint` only for an accepted replace).

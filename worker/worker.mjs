@@ -28,10 +28,12 @@ function validShape(row) {
 function recordStatus(row, now) {
     if (!validShape(row)) return 400;
     const age = now - Date.parse(row.week + "T00:00:00Z");
-    if (age < 0 || age >= 30 * DAY) return 400;
+    if (age <= -DAY || age >= 30 * DAY) return 400;
     const elapsed = Math.floor(age / DAY) + 1;
-    if (row.claude_days > elapsed || row.codex_days > elapsed) return 400;
-    return 204;
+    const days = Math.max(row.claude_days ?? 0, row.codex_days ?? 0);
+    if (days > elapsed + 1) return 400;
+    // A client clock can cross midnight before the edge. Clients retire a record on 400 and retry on 425.
+    return age < 0 || days > elapsed ? 425 : 204;
 }
 
 export function validRecord(row, now) {

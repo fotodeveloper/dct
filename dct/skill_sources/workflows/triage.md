@@ -495,18 +495,32 @@ message".
    with its `plain.json`, and a description starting with the word "Closed" and the date, in the
    language of the conversation ("Closed <YYYY-MM-DD>" in English,
    "Zamknięty <YYYY-MM-DD>" in Polish).
-6. **Backlog → dct.** `mcp__dct__list_findings(project=<slug>,
-   cycle_id=<the closing cycle's id>, decision="backlog", limit=0)` — only
-   THIS cycle's backlog (never the project's whole backlog: earlier cycles
-   were handled at their own close), and of those only the findings whose
-   `item_id` is still empty (an already linked one is skipped).
-   When there are any, ONE {{host.question}}: "Create dct items for the
-   backlog findings of <code>?" with the options "Promote to dct"
-   (recommended) — its preview: the screen, one line per finding (`K-n ·
-   title`, under 60 characters) — and "Not now". On "Promote to dct":
-   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>)` per
-   finding. Neither deciding nor closing creates an item by itself; note and
-   reject never create one.
+6. **Findings → dct.** `mcp__dct__list_findings(project=<slug>,
+   cycle_id=<the closing cycle's id>, decision="backlog", limit=0)`, and the
+   same call for `fix` and for `verify` — only THIS cycle's findings (never
+   the project's whole backlog: earlier cycles were handled at their own
+   close), and of those only the ones whose `item_id` is still empty (an
+   already linked one is skipped). When any are left, ONE optional
+   {{host.question}} covers them all: "Create dct items for the findings of
+   <code>?" with the options:
+   - "Promote to dct" (recommended) — its preview: the screen, one line per
+     backlog finding (`K-n · title`, under 60 characters); left out when no
+     backlog finding is left;
+   - "Promote fix/verify too" — its preview: the same lines plus one per fix /
+     verify finding, marked `fix`, `verify` or `verify, not reproduced`; left
+     out when there is none;
+   - "Not now" — no item is created.
+
+   On a yes, one call per finding the chosen preview listed:
+   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>)`. The
+   one exception is a `verify` finding whose latest recorded verification
+   (the export's `verified`) is `not_reproduced`:
+   `mcp__dct__promote_finding_to_item(finding_id=<id>, project=<slug>,
+   unconfirmed=true, checked_conditions=<what that verification checked>,
+   reopen_condition=<when to reopen, per the rubric>)` — it tags the item
+   `unreproduced`. Never pass `unconfirmed` for a `fix` or `backlog` finding,
+   nor for a check that was not run. Neither deciding nor closing creates an
+   item by itself; note and reject never create one.
 7. **Closure note.** When the review belongs to a tracked item (the item the
    reviewed work was done for), `mcp__dct__add_note(item_id, note="Triage
    <code> closed <YYYY-MM-DD>: <n> fix, <n> verify, <n> backlog, <n> reject,
@@ -515,12 +529,11 @@ message".
 8. **Report**: the link; which decisions approve fixes (each fix / verify K-n
    with its variant); for every open fix / verify finding one explicit
    follow-up sentence — who does what next (the fix to implement, or the
-   check to run and its reopen condition per the rubric; an unreproduced
-   verify goes to dct tagged `unreproduced`), since closing the triage
-   finished none of them; every `discuss` card as still open, the left-open
-   ones named as unanswered; the skipped cards, if any; the items promoted;
-   and, in plain words, that commit, push and release are NOT approved by
-   these answers.
+   check to run and its reopen condition per the rubric), with its item when
+   step 6 promoted it, since closing the triage finished none of them; every
+   `discuss` card as still open, the left-open ones named as unanswered; the
+   skipped cards, if any; the items promoted; and, in plain words, that
+   commit, push and release are NOT approved by these answers.
 
 ## Rules
 

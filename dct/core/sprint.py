@@ -62,9 +62,10 @@ def set_sprint(engine: sa.Engine, project_slug: str, item_ids: list[int]) -> dic
 
 
 def clear_sprint(engine: sa.Engine, project_slug: str) -> dict:
-    """Empty the current sprint (fresh planning). Delegates to
-    clear_current_sprint — soft-removes every member of the active sprint; the
-    sprint row stays active and empty. No-op if there is no current sprint."""
+    """Clear the current sprint's open work (fresh planning). Delegates to
+    clear_current_sprint — soft-removes the OPEN members of the active sprint;
+    terminal members stay linked as its completion history and the sprint row
+    stays active. No-op if there is no current sprint."""
     from dct.core.sprints import clear_current_sprint
     return clear_current_sprint(engine, project_slug)
 
@@ -376,7 +377,8 @@ def get_sprint_review(
     """Dashboard payload for session start/end.
 
     Returns data only — interpretation (what to prioritize, what's stale, etc.)
-    lives in the /track-review skill so it can be iterated without schema change.
+    lives in the consumer (the client calling the review_sprint MCP tool, the
+    web project page) so it can be iterated without schema change.
     """
     with engine.begin() as conn:
         project_id = resolve_project_id(conn, project_slug)
