@@ -171,6 +171,20 @@ def _unproven(path, copies=None):
     return digest != copies.get(path.name) and digest not in RELEASED_HOOK_COPIES.get(path.name, ())
 
 
+def _diagnostic_advice(directory, invalid, copies=None):
+    # Failure to inspect one asset must not suppress advice for other assets.
+    # Installation still requires positive ownership evidence from _unproven.
+    advice = []
+    for name in invalid:
+        path = directory / name
+        try:
+            if _unproven(path, copies):
+                advice.append(_manual_step([path]))
+        except (OSError, ValueError):
+            continue
+    return {"remedy": "\n".join(advice)} if advice else {}
+
+
 def _manual_step(unproven):
     """The way out for unproven files: a repair alone would preserve them again."""
     subjects = ", ".join(
@@ -564,15 +578,15 @@ class ClaudeIntegration(ClientIntegration):
             try:
                 valid = ((path.is_symlink() and path.resolve() == (SKILLS_DIR / name).resolve())
                          or (is_managed_copy(path) and _copy_inventory(path) == _copy_inventory(SKILLS_DIR / name)))
+                valid = valid and (path / "SKILL.md").is_file()
             except (OSError, ValueError):
                 valid = False
-            if not valid or not (path / "SKILL.md").is_file():
+            if not valid:
                 invalid.append(name)
-        unproven = [CLAUDE_SKILLS_DIR / name for name in invalid if _unproven(CLAUDE_SKILLS_DIR / name)]
         rows.append({"check": "skills", "status": "error" if invalid else "ok",
                      "message": "Missing, modified or unowned skills: " + ", ".join(invalid)
                      if invalid else "Packaged skills present",
-                     **({"remedy": _manual_step(unproven)} if unproven else {})})
+                     **_diagnostic_advice(CLAUDE_SKILLS_DIR, invalid)})
         try:
             rows.append(reference.instruction_row(CLAUDE_MD, reference.instruction_body("claude"), SNIPPET_START, SNIPPET_END))
         except (OSError, UnicodeError, ValueError) as exc:
@@ -595,14 +609,14 @@ class ClaudeIntegration(ClientIntegration):
                 missing_hooks.append(script)
         try:
             _, copies = _hook_copies()
-            unproven = [CLAUDE_HOOKS_DIR / name for name in missing_hooks
-                        if _unproven(CLAUDE_HOOKS_DIR / name, copies)]
         except (OSError, ValueError):
-            unproven = []  # unreadable hook or record: moving a hook would not fix it
+            advice = {}
+        else:
+            advice = _diagnostic_advice(CLAUDE_HOOKS_DIR, missing_hooks, copies)
         rows.append({"check": "hook_assets", "status": "error" if missing_hooks else "ok",
                      "message": "Missing or outdated hook files: " + ", ".join(missing_hooks)
                      if missing_hooks else "Current packaged hook files present",
-                     **({"remedy": _manual_step(unproven)} if unproven else {})})
+                     **advice})
         try:
             settings = json.loads(CLAUDE_SETTINGS.read_text(encoding="utf-8"))
             commands = [hook.get("command", "") for groups in settings.get("hooks", {}).values()

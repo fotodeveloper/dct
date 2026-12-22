@@ -212,15 +212,61 @@ def test_unresolved_slug_is_a_normal_result_on_the_wire(srv, name, slug):
     ("list_sprints", "dct.core.sprints.list_sprints"),
     ("list_decisions", "dct.core.decisions.list_decisions"),
 ])
-def test_an_unexpected_failure_is_not_disguised_as_a_refusal(srv, monkeypatch, name, core):
-    """Only resolution and domain refusals become payloads. A defect in core
-    must stay visible as one."""
+def test_unexpected_core_failures_use_the_error_contract(srv, monkeypatch, name, core):
     def broken(*args, **kwargs):
-        raise RuntimeError("defect in core")
+        raise RuntimeError("internal detail")
 
     monkeypatch.setattr(core, broken)
-    with pytest.raises(RuntimeError, match="defect in core"):
-        getattr(srv, name)(project="test")
+    result = getattr(srv, name)(project="test")
+    assert set(result) == {"error"} and name in result["error"]
+    assert "internal detail" not in result["error"]
+
+
+@pytest.mark.parametrize("name, args", [
+    ("list_projects", {}), ("list_sprints", {}), ("list_decisions", {}),
+    ("get_plan", {"plan_id": 1}), ("list_plan_sections", {"plan_id": 1}),
+    ("list_items_in_sprint", {"sprint_id": 1}),
+    ("remove_item_from_sprint", {"item_id": 1, "sprint_id": 1}),
+])
+def test_database_failure_never_exposes_sql_or_parameters_on_the_wire(
+        srv, monkeypatch, caplog, name, args):
+    from sqlalchemy.exc import OperationalError
+
+    def unavailable():
+        raise OperationalError("SELECT secret_column", ("private-parameter",), OSError("internal-host"))
+
+    monkeypatch.setattr(srv, "_get_engine", unavailable)
+    response = _call(srv, name, args)
+    assert not response.is_error
+    payload = json.loads(response.content[0].text)
+    assert set(payload) == {"error"} and name in payload["error"]
+    assert "OperationalError" in caplog.text
+    for secret in ("secret_column", "private-parameter", "internal-host"):
+        assert secret not in str(payload) and secret not in caplog.text
+
+
+@pytest.mark.parametrize("name", ["list_sprints", "list_decisions"])
+def test_failed_project_resolution_also_uses_the_error_contract(srv, monkeypatch, name):
+    def unavailable(*args, **kwargs):
+        raise OSError("hidden project details")
+
+    monkeypatch.setattr(srv, "_resolve_project", unavailable)
+    result = getattr(srv, name)()
+    assert set(result) == {"error"} and "hidden project details" not in result["error"]
+
+
+def test_server_discloses_write_limits_and_extra_precision_table():
+    from dct.db import decisions, sprints
+
+    for entity, table, fields in [
+        ("sprint", sprints, ["name", "code"]),
+        ("decision", decisions, ["title", "ref_code"]),
+    ]:
+        for verb in ["create", "update"]:
+            desc = _description(f"{verb}_{entity}")
+            for field in fields:
+                assert str(table.c[field].type.length) in desc
+    assert "unanswered" in server._INSTRUCTIONS.split("RESPONSE FORMAT:")[1].split("PROJECT RESOLUTION")[0]
 
 
 def test_an_unregistered_cwd_still_lists_all_projects(srv, tmp_path, monkeypatch):

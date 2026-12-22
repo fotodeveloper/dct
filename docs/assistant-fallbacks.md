@@ -615,7 +615,7 @@ For issue-like and changelog files, check existing items/history before importin
   HTML comments — this is intentional; the anchors are the stable cross-cut
   between file and DB. A later database error can leave the source already anchored.
 
-For each confirmed issue-like or changelog entry (item path):
+For confirmed items and changelog entries, use the applicable steps below.
 1. Items: `mcp__dct__create_item(...)` — **REMEMBER the returned `id`** per entry.
    Pass a `short_title` for every item: a 2-4 word English noun phrase naming
    what it is about (≤ 50 chars, no item number, no project name), derived
@@ -628,7 +628,11 @@ For each confirmed issue-like or changelog entry (item path):
    `mcp__dct__add_checkpoint(parent_id, text)` for each sub-task —
    remember each checkpoint id. Mark already-done sub-tasks via
    `complete_checkpoint(cp_id)` in a second pass.
-3. Changelog entries: `mcp__dct__add_changelog(...)`.
+3. Changelog entries: use `mcp__dct__add_changelog` only for unreleased
+   entries, including a latest version explicitly approved as unreleased.
+   For approved historical rows, use `mcp__dct__import_released_changelog`
+   with the original version and approved release date as described in Format D.
+   Do not import skipped rows or create items for changelog entries.
 4. Provenance: `mcp__dct__add_note(item_id, f"Imported from {filename} on {date}")`
    for every item. This feeds the post-migration audit trail.
 5. For issue-like / changelog: NEVER modify or delete the source markdown file.
@@ -864,7 +868,10 @@ Identify the actual client, then use its supported `dct integrate status <client
 
 Call `mcp__dct__list_projects`. Let `cwd = os.getcwd()`.
 
-Canonicalize the actual checkout and stored paths (`os.path.realpath` semantics).
+Skip empty and relative registrations before resolving paths. A relative path
+has no known base. To repair one, the owner can run
+`dct project rename <slug> --path /absolute/project/path`.
+Canonicalize the actual checkout and absolute registrations (`os.path.realpath` semantics).
 Match: for each project row, check if `cwd == row.path` or
 `cwd.startswith(row.path + "/")`. Longest-prefix wins (use
 `get_project_by_path` semantics).
@@ -928,16 +935,23 @@ Step 5:
    `VERSION`, `pyproject.toml`, `package.json`, `Cargo.toml`,
    `src-tauri/tauri.conf.json` — the same order `dct project add` uses — and
    pass it with `--version` (Step 6). A file that is missing, malformed or
-   holds no version is skipped, the next one is tried; none left → no
-   version detected.
+   holds no version is skipped. Try the next file until one yields a
+   non-empty string. Otherwise leave the version unset. Use these fields:
+   - `VERSION` — the whole text with surrounding whitespace stripped.
+   - `pyproject.toml` — `[project].version`.
+   - `package.json` — top-level `.version`.
+   - `Cargo.toml` — `[package].version`.
+   - `src-tauri/tauri.conf.json` — `.version` first, then `.package.version`
+     when the first value is missing or empty.
 5. **Tracking files** for the report's `Next:` line (Step 7).
 
 What the version-sync script is, for the questions below: dct's release
 (`dct release prepare`, behind `release`) runs the committed
 `./scripts/dct-version-sync.sh <version>` if present — it takes precedence —
 else a script named exactly `./scripts/version-sync.sh`, automatically, with
-no setting to switch it on — once, in an isolated temporary worktree — and
-the owner approves the files it changes as the project's version-file
+no setting to switch it on. Each preview or version option can run the
+script again in an isolated temporary worktree before approval. The
+owner approves the files it changes as the project's version-file
 contract at the first release (in the DCT repository:
 https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md).
 
@@ -3572,9 +3586,12 @@ already succeeded:
   NEW finding, a duplicate). Its `verified`, `proposals`, `dependencies` and
   annotations show how far **prepare** got.
 - A closed cycle (`closed` is not null) → never decide, accept or close it
-  again; only the page build, the publication and the closure note are
-  retried. Report it as "ledger closed; publication pending" until they are
-  done.
+  again. Resume unfinished page, publication and closure-note steps only
+  within the original authorization. For promotion (close step 6), read the
+  findings again and consider only those with no `item_id`. Resume only the
+  exact set covered by the owner's approval. If that scope is unclear, ask
+  again with the remaining candidates before creating any items. Respect a
+  previous refusal. If publication is still pending, report "ledger closed; publication pending".
 - A refusal naming findings with a proposal written by an older dct client →
   those proposals are submitted again with the current client (**prefill**,
   from the agent's file); nothing else lifts the refusal.

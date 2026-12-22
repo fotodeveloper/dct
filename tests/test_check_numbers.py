@@ -418,3 +418,23 @@ def test_fix_on_the_shipped_guide_moves_exactly_its_two_current_labels(release):
     assert [new.split(CURRENT)[0] for _, new in changed] == ["For DCT ", "This table describes DCT "]
     for old, new in changed:
         assert new == re.sub(r"(?<=DCT )\d+(\.\d+)*", CURRENT, old), "only the version moves"
+
+
+def test_release_target_before_stamp_preserves_history_and_minimums(release):
+    release.write(STALE)
+    target = "100.0.0"
+    assert release.run("--release-version", target) == 1
+    assert release.read() == _expected(STALE)
+    assert release.run("--release-version", target, "--fix") == 0
+    assert release.read() == _expected(target)
+    assert release.run("--release-version", target) == 0
+    assert release.run() == 1
+
+
+@pytest.mark.parametrize("version", ["", "1.9.0-dev", "1.0.0/extra"])
+def test_invalid_release_target_cannot_edit_the_site(release, version):
+    release.write(STALE)
+    with pytest.raises(SystemExit) as exc:
+        release.run("--release-version", version, "--fix")
+    assert exc.value.code == 2
+    assert release.read() == _expected(STALE)

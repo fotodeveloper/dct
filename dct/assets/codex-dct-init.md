@@ -32,7 +32,10 @@ If MCP tools do not answer, stop with the exact current-client remedy: register/
 
 Call `mcp__dct__list_projects`. Let `cwd = os.getcwd()`.
 
-Canonicalize the actual checkout and stored paths (`os.path.realpath` semantics).
+Skip empty and relative registrations before resolving paths. A relative path
+has no known base. To repair one, the owner can run
+`dct project rename <slug> --path /absolute/project/path`.
+Canonicalize the actual checkout and absolute registrations (`os.path.realpath` semantics).
 Match: for each project row, check if `cwd == row.path` or
 `cwd.startswith(row.path + "/")`. Longest-prefix wins (use
 `get_project_by_path` semantics).
@@ -96,16 +99,23 @@ Step 5:
    `VERSION`, `pyproject.toml`, `package.json`, `Cargo.toml`,
    `src-tauri/tauri.conf.json` — the same order `dct project add` uses — and
    pass it with `--version` (Step 6). A file that is missing, malformed or
-   holds no version is skipped, the next one is tried; none left → no
-   version detected.
+   holds no version is skipped. Try the next file until one yields a
+   non-empty string. Otherwise leave the version unset. Use these fields:
+   - `VERSION` — the whole text with surrounding whitespace stripped.
+   - `pyproject.toml` — `[project].version`.
+   - `package.json` — top-level `.version`.
+   - `Cargo.toml` — `[package].version`.
+   - `src-tauri/tauri.conf.json` — `.version` first, then `.package.version`
+     when the first value is missing or empty.
 5. **Tracking files** for the report's `Next:` line (Step 7).
 
 What the version-sync script is, for the questions below: dct's release
 (`dct release prepare`, behind `$release`) runs the committed
 `./scripts/dct-version-sync.sh <version>` if present — it takes precedence —
 else a script named exactly `./scripts/version-sync.sh`, automatically, with
-no setting to switch it on — once, in an isolated temporary worktree — and
-the owner approves the files it changes as the project's version-file
+no setting to switch it on. Each preview or version option can run the
+script again in an isolated temporary worktree before approval. The
+owner approves the files it changes as the project's version-file
 contract at the first release (in the DCT repository:
 https://github.com/fotodeveloper/dct/blob/main/docs/release-workflow.md).
 

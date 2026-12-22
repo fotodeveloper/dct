@@ -16,7 +16,7 @@ WORKFLOWS = tuple(sorted(p.stem for p in (SOURCES / "workflows").glob("*.md")))
 
 
 def workflow(name, host="codex", sources=SOURCES):
-    return _expand((sources / "workflows" / f"{name}.md").read_text(), sources, host)
+    return _expand((sources / "workflows" / f"{name}.md").read_text(encoding="utf-8"), sources, host)
 
 
 @pytest.mark.parametrize("host", ("claude", "codex", "fallback"))
@@ -26,7 +26,7 @@ def test_domain_language_change_reaches_every_host_without_another_authored_copy
     sources = tmp_path / "sources"
     shutil.copytree(SOURCES, sources)
     language = sources / "shared/language.md"
-    language.write_text(language.read_text() + "\nKeep the newly approved language boundary.\n")
+    language.write_text(language.read_text(encoding="utf-8") + "\nKeep the newly approved language boundary.\n", encoding="utf-8")
     assert "Keep the newly approved language boundary." in workflow(name, host, sources)
 
 
@@ -100,7 +100,7 @@ def test_cross_project_listing_enumerates_explicit_slugs_and_source_hotspots_req
 
 def test_release_keeps_rare_refusal_and_recovery_keys_across_hosts():
     """A host conversion must retain every named refusal branch, not only the happy path."""
-    source = (SOURCES / "workflows/release.md").read_text()
+    source = (SOURCES / "workflows/release.md").read_text(encoding="utf-8")
     keys = set(re.findall(r"`details\.[a-z_]+`", source))
     assert len(keys) >= 70
     for host in ("claude", "codex", "fallback"):
@@ -393,3 +393,31 @@ def test_claude_md_snippet_names_the_place_the_installer_uses():
     installed = paths.dct_reference_path()
     assert (f"places as `{installed.name}` in the platform config directory "
             f"(normally `~/.config/{paths.FAMILY}/`)") in intro
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_version_probe_names_only_the_fields_used_by_detect_version(host):
+    from dct.core.version import read_version_field
+
+    init = flat("dct-init", host)
+    guidance = init[init.index("read the version from the first of"):init.index("5. **Tracking files**")]
+    for filename, field, content in (
+        ("pyproject.toml", "[project].version", b'[tool.poetry]\nversion="0"\n[project]\nversion="1"'),
+        ("Cargo.toml", "[package].version", b'[package]\nversion="1"'),
+        ("package.json", ".version", b'{"version":"1"}'),
+        ("src-tauri/tauri.conf.json", ".version", b'{"version":"1","package":{"version":"2"}}'),
+        ("src-tauri/tauri.conf.json", ".package.version", b'{"package":{"version":"1"}}'),
+    ):
+        assert read_version_field(filename, content) == "1"
+        assert field in guidance
+    assert read_version_field("VERSION", b"  1\n") == "1"
+    assert "once, in an isolated temporary worktree" not in init
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_import_and_resume_actions_survive_rendering(host):
+    imported = flat("dct-import", host)
+    action = imported.split("3. Changelog entries:", 1)[1].split("4. Provenance:", 1)[0]
+    assert "add_changelog" in action and "import_released_changelog" in action
+    resume = flat("triage", host).split("A closed cycle", 1)[1].split("A refusal naming", 1)[0]
+    assert "item_id" in resume and "step 6" in resume and "approval" in resume

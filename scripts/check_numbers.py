@@ -18,10 +18,10 @@ Two tiers, because the two surfaces move at different speeds:
   requires it and accepts anything within TOLERANCE of the true count.
 
 The site lives in a separate, remote-less repo, so CI can only police README.
-Pass --site <dc-tools checkout> at release time, after the version sync, to
-cover the published pages and the version labels in docs/integrations.md:
+Pass --site to include the website and current labels in docs/integrations.md.
+Before the version sync, supply the intended release version explicitly:
 
-    python scripts/check_numbers.py --site ~/dev/dc-tools
+    python scripts/check_numbers.py --release-version 1.9.0 --site ~/dev/dc-tools
 
 Every pattern below is also a presence assertion: a number that disappears
 from a page (or a page restructured past recognition) fails just like a wrong
@@ -244,9 +244,24 @@ def main() -> int:
         action="store_true",
         help="rewrite drifted numbers in place, then report what remains",
     )
+    parser.add_argument(
+        "--release-version",
+        help="target for current version labels before the release updates pyproject.toml (requires --site)",
+    )
     args = parser.parse_args()
+    if args.release_version is not None:
+        if not args.site:
+            parser.error("--release-version requires --site")
+        from dct.core.version import storable_version
+
+        try:
+            args.release_version = storable_version(args.release_version)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     derived = derive(REPO)
+    if args.release_version is not None:
+        derived["version"] = args.release_version
     print("derived: " + " · ".join(f"{k}={v}" for k, v in sorted(derived.items())))
 
     targets = [

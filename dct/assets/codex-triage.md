@@ -61,9 +61,12 @@ already succeeded:
   NEW finding, a duplicate). Its `verified`, `proposals`, `dependencies` and
   annotations show how far **prepare** got.
 - A closed cycle (`closed` is not null) → never decide, accept or close it
-  again; only the page build, the publication and the closure note are
-  retried. Report it as "ledger closed; publication pending" until they are
-  done.
+  again. Resume unfinished page, publication and closure-note steps only
+  within the original authorization. For promotion (close step 6), read the
+  findings again and consider only those with no `item_id`. Resume only the
+  exact set covered by the owner's approval. If that scope is unclear, ask
+  again with the remaining candidates before creating any items. Respect a
+  previous refusal. If publication is still pending, report "ledger closed; publication pending".
 - A refusal naming findings with a proposal written by an older dct client →
   those proposals are submitted again with the current client (**prefill**,
   from the agent's file); nothing else lifts the refusal.

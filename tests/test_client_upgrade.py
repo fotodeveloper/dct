@@ -449,3 +449,35 @@ def test_uninstall_leaves_copied_hooks_and_their_record(hooks, no_symlinks):
     claude.ClaudeIntegration().uninstall()
 
     assert contents(hooks) == installed
+
+
+@pytest.mark.parametrize("surface", ["skills", "hook_assets"])
+def test_diagnostic_keeps_reporting_when_checking_ownership_fails(monkeypatch, surface):
+    def inaccessible(path, copies=None):
+        raise PermissionError("no access")
+
+    monkeypatch.setattr(claude, "_unproven", inaccessible)
+    rows = {r["check"]: r for r in claude.ClaudeIntegration().doctor()}
+    assert {"skills", "hook_assets"} <= rows.keys()
+    assert rows[surface]["status"] == "error"
+    assert "remedy" not in rows[surface]
+
+
+def test_diagnostic_skips_unreadable_link_but_keeps_other_advice(hooks, monkeypatch):
+    broken = hooks / AUTOSCAN
+    broken.symlink_to(hooks / "absent")
+    other = hooks / LIBRARY
+    other.write_text("custom", encoding="utf-8")
+    original = os.readlink
+
+    def inaccessible(path, *args, **kwargs):
+        if Path(path) == broken:
+            raise PermissionError("link changed")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "readlink", inaccessible)
+    row = hook_assets()
+    assert row["status"] == "error"
+    assert str(other) in row["remedy"]
+    assert str(broken) not in row["remedy"]
+    assert other.read_text(encoding="utf-8") == "custom"

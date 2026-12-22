@@ -105,7 +105,7 @@ For issue-like and changelog files, check existing items/history before importin
   HTML comments — this is intentional; the anchors are the stable cross-cut
   between file and DB. A later database error can leave the source already anchored.
 
-For each confirmed issue-like or changelog entry (item path):
+For confirmed items and changelog entries, use the applicable steps below.
 1. Items: `mcp__dct__create_item(...)` — **REMEMBER the returned `id`** per entry.
    Pass a `short_title` for every item: a 2-4 word English noun phrase naming
    what it is about (≤ 50 chars, no item number, no project name), derived
@@ -118,7 +118,11 @@ For each confirmed issue-like or changelog entry (item path):
    `mcp__dct__add_checkpoint(parent_id, text)` for each sub-task —
    remember each checkpoint id. Mark already-done sub-tasks via
    `complete_checkpoint(cp_id)` in a second pass.
-3. Changelog entries: `mcp__dct__add_changelog(...)`.
+3. Changelog entries: use `mcp__dct__add_changelog` only for unreleased
+   entries, including a latest version explicitly approved as unreleased.
+   For approved historical rows, use `mcp__dct__import_released_changelog`
+   with the original version and approved release date as described in Format D.
+   Do not import skipped rows or create items for changelog entries.
 4. Provenance: `mcp__dct__add_note(item_id, f"Imported from {filename} on {date}")`
    for every item. This feeds the post-migration audit trail.
 5. For issue-like / changelog: NEVER modify or delete the source markdown file.

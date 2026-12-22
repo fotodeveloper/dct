@@ -9,18 +9,22 @@ Response format conventions:
 - format="markdown" (opt-in) returns a human-readable table (lossy).
 - format="dict" (opt-in) returns a list of full-key dicts.
 - The tabular triage reads (list_findings, finding_history, reviewer_precision)
-  have no `format` parameter: {cols, rows} only.
+  have no `format` parameter. All return {cols, rows}. reviewer_precision
+  also returns an unanswered table.
 
 Every tool returns JSON-native (dict / list / str). No double-encoded JSON.
 """
 
 import contextlib
+import logging
 from datetime import datetime
+from functools import wraps
 
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
 from dct.core.engine import bootstrap_engine, readonly_engine
+from dct.core.projects import UnknownProject
 
 # ONE preview implementation for the whole product (K-35, #413): the MCP list
 # views and the snapshot share dct.core.text.preview (re-exported by
@@ -56,7 +60,8 @@ _INSTRUCTIONS = (
         "  checkpoint: id, status, sort_order, text; handoff: id, scope, created_by,\n"
         "  created_at, consumed_at, prompt (200-char preview). format='markdown' (lossy)\n"
         "  or 'dict' (full-key dicts) opt in. The tabular triage reads (list_findings,\n"
-        "  finding_history, reviewer_precision) have no `format`: {cols, rows} only.\n\n"
+        "  finding_history, reviewer_precision) have no `format`. All return {cols, rows}.\n"
+        "  reviewer_precision also returns an unanswered table.\n\n"
         "PROJECT RESOLUTION (any `project` param): '<slug>' = that project; '' = CWD\n"
         "auto-detect; '' with an unregistered CWD = list_* tools (list_items,\n"
         "list_handoffs) span ALL projects, while project-required tools — every write\n"
@@ -165,6 +170,22 @@ _ALWAYS_LOAD_TOOLS = frozenset({
 
 _engine = None
 _readonly_engine = None
+
+
+def _tool_errors(function):
+    @wraps(function)
+    def call(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except UnknownProject as exc:
+            return {"error": str(exc)}
+        except Exception as exc:
+            # Driver exception messages and tracebacks may include statements,
+            # bound parameters or connection details.
+            logging.getLogger(__name__).error("%s failed (%s)", function.__name__, type(exc).__name__)
+            return {"error": f"{function.__name__} failed. Check the DCT server diagnostics."}
+
+    return call
 
 
 def _get_engine():
@@ -413,6 +434,7 @@ def _parse_bool_tri(val: str) -> bool | None:
 
 
 @mcp.tool(structured_output=False)
+@_tool_errors
 def list_projects(format: str = "structured"):
     """List all registered projects. No filtering; no CWD auto-detection —
     this is a discovery tool, not a scope-narrowing one. Use
@@ -443,6 +465,7 @@ def list_projects(format: str = "structured"):
         --co-authored-by on|off --session-link on|off`), false = a stored
         "no", true = a stored "yes". /commit applies a stored answer without
         asking; the project's own rules forbidding a trailer still win.
+    Other failures return {"error": "..."} without internal details.
     """
     from dct.core.projects import list_projects as _list
     rows = _list(_get_engine())
@@ -2668,11 +2691,13 @@ def list_plans(
 
 
 @mcp.tool(structured_output=False)
+@_tool_errors
 def get_plan(plan_id: int) -> dict:
     """Full plan dict with nested sections + checkpoints + progress rollup.
 
     Progress: {total, done, rejected, pending, active, percent}. `active =
     total - rejected`, `percent = 100 * done / active`.
+    Other failures return {"error": "..."} without internal details.
     """
     from dct.core.plans.crud import get_plan as _get
     row = _get(_get_engine(), plan_id)
@@ -2785,6 +2810,7 @@ def add_plan_section(
 
 
 @mcp.tool(structured_output=False)
+@_tool_errors
 def list_plan_sections(
     plan_id: int,
     parent_section_id: int = 0,
@@ -2805,6 +2831,7 @@ def list_plan_sections(
 
     Returns: {cols, rows} by default — cols are id, ulid, depth, status,
     section_type, sort_order, heading.
+    Other failures return {"error": "..."} without internal details.
     """
     from dct.core.plans.crud import list_plan_sections as _list
     rows = _list(
@@ -2999,10 +3026,9 @@ def create_sprint(
     """Create a sprint (a named time-/scope-boxed unit of work) under a project.
 
     Args:
-        name: Sprint name (required, non-empty).
+        name: Sprint name (required, non-empty, at most 200 characters).
         project: Slug. Empty = auto-detect from CWD.
-        code: Optional short handle ("0.5", "M0", "sprint-v0.1"); unique per
-            project when set.
+        code: Optional handle, unique per project, at most 50 characters.
         kind: sprint | phase | milestone | block (default sprint). Subtype is
             informational — every kind shares one lifecycle.
         status: planned | active | completed | abandoned (default planned).
@@ -3017,7 +3043,7 @@ def create_sprint(
 
     Returns: slim ack {id, code, kind, status, name} — scalar headers only (the
         free-text `goal` is not echoed). {"error": "..."} on failure (empty
-        name, invalid kind/status, status='deferred', duplicate code, tool-call
+        or oversized name, oversized code, invalid kind/status, status='deferred', duplicate code, tool-call
         markup in name / code / goal, or an unresolvable project — unknown
         slug, or empty project when the CWD is not a registered project).
     """
@@ -3063,8 +3089,8 @@ def update_sprint(
             (reactivation preserves it) — there is NO one-active cap, several
             sprints may run in parallel; reopen (completed/abandoned -> active)
             clears the stale ended_at; completed/abandoned stamp ended_at.
-        name: New name (non-empty).
-        code: New short handle; re-checked for per-project uniqueness.
+        name: New name (non-empty, at most 200 characters).
+        code: New handle, unique per project, at most 50 characters.
         kind: sprint | phase | milestone | block.
         goal: New free-text objective.
 
@@ -3076,7 +3102,7 @@ def update_sprint(
 
     Returns: slim ack {id, code, kind, status, name} — scalar headers only (the
         free-text `goal` is not echoed). {"error": "..."} on an unknown id,
-        illegal transition, a duplicate code, an invalid kind/status, or no
+        illegal transition, an oversized name or code, a duplicate code, an invalid kind/status, or no
         fields supplied.
     """
     from dct.core.sprints import update_sprint as _update
@@ -3101,6 +3127,7 @@ def update_sprint(
 
 
 @mcp.tool(structured_output=False)
+@_tool_errors
 def list_sprints(
     project: str = "",
     status: str = "",
@@ -3122,15 +3149,13 @@ def list_sprints(
 
     Soft-deleted sprints are excluded. {"error": "..."} on an unknown project
     slug.
+    Other failures return {"error": "..."} without internal details.
     """
     from dct.core.sprints import list_sprints as _list
-    try:
-        rows = _list(
-            _get_engine(), project_slug=_resolve_project(project, required=False),
-            status=status or None, kind=kind or None,
-        )
-    except ValueError as e:  # dct's refusals; anything else is a defect and must surface
-        return {"error": str(e)}
+    rows = _list(
+        _get_engine(), project_slug=_resolve_project(project, required=False),
+        status=status or None, kind=kind or None,
+    )
     cols = ["id", "code", "kind", "status", "started_at", "ended_at", "name"]
     return _format_list(rows, cols, format, native_timestamps=True)
 
@@ -3152,6 +3177,7 @@ def assign_item_to_sprint(item_id: int, sprint_id: int) -> dict:
 
 
 @mcp.tool(structured_output=False)
+@_tool_errors
 def remove_item_from_sprint(item_id: int, sprint_id: int) -> dict:
     """Soft-remove the item<->sprint link (both by explicit id) — sets
     removed_at while preserving assigned_at history ("this item WAS in this
@@ -3159,6 +3185,7 @@ def remove_item_from_sprint(item_id: int, sprint_id: int) -> dict:
 
     Returns the updated link row, or {"error": "Link not found or already
     removed"} when there is no active link to remove.
+    Other failures return {"error": "..."} without internal details.
     """
     from dct.core.sprints import remove_item_from_sprint as _remove
     row = _remove(_get_engine(), item_id=item_id, sprint_id=sprint_id)
@@ -3166,6 +3193,7 @@ def remove_item_from_sprint(item_id: int, sprint_id: int) -> dict:
 
 
 @mcp.tool(structured_output=False)
+@_tool_errors
 def list_items_in_sprint(sprint_id: int, include_removed: bool = False, format: str = "structured") -> dict | list | str:
     """List items linked to a sprint, newest assignment first.
 
@@ -3177,6 +3205,7 @@ def list_items_in_sprint(sprint_id: int, include_removed: bool = False, format: 
             item_type, priority, status, short_title, title] (short_title may
             be null); 'markdown' -> table text; 'dict' -> list of full item
             dicts.
+    Other failures return {"error": "..."} without internal details.
     """
     from dct.core.sprints import list_items_in_sprint as _list
     rows = _list(_get_engine(), sprint_id=sprint_id, include_removed=include_removed)
@@ -3238,21 +3267,20 @@ def create_decision(
       - decision:     the choice made (the "we will …" statement)
       - consequences: what follows — trade-offs, risks, follow-up work
       - alternatives: options considered and rejected, and why
-    A call carrying literal tool-call markup in any field is rejected, not
-    stored (#240) — so structure the call correctly the first time.
+    Literal tool-call markup in the title or any of the four prose fields is rejected.
 
     Args:
         kind: adr | sprint_amendment | inline_plan | open_question.
-        title: Short decision title (required).
+        title: Decision title (required, at most 500 characters).
         context / decision / consequences / alternatives: the prose fields above (all optional).
-        ref_code: Short reference like "ADR-001" (optional, unique per project).
+        ref_code: Optional reference such as "ADR-001", unique per project, at most 50 characters.
         status: proposed | accepted | superseded | rejected.
         plan_id / plan_section_id / sprint_id: optional anchors (0 = none).
 
     Returns: slim ack {id, ulid, kind, ref_code, status, title} — scalar headers
         only; the four prose fields (context/decision/consequences/alternatives)
         are NOT echoed. {"error": "..."} on invalid kind/status, duplicate
-        ref_code, markup, or an unresolvable project.
+        ref_code, oversized title or ref_code, markup, or an unresolvable project.
     """
     if (err := _reject_toolcall_markup(
         title=title, context=context, decision=decision,
@@ -3277,6 +3305,7 @@ def create_decision(
 
 
 @mcp.tool(structured_output=False)
+@_tool_errors
 def list_decisions(
     project: str = "",
     kind: str = "",
@@ -3299,16 +3328,14 @@ def list_decisions(
                  'dict' → list of full-key decision dicts.
 
     {"error": "..."} on an unknown project slug.
+    Other failures return {"error": "..."} without internal details.
     """
     from dct.core.decisions import list_decisions as _list
-    try:
-        rows = _list(
-            _get_engine(), project_slug=_resolve_project(project, required=False),
-            kind=kind or None, status=status or None,
-            plan_id=plan_id or None, sprint_id=sprint_id or None,
-        )
-    except ValueError as e:  # dct's refusals; anything else is a defect and must surface
-        return {"error": str(e)}
+    rows = _list(
+        _get_engine(), project_slug=_resolve_project(project, required=False),
+        kind=kind or None, status=status or None,
+        plan_id=plan_id or None, sprint_id=sprint_id or None,
+    )
     cols = ["id", "kind", "status", "ref_code", "created_at", "title"]
     return _format_list(rows, cols, format, native_timestamps=True)
 
@@ -3328,11 +3355,11 @@ def update_decision(
 
     decision_id (required): id of the decision to update. Each editable field is
     its own separate top-level parameter:
-        title, context, decision, consequences, alternatives — the prose fields
-            (same semantic roles as in create_decision).
+        title — decision title, at most 500 characters.
+        context, decision, consequences, alternatives — same roles as in create_decision.
         status — one of: proposed | accepted | superseded | rejected
             (an invalid value returns an {"error": ...} dict; nothing is written).
-        ref_code — short reference like "ADR-001". The (project_id, ref_code) pair
+        ref_code — up to 50 characters, e.g. "ADR-001". The (project_id, ref_code) pair
             is unique among active decisions, so setting a ref_code already used by
             another decision in the project returns an {"error": ...} dict.
     kind and the plan/section/sprint anchors are NOT editable here — they are not
@@ -3347,7 +3374,7 @@ def update_decision(
         only; the four prose fields are NOT echoed. {"error": ...} when:
         decision_id is unknown, no (non-empty) fields were supplied, status is
         not a valid value, a ref_code collides with another active decision in
-        the project, or a prose field contains tool-call markup.
+        the project, title or ref_code exceeds its limit, or a prose field contains tool-call markup.
     """
     if (err := _reject_toolcall_markup(
         title=title, context=context, decision=decision,

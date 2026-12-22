@@ -406,3 +406,16 @@ def test_in_current_sprint_refusal_names_the_replacements_and_no_document(engine
     assert "assign_item_to_sprint" in message and "remove_item_from_sprint" in message
     assert re.findall(r"[\w./-]+\.md\b", message) == []
     assert get_item(engine, item["id"])["priority"] == "P2"
+
+
+@pytest.mark.parametrize("legacy", [".", "", "subdir", "../checkout-b"])
+def test_detection_skips_legacy_relative_paths_without_rewriting_them(engine, tmp_path, monkeypatch, legacy):
+    monkeypatch.chdir(tmp_path)
+    create_project(engine, "legacy", "Legacy")
+    with engine.begin() as conn:
+        conn.execute(projects.update().where(projects.c.slug == "legacy").values(path=legacy))
+    target = os.path.realpath(legacy)
+    assert get_project_by_path(engine, target) is None
+    assert get_project(engine, "legacy")["path"] == legacy
+    create_project(engine, "current", "Current", path=target)
+    assert get_project_by_path(engine, target)["slug"] == "current"
