@@ -138,22 +138,25 @@ only when their ownership inventory still matches. Probe each actual Python with
 
 ### Advertised numbers
 
-Every number dct quotes about itself is derived, never retyped. Before you
-start `/release`, run:
+Before /release, set the intended version explicitly. For example, to prepare
+1.9.0 while pyproject.toml still says 1.8.1, run the following in the DCT checkout.
 
-```bash
-python scripts/check_numbers.py --fix --site /path/to/dc-tools
-```
+    python scripts/check_numbers.py --site /path/to/dc-tools --release-version 1.9.0 --fix
+    python scripts/check_numbers.py --site /path/to/dc-tools --release-version 1.9.0
 
-Commit the dct-side edits first, or let `/release` commit them as your
-uncommitted changes. The release commit itself holds only the changelog
-section and the version files, and dct refuses the release when a tracked
-file changes after the preview. Run the same command again after the release
-commit: the script reads the version from `pyproject.toml`, so only then can
-it update the version on the site. Site-side edits are committed and pushed
-in the site repo, which deploys them. CI runs the same script
-without `--fix` (README only — the site lives in a separate repo), so drift
-fails the branch gate.
+Review both diffs. The target applies only to current release labels. The
+script still derives counts from the code and tests. Without an explicit
+target, a pre-release fix can revert those labels to the previous version.
+Include the DCT edits in the work commit before the release preview. Changes
+to tracked files after the preview invalidate it.
+
+After the local release commit, verify the labels against pyproject.toml
+without overriding the version or rewriting files.
+
+    python scripts/check_numbers.py --site /path/to/dc-tools
+
+CI checks only the README. Keep website edits local until the matching
+package and installer are available and deployment is approved.
 
 Two tiers, by how fast each surface moves: **in-repo numbers are exact**,
 because they are edited in the same commit that changes them; **published

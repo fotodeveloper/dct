@@ -141,8 +141,9 @@ def _path_is_within(target: str, stored: str, *, normcase=os.path.normcase,
 def get_project_by_path(engine: sa.Engine, path: str) -> dict | None:
     """Find the project whose registered path is a prefix of `path`.
 
-    Both the query path and every stored path are canonicalized with
-    os.path.realpath before comparison (#227). Rationale: `dct project add`
+    Only absolute registrations participate. A legacy relative path has
+    no known base and would otherwise resolve against the caller's CWD.
+    Canonicalize both sides with os.path.realpath before comparison (#227). Rationale: `dct project add`
     historically stored os.path.abspath (symlinks intact) while
     `dct project detect` passes os.getcwd(), which returns the PHYSICAL path
     (symlinks resolved) on macOS. A raw-string prefix compare therefore made a
@@ -156,10 +157,12 @@ def get_project_by_path(engine: sa.Engine, path: str) -> dict | None:
         rows = conn.execute(
             sa.select(projects).where(projects.c.deleted_at.is_(None), projects.c.path.isnot(None))
         ).fetchall()
-        # Match longest stored path first (most specific project).
         matches = []
         for r in rows:
-            stored = os.path.realpath(r._mapping["path"])
+            registered = r._mapping["path"]
+            if not os.path.isabs(registered):
+                continue
+            stored = os.path.realpath(registered)
             if _path_is_within(target, stored):
                 matches.append((r, len(stored)))
         if not matches:
@@ -453,6 +456,10 @@ def update_project(
     return get_project(engine, new_slug or slug)
 
 
+class UnknownProject(ValueError):
+    """A missing slug is safe to report to the caller who supplied it."""
+
+
 def resolve_project_id(conn: sa.Connection, slug: str) -> int:
     """Get project ID by slug. Raises ValueError if not found.
 
@@ -465,5 +472,5 @@ def resolve_project_id(conn: sa.Connection, slug: str) -> int:
         sa.select(projects.c.id).where(projects.c.slug == slug, projects.c.deleted_at.is_(None))
     ).first()
     if not row:
-        raise ValueError(f"Project '{slug}' not found")
+        raise UnknownProject(f"Project '{slug}' not found")
     return row._mapping["id"]

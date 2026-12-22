@@ -556,6 +556,11 @@ claude mcp add dct --scope user -- dct server
 
 Each Claude Code session spawns its own `dct server` subprocess, inheriting the session's working directory. MCP tools call `os.getcwd()` + `get_project_by_path()`, so zero-argument calls like `mcp__dct__add_changelog(category="fixed", entry="…")` auto-resolve the project from where you opened Claude Code. Pass `project=<slug>` explicitly to override.
 
+Automatic project detection ignores empty or relative paths left by older
+versions. DCT cannot infer which directory was current when the path was
+saved. Inspect the registered paths with `dct project list` and repair the
+affected entry with `dct project rename <slug> --path /absolute/project/path`.
+
 Project paths are stored canonically (`os.path.realpath`), and detection canonicalizes both sides before matching, so CWD detection works under symlinked roots (e.g. `/tmp` → `/private/tmp`) instead of silently failing. `dct project rename <slug> --path .` therefore stores the directory it is run in, and a blank `--path` is refused.
 
 ## Project registration & version detection

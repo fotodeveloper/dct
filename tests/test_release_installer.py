@@ -92,3 +92,26 @@ def test_release_asset_refuses_checkout_override_before_resolving_tools(tmp_path
     assert result.returncode == 1
     assert "source checkout" in result.stderr
     assert not (tmp_path / ".local").exists()
+
+
+@pytest.mark.slow
+def test_built_installer_explains_pinned_uv_migration_in_every_locale(tmp_path):
+    import json
+
+    output = tmp_path / ASSET
+    build_installer(TAG, sdist_fixture(tmp_path), output)
+    with os.fdopen(os.open(tmp_path / "dct", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o755), "w") as stub:
+        stub.write("#!/bin/sh\nexit 2\n")
+    words = json.loads((ROOT / "dct/assets/setup-strings.json").read_text(encoding="utf-8"))
+    assert len(words) == 11
+    for language, catalog in words.items():
+        result = subprocess.run(
+            ["sh", str(output)], cwd=tmp_path, stdin=subprocess.DEVNULL,
+            env={"HOME": str(tmp_path), "UV_TOOL_BIN_DIR": str(tmp_path),
+                 "PATH": "/usr/bin:/bin", "LC_ALL": language},
+            capture_output=True, encoding="utf-8", check=False,
+        )
+        assert result.returncode == 1
+        assert catalog["migrate"] in result.stderr, language
+        assert "uv-receipt.toml" in result.stderr and "==" in result.stderr, language
+        assert "uv tool install --upgrade" in result.stderr, language

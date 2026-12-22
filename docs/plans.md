@@ -121,7 +121,7 @@ The parser first applies regex patterns (high confidence, instant, no cost) to t
 
 ## Hook-driven passive sync
 
-`dct/hooks/dct-plan-autoscan.sh` is a PostToolUse hook installed by `dct init`. It fires after `Edit`/`Write`/`MultiEdit` on files matching the discovery patterns. This entry in `~/.claude/settings.json` wires the hook:
+`dct setup` with Claude Code selected and `dct integrate install claude` both install and enable the PostToolUse hook `dct/hooks/dct-plan-autoscan.sh`. The legacy interactive `dct init` asks before enabling it. It fires after `Edit`/`Write`/`MultiEdit` on files matching the discovery patterns. This entry in `~/.claude/settings.json` wires the hook:
 
 ```json
 {
@@ -138,7 +138,7 @@ The parser first applies regex patterns (high confidence, instant, no cost) to t
 }
 ```
 
-`dct init` wires this automatically (with your consent) — see [docs/hooks.md](hooks.md).
+The example shows the settings written when you install the Claude Code integration. With interactive `dct init`, the entry is added only if you agree. See [the hooks guide](hooks.md).
 
 **Fire-and-forget**: the hook spawns `nohup dct plan rescan <file> --quiet --resolve-uncertain & disown` so the user never waits. The log lands in `$TMPDIR/dct-rescan-<ts>-<pid>.log`.
 
