@@ -6,6 +6,27 @@ on:
   pull_request:
 
 jobs:
+  dco:
+    name: DCO sign-off
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.pull_request.user.id != github.event.repository.owner.id ||
+       github.event.pull_request.head.repo.id != github.event.repository.id)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check incoming commits with the base branch policy
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git show "$BASE:scripts/check_dco.sh" | bash -s -- "$BASE" "$HEAD_SHA"
+
   windows-install:
     uses: ./.github/workflows/windows-install.yml
 

@@ -773,6 +773,7 @@ _ALIAS_RE = re.compile(r"clog release(?![-\w])([^`\n]*)")
     *RELEASE_DIALOGS,
     pytest.param(_reference, id="dct-reference"),
     pytest.param(lambda: (ROOT / "README.md").read_text(encoding="utf-8"), id="readme"),
+    pytest.param(lambda: (ROOT / "docs/cli.md").read_text(encoding="utf-8"), id="cli-guide"),
 ])
 def test_every_executable_clog_release_usage_respects_the_shared_consent(text):
     """K-96 D1 / K-117 / K-120: the alias commits, tags and pushes — every
@@ -796,6 +797,7 @@ _PUSH_SET = {"--push-remote", "--push-branch", "--push-url"}
     # (the dct reference shows no release command at all since K-53 —
     # test_reference_release_paragraph_only_points_to_the_skill_and_the_fallback)
     pytest.param(lambda: (ROOT / "README.md").read_text(encoding="utf-8"), id="readme"),
+    pytest.param(lambda: (ROOT / "docs/cli.md").read_text(encoding="utf-8"), id="cli-guide"),
     pytest.param(lambda: _workflow_doc(), id="release-workflow"),
 ])
 def test_every_executable_release_names_the_complete_push_target(text):

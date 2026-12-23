@@ -135,9 +135,8 @@ def test_readme_carries_no_volatile_number(checker):
 def test_version_drift_is_reported(checker, tmp_path):
     page = tmp_path / "index.html"
     page.write_text(
-        '"softwareVersion": "1.1.0",\n>v1.2.1 · available\n49 MCP tools 13 skills 4 hooks ~940 tests\n'
-        '<caption class="sr-only">DCT v1.2.1 client capabilities and experimental automation</caption>\n'
-        '<th scope="col">Claude Code · v1.2.1</th>\n<th scope="col">Codex · v1.2.1</th>\n',
+        '"softwareVersion": "1.1.0",\n<span class="install-version">v1.2.1</span>\n'
+        "49 MCP tools 13 skills 4 hooks ~940 tests\n",
         encoding="utf-8",
     )
 
@@ -283,11 +282,8 @@ RELEASE_FILES = {
     ),
     "site/public/index.html": (
         '"softwareVersion": "{v}",\n'
-        '<span class="dot dot-green"></span>v{v} · available</span>\n'
+        '<span class="install-version">v{v}</span>\n'
         "49 MCP tools · 13 Claude Code skills · 4 Claude Code hooks · ~940 tests\n"
-        '<caption class="sr-only">DCT v{v} client capabilities and experimental automation</caption>\n'
-        '<th scope="col">Claude Code · v{v}</th>\n'
-        '<th scope="col">Codex · v{v}</th>\n'
     ),
     "site/public/llms.txt": (
         "- dct v{v} — Python 3.11+\n49 MCP tools, 13 Claude Code skills, 4 Claude Code hooks\n"
@@ -302,9 +298,10 @@ RELEASE_FILES = {
 CURRENT_LABELS = [
     ("dct/docs/integrations.md", "For DCT {v}, start with"),
     ("dct/docs/integrations.md", "This table describes DCT {v}."),
-    ("site/public/index.html", "DCT v{v} client capabilities"),
-    ("site/public/index.html", "Claude Code · v{v}</th>"),
-    ("site/public/index.html", "Codex · v{v}</th>"),
+    ("site/public/index.html", '"softwareVersion": "{v}"'),
+    ("site/public/index.html", '<span class="install-version">v{v}</span>'),
+    ("site/public/llms.txt", "dct v{v} —"),
+    ("site/public/llms-full.txt", "(v{v}, available)"),
     ("site/public/llms-full.txt", "| Claude Code · v{v} |"),
     ("site/public/llms-full.txt", "| Codex · v{v} |"),
 ]
@@ -346,6 +343,19 @@ def test_a_release_run_accepts_surfaces_that_all_name_the_current_version(releas
     assert release.run() == 0
 
 
+def test_setup_guide_version_can_advance_without_advertising_availability(release):
+    release.write(STALE)
+    pages = [release.root / "site/public" / name for name in ("index.html", "llms-full.txt")]
+    for page in pages:
+        page.write_text(page.read_text(encoding="utf-8").replace("available", "setup guide"),
+                        encoding="utf-8")
+    assert release.run("--fix") == 0
+    for page in pages:
+        assert page.read_text(encoding="utf-8") == RELEASE_FILES[
+            f"site/public/{page.name}"
+        ].replace("{v}", CURRENT).replace("available", "setup guide")
+
+
 @pytest.mark.parametrize(("name", "label"), CURRENT_LABELS)
 def test_a_release_run_reports_each_label_left_on_the_previous_version(release, capsys, name, label):
     release.write(CURRENT)
@@ -364,8 +374,10 @@ def test_a_release_run_reports_each_label_left_on_the_previous_version(release, 
 @pytest.mark.parametrize(("name", "labels"), [
     ("dct/docs/integrations.md", ["For DCT {v}, start with"]),
     ("dct/docs/integrations.md", ["This table describes DCT {v}."]),
-    ("site/public/index.html", ["DCT v{v} client capabilities"]),
-    ("site/public/index.html", ["Claude Code · v{v}</th>", "Codex · v{v}</th>"]),
+    ("site/public/index.html", ['"softwareVersion": "{v}"']),
+    ("site/public/index.html", ['<span class="install-version">v{v}</span>']),
+    ("site/public/llms.txt", ["dct v{v} —"]),
+    ("site/public/llms-full.txt", ["(v{v}, available)"]),
     ("site/public/llms-full.txt", ["| Claude Code · v{v} | Codex · v{v} |"]),
 ])
 def test_a_release_run_fails_when_a_label_loses_its_version(release, capsys, name, labels):

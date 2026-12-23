@@ -112,10 +112,21 @@ When adding or changing an `@mcp.tool()`:
 
 ## Contribution sign-off
 
-Contributions use the [Developer Certificate of Origin 1.1](https://developercertificate.org/)
-(DCO) and the project's [MIT license](LICENSE). Read the DCO before signing:
-your sign-off certifies your right to submit the contribution and acknowledges
-that the contribution and its sign-off are public records.
+By submitting a contribution, you license your work under the project's
+[MIT license](LICENSE). You retain your copyright. The maintainers and
+other recipients may modify, distribute, sublicense and sell copies,
+including as part of commercial products and services. Future versions
+may use different or additional terms, subject to the licenses and notices
+that still apply to existing contributions.
+
+Obtain any necessary permission from your employer or other rights holders
+before submitting. In the pull request, identify any third-party code,
+assets or dependencies you introduce, link to their sources and licenses,
+and include required notices. If in doubt, ask before including the material.
+
+Read the [Developer Certificate of Origin 1.1](https://developercertificate.org/)
+(DCO) before signing. Your sign-off certifies your right to submit the
+contribution and acknowledges that the contribution and sign-off are public.
 
 Add your own sign-off to contributed commits with `git commit -s`:
 
@@ -123,9 +134,11 @@ Add your own sign-off to contributed commits with `git commit -s`:
 Signed-off-by: Your Name <your-email@example.com>
 ```
 
-Only sign for yourself. A `Co-Authored-By` trailer credits collaboration but
-does not replace a contributor's DCO sign-off. Maintainers review sign-offs when
-accepting contributions; the current CI does not enforce them automatically.
+Only sign for yourself. A `Co-Authored-By` trailer does not replace a sign-off.
+On external pull requests, CI checks every incoming commit for a
+`Signed-off-by` trailer matching the author's name and email, even if the
+pull request will be squashed. Ask the original author to sign off on their
+own commits. Maintainers review permissions and notices before merging.
 
 ## Project name and identity
 

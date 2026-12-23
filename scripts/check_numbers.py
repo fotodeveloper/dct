@@ -68,15 +68,13 @@ SITE_PATTERNS = {
     "public/index.html": SITE_COUNTS
     + [
         (r'"softwareVersion": "([\d.]+)"', "version", False),
-        (r">v([\d.]+) · available", "version", False),
-        (r"DCT v([\d.]+) client capabilities", "version", False),
-        (r"· v([\d.]+)</th>", "version", False),
+        (r'<span class="install-version">v([\d.]+)</span>', "version", False),
         (r"~(\d+) tests", "tests", True),
     ],
     "public/llms.txt": SITE_COUNTS + [(r"dct v([\d.]+) —", "version", False)],
     "public/llms-full.txt": SITE_COUNTS
     + [
-        (r"\(v([\d.]+), available\)", "version", False),
+        (r"\(v([\d.]+), (?:available|setup guide)\)", "version", False),
         (r"· v([\d.]+) \|", "version", False),
         (r"~(\d+) tests", "tests", True),
     ],

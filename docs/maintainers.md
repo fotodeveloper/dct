@@ -70,6 +70,18 @@ unprofessional, leaks project-portfolio info, and forces every user to wonder
 "what's this `xyz-tool` thing — do I need it?". Generic placeholders are also
 better pedagogy — a reader parses `proj-a` as a role, not as a mystery.
 
+## Accepting external contributions
+
+Before merging, check the [sign-off and licensing checklist](../CONTRIBUTING.md#contribution-sign-off)
+against the latest PR commits. Review the origin of imported material,
+permissions, license compatibility and required notices. The DCO check
+compares text and cannot verify identity or ownership. Inspect changes to
+the check itself and apply the same review to patches you import directly.
+
+Keep the PR link, original commit IDs and sign-offs, license notices and
+the resulting merge or squash commit together in the project records.
+Keep sensitive permission records private. Do not sign for another author.
+
 ## Releasing
 
 The release flow (preview with the isolated version sync → stamp → changelog
