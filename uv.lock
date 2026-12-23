@@ -340,7 +340,7 @@ wheels = [
 
 [[package]]
 name = "dctracker"
-version = "1.8.1"
+version = "1.9.0"
 source = { editable = "." }
 dependencies = [
     { name = "packaging" },

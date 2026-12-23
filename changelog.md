@@ -1,6 +1,46 @@
 # Changelog
 
 
+## [1.9.0] - 2026-12-23
+
+### Added
+
+- Preview the sections, checkpoints and file anchors of a Markdown plan. Review the full proposal before approval and request a new preview if the file, classifier, database or plan state changes. Issues and changelogs keep their own import workflows. (plans)
+- Synchronize the lockfile with release metadata and check the installed Windows wheel on Python 3.11 and 3.13 in CI. (ci)
+- Choose whether to share installation progress and weekly usage. Existing refusals stand. Switching from private testing to public reporting requires a fresh choice. Review the privacy policy offline in 11 languages with `dct privacy`. In the terminal, Enter accepts. Assistants wait for an explicit answer. Stop sharing with `dct install-stats off`. (privacy)
+
+### Changed
+
+- Explain release failures and the next step. Check whether a task exists with a single project-scoped lookup, including closed tasks. Explain database overrides in all setup languages. (skills)
+- Show active plans and their actual progress. Show a dash when no checkpoints count toward completion. (skills)
+- Protect stored preferences, validate receivers, keep interrupted offers from granting consent and distinguish waiting, refused and delivered reports from storage failures. Inspect storage with `dct doctor`. (integrations)
+- Set up Claude Code, Codex or both in 11 languages. Keep a working installation, start with local SQLite or choose a SQLite file or PostgreSQL. Resume incomplete setup and see which clients still need attention. Enter database credentials outside chat. Text in macOS connection dialogs is visible on screen. (installer)
+- Send milestones and initial weekly activity after opt-in. Count successful work, including eligible hook actions. Keep measurement off the MCP event loop, limit fresh weekly snapshots to one per UTC day and retry temporary failures with the same report ID. (privacy)
+- Update the GitHub and PyPI quickstart, name the release installer install_dct.sh, explain review triage and editable decisions, and anonymize older changelog examples. (docs)
+- Count installation milestones for seven days from setup across UTC week boundaries. Keep the start week and attempt ID, and explain the local deadline in the privacy notice. (integrations)
+- Document the workflow from idea to release with sample conversations and screenshots, guided setup, direct PyPI installation, a separate CLI guide and a working MCP smoke test. (docs)
+- Clarify MIT contribution terms and third-party notices, and check each incoming commit on external pull requests for a DCO sign-off matching its author. (ci)
+
+### Fixed
+
+- See context and the chosen option together during review. Expand details as needed, distinguish changed positions from confirmations and keep automatic classifications separate from owner decisions. (triage)
+- Discover compatible user installations and missing launchers, preserve modified integrations and diagnose conflicting profiles, hook dependencies and incomplete installations. (integrations)
+- Preserve YAML front matter, line endings and file permissions when adding anchors. Reject malformed markers and unsafe replacements and reuse existing anchors on retry. (plans)
+- The collector uses the hybrid delivery protocol, retries unconfirmed week-boundary writes through HTTP 425 and labels partial results until the cutoff. The guarded migration retires the empty legacy tables. Individual reports roll up after 180 days from the start of their UTC week. (worker)
+- Assistant setup returns one JSON object per step. If network restrictions block the installation report, the assistant can ask separately for one retry. The host must allow access. The automatic retry remains available. (integrations)
+- Upgrade standard uv installs pinned by the release installer while retaining Python and extras. Give manual instructions for pinned installs with custom settings.
+- Refresh recognized Claude Code hook copies from 1.8.1 and explain how to handle unverified copies and links without overwriting user changes.
+- Resolve relative project paths when saving them and reject oversized project, sprint and decision fields before writing.
+- Honor Markdown output on list tools, return project lookup errors consistently and reject stray tool-call markup in additional fields.
+- Use the configured classification setting when an MCP plan preview or import omits the option.
+- Make assistant workflows usable outside the source checkout, support approval filters and offer linked tasks for fixes and verification during review triage.
+- Open review pages without loading third-party fonts.
+- Retry reports that arrive just before their UTC day or week starts and distinguish measured profiles from installation attempts.
+- Check release labels against an explicit target version before stamping the release, preserving historical versions and minimum requirements.
+- Ignore legacy relative project paths during automatic detection until the owner sets an absolute path.
+- Return safe error responses from seven MCP tools on database or internal failures without exposing SQL or query parameters.
+- Keep Claude Code diagnostics available when a skill, hook or link cannot be inspected.
+
 ## [1.8.1] - 2026-12-10
 
 ### Fixed
