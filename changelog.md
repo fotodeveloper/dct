@@ -1,6 +1,22 @@
 # Changelog
 
 
+## [1.9.1] - 2026-12-30
+
+### Added
+
+- Check PyPI in the background after successful MCP use, share the cached version with the CLI and respect the existing update opt-out. (update)
+- Choose “Not sure yet, ask me later” during setup or in a terminal to keep statistics off and defer reminders for seven local calendar days. Terminal and assistant reminders work independently until you decide. (statistics)
+
+### Fixed
+
+- Recognize custom UV_TOOL_DIR installations and stop before uv targets a different copy of DCT. (update)
+- Report the version of the running checkout even when editable install metadata is stale, and direct developers to update the checkout. (update)
+- Use uv tool dir before upgrading on all platforms and give a retry command if the active tool directory differs. (update)
+- Recognize an editable installation reached through a symlink when local egg-info shadows its metadata. (update)
+- Remember the proposed statistics receiver locally when deferring consent, keep it separate from an earlier receipt, and use consistent Portuguese prompts. (statistics)
+- Read the uv tools directory correctly even when FORCE_COLOR or CLICOLOR_FORCE is set, without changing terminal colors for the upgrade. (update)
+
 ## [1.9.0] - 2026-12-23
 
 ### Added
