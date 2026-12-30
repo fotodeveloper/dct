@@ -1,34 +1,21 @@
-"""Passive update check for dct (#356).
+"""Passive update checks and explicit upgrades.
 
-Non-blocking, offline-safe PyPI version probe with a 24h on-disk cache.
-
-Two public entry points:
-
-- ``check_for_update()`` — cheap, always non-blocking. Reads the cache; when it
-  is missing or older than the TTL, spawns a *daemon* thread that queries PyPI
-  (2s timeout) and rewrites the cache. NEVER blocks the caller, NEVER raises,
-  silent on any failure (offline, DNS, HTTP, malformed JSON).
-- ``get_cached_notice()`` — pure cache read, NO network. Returns a one-line
-  human notice when the cached ``latest`` is strictly newer than the installed
-  version, else ``None``.
-
-Cache file: ``dct-update-check.json`` in the platform cache dir (e.g.
-``~/.cache/dctools/``) — ``{checked_at, latest, current}`` where
-``checked_at`` is a Unix timestamp (float seconds).
-
-Opt-out: ``[update] check = false`` in the dct config file (default true)
-disables both the background probe and the notice.
+``check_for_update()`` refreshes the cache in the background when needed,
+without waiting for PyPI or propagating failures. ``get_cached_notice()``
+uses local data only. Setting ``[update] check = false`` disables both.
 """
 
 import json
 import os
 import re
+import subprocess
 import tempfile
 import threading
 import time
 import tomllib
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import url2pathname, urlopen
 
 from dct import __version__, paths
 from dct.config import load_config
@@ -179,19 +166,36 @@ def _cache_is_fresh(data: dict | None, now: float) -> bool:
     return (now - checked_at) < TTL_SECONDS
 
 
+def _claim_mcp_probe(cache: Path, now: float) -> bool:
+    # Concurrent assistants and offline restarts share a retry window without
+    # making a failed probe look like a fresh PyPI response.
+    marker = cache.with_suffix(".attempt")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        age = now - marker.stat().st_mtime
+        if age < TTL_SECONDS:
+            return False
+        marker.unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
 def check_for_update(
     config=None,
     *,
     cache_path: Path | None = None,
     now: float | None = None,
+    mcp: bool = False,
 ) -> threading.Thread | None:
-    """Refresh the update cache in the background if it is stale. Never blocks.
+    """Only interactive CLI callers join the returned thread at exit.
 
-    Honors the ``[update] check`` opt-out. When the cache is missing/stale,
-    spawns a daemon thread that queries PyPI and rewrites the cache, and returns
-    that thread (useful for tests: ``t = check_for_update(...); t and t.join()``).
-    Returns ``None`` when opted out, when the cache is still fresh, or on any
-    error. NEVER raises.
+    MCP also limits failed attempts, since the next tool call can arrive
+    immediately or from another server sharing this profile.
     """
     try:
         cfg = config or load_config()
@@ -201,6 +205,8 @@ def check_for_update(
         current_now = time.time() if now is None else now
         if _cache_is_fresh(_read_cache(path), current_now):
             return None
+        if mcp and not _claim_mcp_probe(path, current_now):
+            return None
         thread = threading.Thread(
             target=_refresh_cache,
             kwargs={"cache_path": path},
@@ -209,7 +215,7 @@ def check_for_update(
         thread.start()
         return thread
     except Exception:
-        return None  # a passive nicety must never break a command
+        return None
 
 
 def get_cached_notice(
@@ -239,6 +245,8 @@ def get_cached_notice(
             return None
         cur = current or __version__
         if _is_newer(str(latest), str(cur)):
+            if detect_install_method() == "editable":
+                return f"dct {latest} is available (running {cur}) — update your editable checkout"
             return f"dct {latest} is available (installed {cur}) — run: dct upgrade"
         return None
     except Exception:
@@ -253,12 +261,12 @@ def detect_install_method(dist_name: str = "dctracker") -> str:
       Upgraded by pulling the repo, not by a package manager. A plain ``file:``
       URL WITHOUT that flag (a local wheel or ``pip install .``) is NOT editable —
       it upgrades like any pip install.
-    - ``uv`` — the interpreter/prefix lives under a ``uv/tools`` directory.
+    - ``uv`` — the environment has a tool receipt, matches the configured
+      tool directory, or lives under a standard ``uv/tools`` directory.
     - ``pipx`` — the interpreter/prefix lives under a ``pipx`` directory.
     - ``pip`` — fallback; upgraded via ``python -m pip install -U``.
 
-    Detection order is editable → uv → pipx → pip. Path checks use the resolved
-    ``sys.prefix`` / ``sys.executable`` (monkeypatch those to exercise them).
+    Editable tools take precedence over their package manager.
     """
     import sys
 
@@ -274,34 +282,51 @@ def detect_install_method(dist_name: str = "dctracker") -> str:
     prefix = os.path.realpath(sys.prefix)
     executable = os.path.realpath(sys.executable)
     haystack = f"{sep}{prefix}{sep}|{sep}{executable}{sep}".lower()
-    if f"{sep}uv{sep}tools{sep}" in haystack:
+    override = os.environ.get("UV_TOOL_DIR")
+    if ((Path(prefix) / "uv-receipt.toml").is_file()
+            or (override and _uv_prefix_matches(Path(prefix), Path(override), dist_name))
+            or f"{sep}uv{sep}tools{sep}" in haystack):
         return "uv"
     if f"{sep}pipx{sep}" in haystack:
         return "pipx"
     return "pip"
 
 
-def _read_direct_url(dist_name: str = "dctracker") -> dict | None:
-    """Return the parsed ``direct_url.json`` for a distribution, or ``None``.
+def _points_to_checkout(url, root: Path) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "file" or parts.netloc.lower() not in ("", "localhost") or parts.query or parts.fragment:
+            return False
+        path = Path(url2pathname(parts.path))
+        return path.is_absolute() and path.samefile(root)
+    except (OSError, ValueError):
+        return False
 
-    ``None`` covers missing, unreadable, and malformed files — including valid
-    JSON that is not an object (PEP 610 mandates an object, but a corrupt file
-    must degrade to "no metadata", never crash ``dct upgrade``).
-    """
-    from importlib.metadata import PackageNotFoundError, distribution
+
+def _read_direct_url(dist_name: str = "dctracker") -> dict | None:
+    from importlib.metadata import PackageNotFoundError, distribution, distributions
 
     try:
         dist = distribution(dist_name)
         text = dist.read_text("direct_url.json")
+        if text:
+            data = json.loads(text)
+            return data if isinstance(data, dict) else None
+        # python -m in a checkout can see egg-info before the editable install.
+        # A second distribution is relevant only if it points to this tree.
+        root = Path(__file__).resolve().parents[1]
+        if (root / f"{dist_name}.egg-info").is_dir() and Path(dist.locate_file("")).resolve() == root:
+            for candidate in distributions(name=dist_name):
+                raw = candidate.read_text("direct_url.json")
+                if raw:
+                    data = json.loads(raw)
+                    if isinstance(data, dict) and _points_to_checkout(data.get("url"), root):
+                        return data
     except (PackageNotFoundError, OSError, ValueError):
         return None
-    if not text:
-        return None
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
+    return None
 
 
 _EXTRA_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -344,33 +369,45 @@ def _uv_reinstall_command(document: dict) -> list[str] | None:
 
 
 def _uv_tool_dir() -> Path:
-    """The directory ``uv tool`` manages in this environment, by uv's own order:
-    its override, a legacy macOS directory that still exists, then XDG."""
-    if override := os.environ.get("UV_TOOL_DIR"):
-        return Path(override)
-    legacy = Path.home() / "Library" / "Application Support" / "uv"
-    if legacy.exists():
-        return legacy / "tools"
-    data = os.environ.get("XDG_DATA_HOME", "")
-    base = Path(data) if os.path.isabs(data) else Path.home() / ".local" / "share"
-    return base / "uv" / "tools"
+    # Only an explicit upgrade can start uv. MCP startup must stay local.
+    result = subprocess.run(
+        ["uv", "tool", "dir"], stdin=subprocess.DEVNULL, capture_output=True,
+        encoding="utf-8", timeout=5, check=True, env={**os.environ, "NO_COLOR": "1"},
+    )
+    lines = result.stdout.splitlines()
+    if len(lines) != 1 or not Path(lines[0]).is_absolute():
+        raise ValueError("Expected one absolute uv tool directory")
+    return Path(lines[0])
+
+
+def _uv_prefix_matches(prefix: Path, managed: Path, name: str) -> bool:
+    return (managed / name).resolve() == prefix.resolve()
 
 
 def _uv_upgrade_command() -> list[str]:
-    """``uv tool upgrade``, or a reinstall when the uv receipt pins dct.
+    """Refuse an unknown or mismatched uv target even for unpinned tools.
 
-    uv upgrades within the requirement recorded at install time, so with an
-    exact pin (the release installer records one) ``uv tool upgrade`` exits 0 at
-    the old version. The pin is dropped by a reinstall only when the receipt
-    holds nothing beyond extras and a Python. Any other receipt that fixes the
-    version, and any unrecognised one, raises ``SystemExit`` with manual
-    instructions; receipt contents are not echoed (an index URL may carry
-    credentials).
+    An exact pin can leave uv reporting success at the old version. Reinstall
+    only if the receipt can be reproduced without that pin. Never echo the
+    receipt or uv diagnostics, which may contain index credentials.
     """
     import sys
 
     prefix = Path(sys.prefix)
     receipt = prefix / "uv-receipt.toml"
+    try:
+        managed = _uv_tool_dir()
+        matches = _uv_prefix_matches(prefix, managed, dist_pkg())
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        raise SystemExit(
+            "✗ DCT was not upgraded: could not verify the output of `uv tool dir`.\n"
+            f"  Receipt: {receipt}\n  Check `uv tool dir` and retry `dct upgrade`."
+        ) from None
+    if not matches:
+        raise SystemExit(
+            f"✗ DCT was not upgraded: uv would target a different installation in {managed}.\n"
+            f"  Receipt: {receipt}\n  Set UV_TOOL_DIR to {prefix.parent} and retry `dct upgrade`."
+        )
     reason = "its uv receipt is missing or not in a layout DCT recognises"
     try:
         document = tomllib.loads(receipt.read_text(encoding="utf-8"))
@@ -384,12 +421,8 @@ def _uv_upgrade_command() -> list[str]:
             reason = ("its uv receipt holds DCT at one version, and a reinstall from the "
                       "recorded extras and Python alone could lose or change other settings")
             command = _uv_reinstall_command(document)
-            managed = _uv_tool_dir()
-            if command and os.path.realpath(managed / dist_pkg()) == os.path.realpath(prefix):
-                return command
             if command:
-                reason = (f"uv would install a second copy in {managed}. "
-                          f"Set UV_TOOL_DIR to {prefix.parent} first")
+                return command
     except (OSError, ValueError, LookupError, TypeError, AttributeError):
         pass  # not a receipt in uv's layout — refuse below
     raise SystemExit(

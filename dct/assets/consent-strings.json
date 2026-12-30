@@ -2,6 +2,9 @@
   "pl": {
     "yes": "T Tak",
     "no": "N Nie",
+    "later": "J Jeszcze nie wiem, zapytaj później",
+    "deferred": "Wysyłka wyłączona. Przypomnienie przy pierwszym użyciu od {date}.",
+    "reminder": "Czas wrócić do pytania o statystyki. Aby zdecydować, uruchom w terminalu dct install-stats consent.",
     "details": "S Szczegóły",
     "heading": "Czy chcesz udostępniać statystyki użycia DCT?",
     "why": "Chciałbym wiedzieć, czy korzystasz z DCT i co warto rozwijać dalej. Możesz dobrowolnie udostępniać statystyki.",
@@ -56,6 +59,9 @@
   "en": {
     "yes": "Y Yes",
     "no": "N No",
+    "later": "L Not sure yet, ask me later",
+    "deferred": "Sharing is off. Reminder on first use on or after {date}.",
+    "reminder": "You asked to revisit usage statistics. Run dct install-stats consent in your terminal to choose.",
     "details": "D Details",
     "heading": "Would you like to share DCT usage statistics?",
     "why": "I'd like to know whether you use DCT and what to improve next. Sharing statistics is optional.",
@@ -110,6 +116,9 @@
   "de": {
     "yes": "J Ja",
     "no": "N Nein",
+    "later": "S Noch unsicher, später fragen",
+    "deferred": "Übermittlung aus. Erinnerung bei der ersten Nutzung ab {date}.",
+    "reminder": "Erinnerung an die Nutzungsstatistik. Mit dct install-stats consent im Terminal kannst du dich entscheiden.",
     "details": "D Details",
     "heading": "Möchtest du Nutzungsstatistiken für DCT teilen?",
     "why": "Ich möchte wissen, ob du DCT nutzt und was ich als Nächstes verbessern sollte. Das Teilen der Statistiken ist freiwillig.",
@@ -164,6 +173,9 @@
   "fr": {
     "yes": "O Oui",
     "no": "N Non",
+    "later": "R Je ne sais pas encore, redemandez-moi plus tard",
+    "deferred": "Envoi désactivé. Rappel à la première utilisation à partir du {date}.",
+    "reminder": "Rappel concernant les statistiques. Lancez dct install-stats consent dans votre terminal pour choisir.",
     "details": "D Détails",
     "heading": "Souhaitez-vous partager vos statistiques d’utilisation de DCT ?",
     "why": "J’aimerais savoir si vous utilisez DCT et quelles améliorations privilégier. Le partage de statistiques est facultatif.",
@@ -218,6 +230,9 @@
   "es": {
     "yes": "S Sí",
     "no": "N No",
+    "later": "A Aún no lo sé, pregúntame más tarde",
+    "deferred": "Envío desactivado. Recordatorio en el primer uso a partir del {date}.",
+    "reminder": "Pediste un recordatorio sobre las estadísticas. Ejecuta dct install-stats consent en tu terminal para decidir.",
     "details": "D Detalles",
     "heading": "¿Quieres compartir estadísticas de uso de DCT?",
     "why": "Me gustaría saber si usas DCT y qué debería mejorar. Compartir estadísticas es voluntario.",
@@ -272,6 +287,9 @@
   "pt": {
     "yes": "S Sim",
     "no": "N Não",
+    "later": "A Ainda não sei, pergunte-me mais tarde",
+    "deferred": "Envio desativado. Lembrete na primeira utilização a partir de {date}.",
+    "reminder": "Pediu um lembrete sobre as estatísticas. Execute dct install-stats consent no terminal para decidir.",
     "details": "D Detalhes",
     "heading": "Quer partilhar estatísticas de utilização do DCT?",
     "why": "Gostaria de saber se usa o DCT e o que devo melhorar a seguir. A partilha de estatísticas é voluntária.",
@@ -326,6 +344,9 @@
   "it": {
     "yes": "S Sì",
     "no": "N No",
+    "later": "A Ancora non so, chiedimelo più tardi",
+    "deferred": "Invio disattivato. Promemoria al primo utilizzo dal {date}.",
+    "reminder": "Hai chiesto un promemoria sulle statistiche. Esegui dct install-stats consent nel terminale per scegliere.",
     "details": "D Dettagli",
     "heading": "Vuoi condividere le statistiche di utilizzo di DCT?",
     "why": "Vorrei sapere se usi DCT e cosa migliorare in futuro. La condivisione delle statistiche è facoltativa.",
@@ -380,6 +401,9 @@
   "uk": {
     "yes": "Т Так",
     "no": "Н Ні",
+    "later": "Щ Ще не знаю, запитайте пізніше",
+    "deferred": "Надсилання вимкнено. Нагадування під час першого використання з {date}.",
+    "reminder": "Нагадування про статистику. Щоб зробити вибір, виконайте dct install-stats consent у терміналі.",
     "details": "Д Докладніше",
     "heading": "Бажаєте ділитися статистикою використання DCT?",
     "why": "Я хотів би знати, чи користуєтеся ви DCT і що варто вдосконалити. Ділитися статистикою можна добровільно.",
@@ -434,6 +458,9 @@
   "ja": {
     "yes": "Y はい",
     "no": "N いいえ",
+    "later": "L まだ決められないので、後でもう一度聞く",
+    "deferred": "送信はオフです。{date} 以降の初回利用時にお知らせします。",
+    "reminder": "利用統計についてのリマインダーです。ターミナルで dct install-stats consent を実行して選択してください。",
     "details": "D 詳細",
     "heading": "DCT の利用統計を共有しますか？",
     "why": "DCT が使われているか、次に何を改善すべきかを知りたいと思っています。統計の共有は任意です。",
@@ -488,6 +515,9 @@
   "ko": {
     "yes": "Y 예",
     "no": "N 아니요",
+    "later": "L 아직 모르겠어요. 나중에 다시 물어보세요",
+    "deferred": "전송이 꺼져 있습니다. {date} 이후 처음 사용할 때 알려드립니다.",
+    "reminder": "사용 통계에 대한 알림입니다. 터미널에서 dct install-stats consent 명령을 실행해 선택하세요.",
     "details": "D 자세히",
     "heading": "DCT 사용 통계를 공유하시겠습니까?",
     "why": "DCT를 실제로 사용하시는지, 앞으로 무엇을 개선하면 좋을지 알고 싶습니다. 통계 공유는 선택 사항입니다.",
@@ -542,6 +572,9 @@
   "zh": {
     "yes": "Y 是",
     "no": "N 否",
+    "later": "L 还没想好，稍后再问我",
+    "deferred": "已关闭发送。将在 {date} 当天或之后首次使用时提醒。",
+    "reminder": "这是你要求的使用统计提醒。请在终端运行 dct install-stats consent 进行选择。",
     "details": "D 详情",
     "heading": "愿意分享 DCT 使用统计数据吗？",
     "why": "我想了解你是否使用 DCT，以及接下来值得改进的地方。分享统计数据完全自愿。",

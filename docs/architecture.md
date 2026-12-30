@@ -29,8 +29,8 @@ the code before adding similar logic; a module missing here is not by itself
 evidence of duplication.
 
 ```
-dct/__init__.py          — Package version (__version__ from the installed
-                           dctracker metadata, constant fallback)
+dct/__init__.py          — Running source version, stamped together with
+                           pyproject.toml and uv.lock at release time
 dct/config.py            — Config loading (platform config dir + legacy
                            ~/.claude fallback + env vars; ADR #52)
 dct/paths.py             — Platform-neutral config/data/cache/state dirs
@@ -517,7 +517,11 @@ when stale it spawns a daemon thread that queries PyPI (2s timeout) and rewrites
 the cache — it never blocks and never raises. `get_cached_notice()` is a pure
 cache read (zero network) that returns a one-line "newer release available" notice
 when the cached `latest` is strictly newer than the installed version. CLI commands
-print the notice on stderr; the MCP server appends it to its instructions at start.
+print the notice on stderr. The MCP server reads the cached notice at startup.
+The first successful tool call with a stale or missing result can trigger the
+background probe for any MCP client. Initialization, discovery and failed
+operations leave it alone. A local attempt marker limits MCP retries for 24 hours
+even if the network is down. The next server session can see the refreshed result.
 `dct upgrade` detects the install method (editable / uv tool / pipx / pip), runs the
 matching upgrade, and refreshes detected integrations. For a standard uv tool
 pinned by the installer, DCT reinstalls the package without the pin and keeps

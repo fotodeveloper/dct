@@ -130,7 +130,7 @@ For development on any platform, open the DCT checkout in a persistent virtual e
 
 ### Updating DCT
 
-DCT checks PyPI in the background and caches the result for 24 hours. When a newer version is available, the CLI and MCP server instructions can show a notice. To disable the check, set `check = false` under `[update]` in the configuration file shown by `dct config path`.
+Interactive CLI commands and successful MCP tool calls can trigger a background check for new versions on PyPI. Both use the same local result for 24 hours. Starting the MCP server and listing tools only read local state. A newer release can appear in the next server session's instructions or on a later terminal command. To disable both the check and notices, set `check = false` under `[update]` in the configuration file shown by `dct config path`.
 
 To update DCT itself, run this command between sessions.
 
@@ -138,7 +138,7 @@ To update DCT itself, run this command between sessions.
 dct upgrade
 ```
 
-DCT detects uv, pipx or pip and refreshes the installed integrations. This includes the pinned uv installation made by `install_dct.sh`. If DCT can't safely update a customized uv tool, it shows the steps to do it yourself. For an editable checkout it gives instructions for updating the source. Start a new assistant session to load the updated MCP server and skill descriptions.
+DCT detects uv, pipx or pip and refreshes the installed integrations. This includes the pinned uv installation made by `install_dct.sh`. DCT checks `uv tool dir` before updating a uv tool. If the directory is unavailable or points to a different installation, DCT stops. Check the directory, set `UV_TOOL_DIR` to the parent of the running tool directory if needed, and retry `dct upgrade`. For editable installs, update the source checkout directly. Start a new assistant session to load the updated MCP server and skill descriptions.
 
 ## Configuration
 

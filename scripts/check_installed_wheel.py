@@ -42,6 +42,7 @@ async def exercise(home):
     project.mkdir()
     os.environ["DCT_DATABASE_URL"] = paths.sqlite_url(home / "test.sqlite")
     os.environ["DCT_CONFIG_PATH"] = str(home / "test.toml")
+    (home / "test.toml").write_text("[update]\ncheck = false\n", encoding="utf-8")
     os.environ["DCT_STATS_DIR"] = str(home / "stats")
 
     def run(*args):

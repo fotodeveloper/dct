@@ -4,7 +4,9 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -37,6 +39,87 @@ def test_unverified_default_is_never_offered(pilot, monkeypatch, capsys):
     assert install_stats.consent_status() == "unknown"
     assert "pending rollout" in capsys.readouterr().err
     assert not consent.collector_available("https://STATS.DCTOOLS.DEV./attempts")
+
+
+def test_deferred_choice_has_independent_daily_reminders_and_no_activity(pilot, monkeypatch):
+    day = date(2026, 12, 30)
+    monkeypatch.setattr(install_stats, "_local_day", lambda: day)
+    assert install_stats.defer_consent(pilot, expected_revision=0) == "2027-01-06"
+    for _ in range(3):
+        with install_stats._state() as db:
+            assert db.total_changes == 0
+            row = db.execute("SELECT revision, terminal_on, mcp_on FROM consent_reminder").fetchone()
+            assert tuple(row) == (1, "2027-01-06", "2027-01-06")
+    assert install_stats.consent_snapshot() == ("unknown", 1, None)
+    assert not install_stats.claim_migration_notice()
+    day += timedelta(days=6)
+    assert not install_stats.claim_consent_offer(1)
+    assert not install_stats.claim_mcp_reminder()
+    assert not install_stats.defer_consent(pilot, expected_revision=0)
+    day += timedelta(days=1)
+    for _ in range(2):
+        with ThreadPoolExecutor(4) as pool:
+            assert sum(pool.map(lambda _: install_stats.claim_mcp_reminder(), range(4))) == 1
+        assert install_stats.claim_consent_offer(1)
+        assert not install_stats.claim_consent_offer(1)
+        assert not install_stats.rows() and not install_stats.consent_receipt()
+        day += timedelta(days=1)
+    assert install_stats.defer_consent(pilot, expected_revision=1) == "2027-01-15"
+    assert not install_stats.claim_mcp_reminder()
+    assert not install_stats.claim_consent_offer(2)
+
+
+def test_live_mcp_session_reminder_preserves_first_result_and_never_prompts_in_ci(pilot, monkeypatch):
+    from dct.integrations.install_measurement import installation_middleware
+
+    for key in ("CI", "GITHUB_ACTIONS", "DCT_NONINTERACTIVE", "DCT_HOOK"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("DCT_ACTOR_CLIENT", "codex")
+    monkeypatch.setenv("DCT_ACTOR_TYPE", "agent")
+    day = date(2026, 1, 1)
+    monkeypatch.setattr(install_stats, "_local_day", lambda: day)
+    install_stats.defer_consent(pilot, expected_revision=0)
+    measure = installation_middleware()
+    call = SimpleNamespace(method="tools/call", params={"name": "list_projects"})
+
+    async def invoke(text):
+        async def handler(_):
+            return {"content": [{"type": "text", "text": text}]}
+        result = await measure(call, handler)
+        assert result["content"][0] == {"type": "text", "text": text}
+        return result["content"][1:]
+
+    assert not asyncio.run(invoke("{}"))
+    day = date(2026, 1, 8)
+    monkeypatch.setenv("CI", "true")
+    assert not asyncio.run(invoke("{}"))
+    monkeypatch.delenv("CI")
+    assert not asyncio.run(invoke('{"error":"missing"}'))
+    reminder, = asyncio.run(invoke("{}"))
+    assert "dct install-stats consent" in reminder["text"]
+    assert not asyncio.run(invoke("{}"))
+    assert install_stats.claim_consent_offer(1)
+    assert not install_stats.rows() and not install_stats.enabled()
+
+
+@pytest.mark.parametrize("answer", ["yes", "no", "legacy"])
+def test_newer_decision_invalidates_both_reminders(pilot, monkeypatch, answer):
+    day = date(2026, 1, 1)
+    monkeypatch.setattr(install_stats, "_local_day", lambda: day)
+    assert install_stats.defer_consent(pilot, expected_revision=0)
+    if answer == "legacy":
+        with sqlite3.connect(install_stats._path()) as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 9
+            db.execute("UPDATE preference SET declined=1, decision_revision=decision_revision+1")
+    elif answer == "no":
+        install_stats.disable()
+    else:
+        install_stats.begin([], pilot)
+    day += timedelta(days=10)
+    assert not install_stats.defer_consent(pilot, expected_revision=1)
+    assert not install_stats.claim_mcp_reminder()
+    assert not install_stats.claim_consent_offer(2)
+    assert install_stats.consent_status() == ("enabled" if answer == "yes" else "declined")
 
 
 def test_first_human_command_prompts_once_and_decline_survives_retry(pilot, monkeypatch, capsys):
@@ -609,7 +692,7 @@ def test_malformed_pilot_never_falls_back_to_public(pilot, invalid, monkeypatch,
     assert install_stats.consent_status() == "unknown"
 
 
-@pytest.mark.parametrize("answer", [KeyboardInterrupt, EOFError, "later"])
+@pytest.mark.parametrize("answer", [KeyboardInterrupt, EOFError, "not-a-choice"])
 def test_interrupted_automatic_offer_is_not_repeated_and_can_be_revisited(pilot, monkeypatch, answer):
     calls = []
 
@@ -624,10 +707,112 @@ def test_interrupted_automatic_offer_is_not_repeated_and_can_be_revisited(pilot,
     cli.main()
     cli.main()
     assert len(calls) == 1 and install_stats.consent_status() == "unknown"
+    assert install_stats.consent_snapshot()[1] == 0
     assert not install_stats.enabled() and not install_stats.rows()
     monkeypatch.setattr("builtins.input", lambda *_: "yes")
     consent.terminal_consent()
     assert install_stats.enabled()
+
+
+@pytest.mark.parametrize("channel", ["automatic", "manual", "chat"])
+def test_reminder_preserves_explicit_receiver_until_consent(pilot, monkeypatch, capsys, channel):
+    day = date(2026, 12, 30)
+    monkeypatch.setattr(install_stats, "_local_day", lambda: day)
+    monkeypatch.delenv(consent.PILOT_ENV)
+    monkeypatch.setattr(consent, "_unattended", lambda: False)
+    target = "https://team.example/attempts"
+    answers = iter(["later", "yes"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    consent.terminal_consent(target)
+    capsys.readouterr()
+    assert not install_stats.consent_receipt() and not install_stats.rows()
+    if channel == "chat":
+        offer = consent.assistant_offer(["codex"])
+        assert offer.target == target and target in offer.question()["summary"]
+        consent.record_assistant_answer(["codex"], "later", offer.review, {})
+        assert consent.assistant_offer(["codex"]).target == target
+    elif channel == "automatic":
+        day += timedelta(days=7)
+        consent.configure(None, None, (), passive=True)
+    else:
+        consent.terminal_consent()
+    if channel != "chat":
+        assert target in capsys.readouterr().out
+        assert install_stats.consent_receipt()["endpoint"] == target
+        with install_stats._state() as db:
+            assert db.execute("SELECT count(*) FROM consent_reminder").fetchone()[0] == 0
+
+
+def test_deferred_receiver_is_not_consent_for_unattended_flag(pilot, monkeypatch):
+    monkeypatch.delenv(consent.PILOT_ENV)
+    monkeypatch.setattr("builtins.input", lambda _: "later")
+    consent.terminal_consent(pilot)
+    monkeypatch.setattr(consent, "human_terminal", lambda: False)
+    consent.configure(True, None, ["codex"])
+    assert not install_stats.enabled() and not install_stats.rows()
+
+
+def test_replacing_a_deferred_receiver_invalidates_the_old_assistant_reply(pilot, monkeypatch):
+    monkeypatch.setattr(consent, "_unattended", lambda: False)
+    monkeypatch.setattr("builtins.input", lambda _: "later")
+    clients = ["codex"]
+    consent.terminal_consent(pilot)
+    first = consent.assistant_offer(clients)
+    replacement = "https://new.example/attempts"
+    consent.terminal_consent(replacement)
+    assert consent.assistant_offer(clients).target == replacement
+    with pytest.raises(ValueError, match="stale"):
+        consent.record_assistant_answer(clients, "yes", first.review, {"unchanged": "stale"})
+    assert not install_stats.enabled() and install_stats.rows() == []
+    install_stats.disable()
+    assert install_stats.prompt_snapshot()[3] is None
+
+
+def test_deferred_renewal_keeps_old_queue_paused_and_reminds_both_channels(pilot, monkeypatch, capsys):
+    from dct import privacy
+
+    day = date(2026, 12, 30)
+    monkeypatch.setattr(install_stats, "_local_day", lambda: day)
+    install_stats.begin(["codex"], pilot, method="terminal")
+    before = install_stats.consent_receipt(), install_stats.rows()
+    assert before[0] and before[1]
+    monkeypatch.setattr(privacy, "SCOPE", "revised")
+    new = "https://new.example/attempts"
+    monkeypatch.setattr("builtins.input", lambda _: "later")
+    consent.terminal_consent(new)
+    capsys.readouterr()
+    status, revision, original = install_stats.consent_snapshot()
+    assert status == "renewal" and original == pilot
+    assert not install_stats.enabled()
+    assert not install_stats.claim_consent_offer(revision)
+    assert not install_stats.claim_mcp_reminder()
+    day += timedelta(days=7)
+    assert install_stats.claim_mcp_reminder()
+    monkeypatch.setattr("builtins.input", lambda _: "not-a-choice")
+    consent.configure(None, None, (), passive=True)
+    assert new in capsys.readouterr().out
+    assert not install_stats.claim_consent_offer(revision)
+    assert not install_stats.enabled()
+    assert (install_stats.consent_receipt(), install_stats.rows()) == before
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="POSIX timezone control")
+def test_reminder_uses_local_calendar_across_utc_midnight(pilot, monkeypatch, capsys):
+    instant = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+    monkeypatch.setattr(install_stats, "_utcnow", lambda: instant)
+    monkeypatch.setattr("builtins.input", lambda _: "later")
+    try:
+        with monkeypatch.context() as zone:
+            zone.setenv("TZ", "UTC-2")
+            time.tzset()
+            consent.terminal_consent(pilot)
+            assert "2027-01-08" in capsys.readouterr().out
+            instant = datetime(2027, 1, 7, 21, 59, tzinfo=UTC)
+            assert not install_stats.claim_mcp_reminder()
+            instant += timedelta(minutes=1)
+            assert install_stats.claim_mcp_reminder()
+    finally:
+        time.tzset()
 
 
 def test_setup_interrupt_stops_before_database_configuration(pilot, monkeypatch):

@@ -313,6 +313,19 @@ def consent_status():
     return consent_snapshot()[0]
 
 
+def _prompt_snapshot(db):
+    # A deferred receiver belongs to the question, never to the active consent.
+    db.execute("BEGIN")
+    status, revision, previous = _decision(db)
+    reminder = _reminder(db, revision) if status in ("unknown", "renewal") else None
+    return status, revision, previous, reminder["endpoint"] if reminder else None
+
+
+def prompt_snapshot():
+    with _state() as db:
+        return ("unknown", 0, None, None) if db is None else _prompt_snapshot(db)
+
+
 @contextmanager
 def open_consent_prompt():
     """A separate SQLite reservation releases on process exit and never locks usage or consent writes."""
@@ -327,34 +340,94 @@ def open_consent_prompt():
             yield None
             return
         with _state(create=True) as db:
-            snapshot = _decision(db)
+            snapshot = _prompt_snapshot(db)
         yield snapshot
 
 
-def _advance_decision(db, expected_revision):
+def _local_day():
+    return _utcnow().astimezone().date()
+
+
+def _has_reminder_table(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='consent_reminder'").fetchone()
+
+
+def _advance_decision(db, expected_revision, *, defer=False):
     db.execute("BEGIN IMMEDIATE")
-    if expected_revision is not None and _decision(db)[1] != expected_revision:
-        return False
+    if expected_revision is not None or defer:
+        status, revision, _ = _decision(db)
+        if revision != expected_revision or (defer and status not in ("unknown", "renewal")):
+            return False
     if db.execute("UPDATE preference SET decision_revision=decision_revision+1 WHERE singleton=1").rowcount != 1:
         raise sqlite3.DatabaseError("Invalid statistics consent state")
+    if _has_reminder_table(db):
+        db.execute("DELETE FROM consent_reminder")
     return True
 
 
-def claim_consent_offer(revision):
-    # The MCP hint is independent of the human prompt. Dismissing a prompt
-    # must neither authorize sharing nor invite another automatic question.
+def defer_consent(endpoint, *, expected_revision):
+    from dct.install_collector import endpoint_parts
+
+    endpoint_parts(endpoint)
+    with _state(create=True) as db, db:
+        if not _advance_decision(db, expected_revision, defer=True):
+            return None
+        due = (_local_day() + timedelta(days=7)).isoformat()
+        # Keep v9 readable by running clients. Their decisions also advance
+        # the revision, so they invalidate reminders without knowing this table.
+        db.execute("""CREATE TABLE IF NOT EXISTS consent_reminder(
+                       revision INTEGER PRIMARY KEY, terminal_on TEXT NOT NULL,
+                       mcp_on TEXT NOT NULL, endpoint TEXT NOT NULL)""")
+        db.execute("INSERT INTO consent_reminder(revision,terminal_on,mcp_on,endpoint) VALUES(?,?,?,?)",
+                   (expected_revision + 1, due, due, endpoint))
+        db.execute("UPDATE preference SET asked=1, notice=1")
+        return due
+
+
+def _reminder(db, revision):
+    if _has_reminder_table(db):
+        return db.execute("SELECT terminal_on, endpoint FROM consent_reminder WHERE revision=?", (revision,)).fetchone()
+
+
+def claim_mcp_reminder():
+    with _state() as db:
+        if db is None or not _has_reminder_table(db):
+            return False
+        today = _local_day()
+        row = db.execute("SELECT revision FROM consent_reminder WHERE mcp_on<=?", (today.isoformat(),)).fetchone()
+        if not row:
+            return False
+        status, revision, _ = _decision(db)
+        if revision != row["revision"] or status not in ("unknown", "renewal"):
+            return False
+        with db:
+            return bool(db.execute("""UPDATE consent_reminder SET mcp_on=?
+                                    WHERE revision=? AND mcp_on<=?
+                                    AND revision=(SELECT decision_revision FROM preference WHERE singleton=1)""",
+                                   ((today + timedelta(days=1)).isoformat(), revision, today.isoformat())).rowcount)
+
+
+def claim_consent_offer(revision, *, setup=False):
     with _state(create=True) as db, db:
         db.execute("BEGIN IMMEDIATE")
         status, current_revision, endpoint = _decision(db)
-        if current_revision != revision:
+        if current_revision != revision or status not in ("unknown", "renewal"):
             return False
+        row = _reminder(db, revision)
+        if row:
+            today = _local_day()
+            if row["terminal_on"] > today.isoformat():
+                return setup
+            db.execute("UPDATE consent_reminder SET terminal_on=? WHERE revision=?",
+                       ((today + timedelta(days=1)).isoformat(), revision))
+            return True
         if status == "renewal":
             scope = consent_scope(endpoint)
             return bool(db.execute("UPDATE consent SET offered_scope=? WHERE offered_scope IS NOT ?",
-                                   (scope, scope)).rowcount)
+                                   (scope, scope)).rowcount) or setup
         return bool(db.execute("""UPDATE preference SET asked=1
                                   WHERE decision_revision=? AND asked=0 AND declined=0
-                                  AND NOT EXISTS(SELECT 1 FROM consent)""", (revision,)).rowcount)
+                                  AND NOT EXISTS(SELECT 1 FROM consent)""", (revision,)).rowcount) or setup
 
 
 def claim_migration_notice():

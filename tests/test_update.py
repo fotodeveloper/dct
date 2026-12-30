@@ -8,8 +8,11 @@ suppression matrix.
 import argparse
 import json
 import os
+import runpy
 import stat
 import time
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -76,13 +79,35 @@ def _write_cache(path, latest, checked_at=None, current="1.0.0"):
     }))
 
 
-def test_get_cached_notice_when_newer(tmp_path):
+def test_get_cached_notice_when_newer(tmp_path, monkeypatch):
+    monkeypatch.setattr(update, "_read_direct_url", lambda *a: None)
     cache = tmp_path / "cache.json"
     _write_cache(cache, latest="2.0.0")
     notice = update.get_cached_notice(cache, current="1.0.0")
     assert notice is not None
     assert "2.0.0" in notice and "1.0.0" in notice
     assert "dct upgrade" in notice
+
+
+def test_editable_notice_uses_running_source_even_with_old_distribution_metadata(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    source = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    monkeypatch.setattr("importlib.metadata.version", lambda name: "0.0.1")
+    monkeypatch.setattr(update, "_read_direct_url", lambda *a: {"dir_info": {"editable": True}})
+    running = runpy.run_path(str(root / "dct/__init__.py"))["__version__"]
+    cache = tmp_path / "cache.json"
+    _write_cache(cache, latest=source)
+    assert running == source
+    assert update.get_cached_notice(cache, current=running) is None
+
+
+def test_older_editable_notice_points_to_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr(update, "_read_direct_url", lambda *a: {"dir_info": {"editable": True}})
+    cache = tmp_path / "cache.json"
+    _write_cache(cache, latest="2.0.0")
+    notice = update.get_cached_notice(cache, current="1.0.0")
+    assert "checkout" in notice and "2.0.0" in notice and "1.0.0" in notice
+    assert "dct upgrade" not in notice
 
 
 def test_get_cached_notice_when_not_newer(tmp_path):
@@ -187,6 +212,29 @@ def test_check_for_update_opt_out(tmp_path, monkeypatch):
     assert called == []
 
 
+def test_offline_mcp_probes_share_a_cooldown_without_discarding_the_notice(tmp_path, monkeypatch):
+    cache = tmp_path / "cache.json"
+    now = time.time()
+    _write_cache(cache, latest="2.0.0", checked_at=now - update.TTL_SECONDS - 1)
+    calls = []
+
+    def offline(**kwargs):
+        calls.append(kwargs)
+        raise OSError("offline")
+
+    monkeypatch.setattr(update, "_fetch_latest_version", offline)
+    first = update.check_for_update(cache_path=cache, mcp=True)
+    first.join(5)
+    # A second server can take its timestamp before the first creates the marker.
+    assert update.check_for_update(cache_path=cache, mcp=True, now=now - 0.1) is None
+    assert update.check_for_update(cache_path=cache, mcp=True) is None
+    assert len(calls) == 1
+    assert "2.0.0" in update.get_cached_notice(cache, current="1.0.0")
+    retry = update.check_for_update(cache_path=cache, mcp=True, now=now + update.TTL_SECONDS + 5)
+    retry.join(5)
+    assert len(calls) == 2
+
+
 def test_config_update_roundtrip(tmp_path):
     path = tmp_path / "dct.toml"
     save_config(Config(database_url="sqlite:///x.db", update=UpdateConfig(check=False)), path)
@@ -263,6 +311,35 @@ def test_detect_editable_via_dir_info(monkeypatch):
     assert update.detect_install_method() == "editable"
 
 
+@pytest.mark.parametrize("source", ["same", "other", "link", "remote"])
+def test_egg_info_shadowing_editable_metadata(tmp_path, monkeypatch, source):
+    root = tmp_path / "source tree"
+    package = root / "dct"
+    package.mkdir(parents=True)
+    monkeypatch.setattr(update, "__file__", str(package / "update.py"))
+    other = tmp_path / "site"
+    editable = other / "dctracker-1.0.dist-info"
+    for metadata in (root / "dctracker.egg-info", editable):
+        metadata.mkdir(parents=True)
+        name = "PKG-INFO" if metadata == root / "dctracker.egg-info" else "METADATA"
+        (metadata / name).write_text("Name: dctracker\nVersion: 1.0\n")
+    target = root
+    if source == "link":
+        target = tmp_path / "alias with spaces"
+        target.symlink_to(root, target_is_directory=True)
+    if source == "other":
+        target = tmp_path / "other checkout"
+    url = target.as_uri()
+    if source == "remote":
+        url = url.replace("file:///", "file://unrelated.invalid/")
+    (editable / "direct_url.json").write_text(json.dumps({
+        "url": url, "dir_info": {"editable": True},
+    }))
+    monkeypatch.syspath_prepend(str(other))
+    monkeypatch.syspath_prepend(str(root))
+    assert (update.detect_install_method() == "editable") is (source in ("same", "link"))
+
+
 def test_detect_file_url_without_flag_is_pip(monkeypatch):
     """A ``file:`` direct_url WITHOUT dir_info.editable (a local wheel or
     ``pip install .``) is NOT editable — it upgrades like any pip install."""
@@ -333,9 +410,12 @@ def test_detect_pip_fallback(monkeypatch):
 def test_upgrade_command_shapes(tmp_path, monkeypatch):
     """Exact pins and other uv receipts: test_update_uv_receipt.py."""
     import sys
-    (tmp_path / "uv-receipt.toml").write_text('[tool]\nrequirements = [{ name = "dctracker" }]\n')
+    prefix = tmp_path / "dctracker"
+    prefix.mkdir()
+    (prefix / "uv-receipt.toml").write_text('[tool]\nrequirements = [{ name = "dctracker" }]\n')
     with monkeypatch.context() as patch:
-        patch.setattr(sys, "prefix", str(tmp_path))
+        patch.setattr(update, "_uv_tool_dir", lambda: tmp_path)
+        patch.setattr(sys, "prefix", str(prefix))
         assert update.upgrade_command("uv") == ["uv", "tool", "upgrade", "dctracker"]
     assert update.upgrade_command("pipx") == ["pipx", "upgrade", "dctracker"]
     assert update.upgrade_command("pip") == [
@@ -434,6 +514,7 @@ def _ns(**kw):
     (_ns(command="list"), False),
     (_ns(command="show"), False),
     (_ns(command="add"), False),
+    (_ns(command="server"), True),
     (_ns(command="_task-mirror"), True),                # underscore command
     (_ns(command=None), True),                          # no command
     (_ns(command="project", project_command="detect"), True),

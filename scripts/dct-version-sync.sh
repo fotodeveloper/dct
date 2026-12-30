@@ -18,7 +18,7 @@ if not re.fullmatch(rb"\d+\.\d+\.\d+", version):
     raise SystemExit("Expected a numeric major.minor.patch version")
 patterns = {
     "pyproject.toml": rb'(?m)^(version = ")[^"]+(")\r?$',
-    "dct/__init__.py": rb'(?m)^(    __version__ = ")[^"]+(")\r?$',
+    "dct/__init__.py": rb'(?m)^(__version__ = ")[^"]+(")\r?$',
     "uv.lock": rb'(?m)^(name = "dctracker"\r?\nversion = ")[^"]+(")\r?$',
 }
 updates = {}

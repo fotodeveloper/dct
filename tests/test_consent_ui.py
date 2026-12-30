@@ -84,6 +84,17 @@ def test_every_shortcut_comes_from_the_language_catalog(lang, keys):
     assert [words[key].split(" ", 1)[0] for key in ("yes", "no", "details", "policy")] == list(keys)
 
 
+@pytest.mark.parametrize("lang", LANGUAGES)
+def test_distinct_later_shortcut_and_chat_label(lang, monkeypatch):
+    words = ui._catalog()[lang]
+    key, label = words["later"].split(" ", 1)
+    assert key.casefold() not in set((LANGUAGES[lang] + "NYP<").casefold())
+    question = ui.assistant_question(words, CUSTOM, False, False, "review")
+    assert {"value": "later", "label": label} in question["options"]
+    monkeypatch.setattr("builtins.input", lambda prompt: key.lower())
+    assert ui.ask(words, CUSTOM, False) == "later"
+
+
 @pytest.fixture
 def offer(monkeypatch, tmp_path):
     monkeypatch.setattr(install_stats, "_launch_sender", lambda: None)

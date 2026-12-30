@@ -75,8 +75,8 @@ def assistant_offer(clients):
     if _unattended():
         return None
     try:
-        status, revision, previous = install_stats.consent_snapshot()
-        target = _target(saved=previous)
+        status, revision, previous, deferred = install_stats.prompt_snapshot()
+        target = _target(deferred, previous)
         if status not in ("unknown", "renewal") or not collector_available(target):
             return None
         locale = consent_ui.language()
@@ -103,19 +103,23 @@ def record_assistant_answer(clients, answer, review, words):
             return token
     elif answer == "no":
         saved = install_stats.disable(expected_revision=offer.revision)
+    elif answer == "later":
+        saved = install_stats.defer_consent(offer.target, expected_revision=offer.revision)
+        if saved:
+            print(consent_ui._catalog()[offer.locale]["deferred"].format(date=saved))
     else:
         raise ValueError(words["invalid"])
     if not saved:
         raise ValueError(words["unchanged"])
 
 
-def _preview(target, previous, interactive, words, navigation=None):
+def _preview(target, previous, interactive, words, navigation=None, *, allow_later=False):
     official = privacy.official(endpoint_parts(target))
     if previous is not None and previous != target:
         print(words["change"], end="\n\n")
     if interactive:
         consent_ui.preview(words, target, official)
-        return consent_ui.ask(words, target, official, navigation)
+        return consent_ui.ask(words, target, official, navigation, allow_later=allow_later)
     consent_ui.details(words, target, official, full=True)
 
 
@@ -146,7 +150,7 @@ def configure(choice, endpoint, clients, *, revisit=False, passive=False, naviga
             if endpoint:
                 raise ValueError("--stats-endpoint does not enable sharing. Use --statistics to opt in.")
             return
-        status, revision, previous = install_stats.consent_snapshot()
+        status, revision, previous, deferred = install_stats.prompt_snapshot()
         if choice is None and not revisit and status not in ("unknown", "renewal"):
             if endpoint and endpoint != previous:
                 if words:
@@ -155,13 +159,13 @@ def configure(choice, endpoint, clients, *, revisit=False, passive=False, naviga
                 print("Statistics destination and preference unchanged. To review and change the receiver, "
                       "run dct install-stats consent --stats-endpoint URL.", file=sys.stderr)
             return
-        target = _target(endpoint, previous)
+        target = _target(endpoint if endpoint is not None else deferred, previous)
         try:
             available = collector_available(target)
         except ValueError:
             if endpoint is not None:
                 raise
-            if previous is not None:
+            if previous is not None or deferred is not None:
                 if not passive:
                     _state_problem(False, words)
                 return
@@ -183,14 +187,15 @@ def configure(choice, endpoint, clients, *, revisit=False, passive=False, naviga
                       "Your choice has been left unchanged.", file=sys.stderr)
             return
         official = privacy.official(endpoint_parts(target))
-        if choice is True and official:
+        needs_confirmation = official or (deferred is not None and endpoint is None)
+        if choice is True and needs_confirmation:
             if not human_terminal():
                 print("Run dct install-stats consent in your own terminal to confirm sharing.", file=sys.stderr)
                 return
             revisit = True
         dialog = consent_ui.strings()
         locale = consent_ui.language_code(dialog)
-        if choice is True and not official:
+        if choice is True and not needs_confirmation:
             _preview(target, previous, False, dialog)
             if not install_stats.begin(clients, target, expected_revision=revision, locale=locale):
                 print(words["unchanged"] if words else "A newer statistics choice was saved. Keeping that choice.")
@@ -202,12 +207,14 @@ def configure(choice, endpoint, clients, *, revisit=False, passive=False, naviga
                 elif revisit:
                     print("Another terminal has an open statistics question.")
                 return
-            if snapshot != (status, revision, previous):
+            if snapshot != (status, revision, previous, deferred):
                 if revisit:
                     print("A newer statistics choice was saved. Keeping that choice.")
                 return
             returning = navigation and navigation.get("offered_revision") == revision
-            if not revisit and not returning and not install_stats.claim_consent_offer(revision):
+            if not revisit and not returning and not install_stats.claim_consent_offer(
+                revision, setup=navigation is not None
+            ):
                 return
             if navigation is not None:
                 navigation["offered_revision"] = revision
@@ -216,7 +223,8 @@ def configure(choice, endpoint, clients, *, revisit=False, passive=False, naviga
             try:
                 if status == "renewal":
                     print(dialog["renewal"])
-                answer = _preview(target, previous, True, dialog, navigation)
+                answer = _preview(target, previous, True, dialog, navigation,
+                                  allow_later=status in ("unknown", "renewal"))
             except (EOFError, KeyboardInterrupt) as exc:
                 if installing and isinstance(exc, KeyboardInterrupt):
                     raise
@@ -230,6 +238,10 @@ def configure(choice, endpoint, clients, *, revisit=False, passive=False, naviga
             elif answer is True:
                 saved = install_stats.begin(clients, target, expected_revision=revision,
                                             locale=locale, method="terminal")
+            elif answer == "later":
+                saved = install_stats.defer_consent(target, expected_revision=revision)
+                if saved:
+                    print(dialog["deferred"].format(date=saved))
             else:
                 print("Statistics preference unchanged. Run dct install-stats consent to choose later.")
                 return
@@ -257,8 +269,9 @@ def _existing_profile():
 
 def migration_available():
     try:
-        return collector_available(_target()) and _existing_profile()
-    except (OSError, RuntimeError, ValueError):
+        _, _, previous, deferred = install_stats.prompt_snapshot()
+        return collector_available(_target(deferred, previous)) and _existing_profile()
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
         return False
 
 
@@ -276,6 +289,15 @@ async def migration_notice_middleware(ctx, call_next):
     if notice:
         result["instructions"] = (result.get("instructions") or "") + "\n\n" + notice
     return result
+
+
+def deferred_notice():
+    try:
+        if not _unattended() and install_stats.claim_mcp_reminder():
+            return "For the user, relay this reminder once: " + consent_ui.strings()["reminder"]
+    except (OSError, RuntimeError, sqlite3.Error, ValueError):
+        pass
+    return None
 
 
 def passive_notice():

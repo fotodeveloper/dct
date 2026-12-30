@@ -3928,7 +3928,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Share installation milestones and voluntary weekly usage statistics, or turn sharing off")
     setup.add_argument("--stats-endpoint", metavar="URL",
                        help="Override the HTTPS statistics collector for explicit opt-in (loopback HTTP supported)")
-    setup.add_argument("--stats-answer", choices=("yes", "no", "skip"),
+    setup.add_argument("--stats-answer", choices=("yes", "no", "later", "skip"),
                        help="Relay the user's explicit answer to the current assistant setup question")
     setup.add_argument("--stats-review", metavar="REVIEW", help="Review value from the assistant's statistics question")
 
@@ -5172,7 +5172,7 @@ REVIEW_COMMAND_MAP = {
 
 # ── Passive update nudge (#356) ──────────────────────────────────────────────
 
-_NUDGE_QUIET_COMMANDS = frozenset({"doctor", "integrate", "setup", "install-stats", "privacy"})
+_NUDGE_QUIET_COMMANDS = frozenset({"doctor", "integrate", "setup", "install-stats", "privacy", "server"})
 _NUDGE_HOOK_SUBCOMMANDS = frozenset({
     ("project", "detect"),
     ("project", "manages-changelog"),

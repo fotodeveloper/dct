@@ -175,7 +175,9 @@ Claude Code hooks can check for missing changelog entries, remind you at session
 
 Run `dct config path` to locate your configuration. Local SQLite requires SQLite 3.35+. Both clients must use the same database to share state. Switching databases does not migrate tasks.
 
-DCT 1.9.0 can report optional setup milestones and weekly activity counts. Run `dct privacy` to read the notice offline or `dct install-stats off` to stop sharing and discard pending reports. You can disable the daily PyPI version check with `check = false` under `[update]`.
+DCT can report optional setup milestones and weekly activity counts. Choose **Ask me later** to leave sharing off and get a reminder after seven calendar days. Run `dct privacy` to read the notice offline or `dct install-stats off` to stop sharing and discard pending reports.
+
+DCT can also check PyPI for updates after a successful MCP tool call or an interactive terminal command. This works independently of usage statistics. To disable the daily check and notices, set `check = false` under `[update]` in `dct.toml`.
 
 ## Web viewer
 
@@ -191,7 +193,14 @@ Run `dct --help` for commands, `dct pickup` for a read-only snapshot or `dct rel
 
 [CLI examples](https://github.com/fotodeveloper/dct/blob/main/docs/cli.md) · [MCP tools](https://github.com/fotodeveloper/dct/blob/main/docs/mcp-tools.md) · [Configuration](https://github.com/fotodeveloper/dct/blob/main/docs/architecture.md) · [Client setup](https://github.com/fotodeveloper/dct/blob/main/docs/integrations.md)
 
-## What's new in 1.9.0
+## What's new in 1.9.1
+
+- **Decide later during setup.** Postpone the statistics question in the terminal or in chat. You can revisit it anytime with `dct install-stats consent`.
+- **Update checks in MCP sessions.** If you work entirely in your assistant, the next session can pick up a newer release from the local cache.
+- **Custom uv directories.** `dct upgrade` checks that uv targets the running installation before updating it.
+- **Editable installs.** `dct --version` reports the version of the running code. Update notices point you to the checkout.
+
+### Introduced in 1.9.0
 
 - **Guided setup in 11 languages.** Configure one or both assistants in the terminal or in your conversation. Run `dct doctor` to check the installation.
 - **Markdown plans.** Check how DCT will organize a plan into sections and checkpoints before importing it.

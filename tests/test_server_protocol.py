@@ -10,10 +10,12 @@ directly like the rest of the server suite.
 
 import asyncio
 import json
+import threading
 
 from conftest import decorated_tool_count
 from mcp import Client
 
+from dct import update
 from dct.core.items import create_item as core_create_item
 from dct.mcp import server as S
 
@@ -23,6 +25,58 @@ def _call(srv, name: str, args: dict):
         async with Client(srv.mcp) as client:
             return await client.call_tool(name, args)
     return asyncio.run(go())
+
+
+def test_pypi_probe_follows_success_only_and_does_not_wait_for_network(srv, tmp_path, monkeypatch):
+    cache = tmp_path / "versions.json"
+    monkeypatch.setattr(update, "_cache_path", lambda: cache)
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    probes = []
+    check = update.check_for_update
+
+    def observe(*args, **kwargs):
+        thread = check(*args, **kwargs)
+        if thread:
+            probes.append(thread)
+        return thread
+
+    def fetch(**kwargs):
+        calls.append(kwargs["url"])
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError
+        return "99.0.0"
+
+    monkeypatch.setattr(update, "check_for_update", observe)
+    monkeypatch.setattr(update, "_fetch_latest_version", fetch)
+    assert _call(srv, "list_projects", {}).is_error is False
+    assert probes == [] and not cache.exists()
+    monkeypatch.setenv("DCT_CONFIG_PATH", str(tmp_path / "defaults.toml"))
+
+    async def exercise():
+        async with Client(srv.mcp) as client:
+            await client.list_tools()
+            error = await client.call_tool("update_item", {"item_id": 999999, "title": "x"})
+            assert "error" in json.loads(error.content[0].text)
+            assert probes == []
+            result = await client.call_tool("list_projects", {})
+            assert "rows" in json.loads(result.content[0].text)
+            assert started.wait(2)
+            await client.call_tool("list_projects", {})
+            assert len(probes) == 1 and probes[0].is_alive()
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        release.set()
+        for thread in probes:
+            thread.join(5)
+    assert calls == [update.PYPI_URL]
+    assert "99.0.0" in update.get_cached_notice(cache)
+    assert _call(srv, "list_projects", {}).is_error is False
+    assert len(probes) == 1
 
 
 def test_list_view_arrives_as_json_text_without_structured_content(srv):

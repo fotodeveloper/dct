@@ -462,7 +462,7 @@ def seed_project(engine):
 
 
 @pytest.fixture
-def srv(engine, monkeypatch):
+def srv(engine, monkeypatch, tmp_path):
     """MCP harness: point the server at the fixture engine, seed slug 'test'.
 
     Tools are called directly (the SDK's @mcp.tool() decorator returns the
@@ -472,6 +472,9 @@ def srv(engine, monkeypatch):
     from dct.core.projects import create_project
     from dct.mcp import server as S
 
+    offline = tmp_path / "server-offline.toml"
+    offline.write_text("[update]\ncheck = false\n")
+    monkeypatch.setenv("DCT_CONFIG_PATH", str(offline))
     monkeypatch.setattr(S, "_get_engine", lambda: engine)
     monkeypatch.setattr(S, "_get_readonly_engine", lambda: engine)
     create_project(engine, slug="test", name="Test Project", path="/tmp/test")

@@ -143,6 +143,9 @@ def test_setup_retry_and_first_task_over_stdio(tmp_path, monkeypatch, receiver, 
     assert Path(entry["command"]).is_absolute()
     assert entry["command"] == claude["command"]
     assert Path(entry["command"]).stem == "dct"
+    no_updates = tmp_path / "offline.toml"
+    no_updates.write_text("[update]\ncheck = false\n")
+    monkeypatch.setenv("DCT_CONFIG_PATH", str(no_updates))
     params = StdioServerParameters(command=entry["command"], args=entry["args"], cwd=project,
                                    env={**os.environ, **entry["env"]})
 

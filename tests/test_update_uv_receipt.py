@@ -69,6 +69,8 @@ class FakeUv:
         self.releases = ["1.9.0"]
         self.returncode = 0
         self.calls = []
+        self.dir_queries = 0
+        self.directory = None
         self.refreshes = 0
 
     def given(self, text):
@@ -81,6 +83,14 @@ class FakeUv:
         return tomllib.loads(self.path.read_text(encoding="utf-8"))["tool"]
 
     def run(self, cmd, **_kwargs):
+        if cmd == ["uv", "tool", "dir"]:
+            self.dir_queries += 1
+            if isinstance(self.directory, Exception):
+                raise self.directory
+            if self.directory is not None:
+                return SimpleNamespace(returncode=0, stdout=self.directory)
+            path = os.environ.get("UV_TOOL_DIR", self.path.parent.parent)
+            return SimpleNamespace(returncode=0, stdout=f"{path}\n")
         self.calls.append(list(cmd))
         if self.returncode:
             return SimpleNamespace(returncode=self.returncode)
@@ -134,9 +144,7 @@ def upgrade():
     cli.cmd_upgrade(argparse.Namespace())
 
 
-def refused(uv, capsys):
-    """Run a refused upgrade: non-zero exit, nothing started or changed, and
-    guidance that names the receipt and a manual command. Returns the text."""
+def refused(uv, capsys, *, reinstall=True):
     before = uv.path.read_bytes() if uv.path.is_file() else None
     with pytest.raises(SystemExit) as failure:
         upgrade()
@@ -145,7 +153,8 @@ def refused(uv, capsys):
     assert uv.calls == [] and uv.refreshes == 0
     assert (uv.path.read_bytes() if uv.path.is_file() else None) == before
     text = capsys.readouterr().err + (code if isinstance(code, str) else "")
-    assert str(uv.path) in text and "uv tool install" in text
+    assert str(uv.path) in text
+    assert ("uv tool install" in text) is reinstall
     return text
 
 
@@ -190,6 +199,43 @@ def test_reinstall_follows_a_relocated_tool_directory(uv, monkeypatch, tmp_path,
     uv.given(receipt(requirement()))
     upgrade()
     assert uv.installed == "1.9.1"
+
+
+@pytest.mark.parametrize("specifier", ["", "==1.9.0"])
+def test_custom_uv_directory_upgrades_the_running_tool(uv, monkeypatch, tmp_path, specifier):
+    tools = tmp_path / "custom tools"
+    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
+    uv.path = run_from(monkeypatch, tools) / "uv-receipt.toml"
+    uv.given(receipt(requirement(specifier=specifier)))
+    upgrade()
+    assert uv.installed == "1.9.1"
+    assert uv.refreshes == 1
+    assert uv.tool()["requirements"][0]["extras"] == ["mcp", "pg"]
+
+
+def test_custom_receipt_is_not_permission_to_upgrade_another_root(uv, monkeypatch, tmp_path, capsys):
+    uv.path = run_from(monkeypatch, tmp_path / "original") / "uv-receipt.toml"
+    uv.given(receipt(requirement(specifier="")))
+    monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "other"))
+    assert "UV_TOOL_DIR" in refused(uv, capsys, reinstall=False)
+
+
+def test_custom_root_without_a_receipt_never_falls_through_to_pip(uv, monkeypatch, tmp_path, capsys):
+    tools = tmp_path / "tools"
+    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
+    uv.path = run_from(monkeypatch, tools) / "uv-receipt.toml"
+    refused(uv, capsys)
+
+
+def test_editable_precedes_custom_uv_receipt(uv, monkeypatch, tmp_path):
+    tools = tmp_path / "tools"
+    monkeypatch.setenv("UV_TOOL_DIR", str(tools))
+    uv.path = run_from(monkeypatch, tools) / "uv-receipt.toml"
+    uv.given(receipt(requirement()))
+    monkeypatch.setattr(update, "_read_direct_url", lambda *a: {"dir_info": {"editable": True}})
+    upgrade()
+    assert uv.calls == []
+    assert uv.refreshes == 1
 
 
 def test_failed_reinstall_reports_uv_exit_code_without_a_second_attempt(uv):
@@ -307,19 +353,69 @@ def test_refusal_does_not_print_index_credentials(uv, capsys):
     assert "s3cret" not in refused(uv, capsys)
 
 
-def test_pin_outside_the_directory_uv_manages_now_is_refused(uv, capsys, monkeypatch, tmp_path):
+@pytest.mark.parametrize("specifier", ["", "==1.9.0"])
+def test_upgrade_outside_the_directory_uv_manages_now_is_refused(uv, capsys, monkeypatch, tmp_path, specifier):
     """`uv tool install` would create a SECOND installation there and leave
     the running one at the old version."""
-    uv.given(receipt(requirement()))
+    uv.given(receipt(requirement(specifier=specifier)))
     monkeypatch.setenv("UV_TOOL_DIR", str(tmp_path / "elsewhere"))
-    assert f"UV_TOOL_DIR to {uv.path.parent.parent}" in refused(uv, capsys)
+    message = refused(uv, capsys, reinstall=False)
+    assert f"UV_TOOL_DIR to {uv.path.parent.parent}" in message
+    assert "dct upgrade" in message and "Reinstall" not in message
+
+
+@pytest.mark.parametrize("specifier", ["", "==1.9.0"])
+def test_uv_uses_the_directory_reported_by_the_installed_command(uv, monkeypatch, tmp_path, specifier):
+    root = tmp_path / "AppData" / "Roaming" / "uv" / "data" / "tools"
+    uv.path = run_from(monkeypatch, root) / "uv-receipt.toml"
+    uv.directory = f"{root}\r\n"
+    uv.given(receipt(requirement(specifier=specifier)))
+    assert update.detect_install_method() == "uv"
+    assert uv.dir_queries == 0
+    upgrade()
+    assert uv.dir_queries == 1
+    assert uv.installed == "1.9.1"
+
+
+@pytest.mark.parametrize("flag", ["FORCE_COLOR", "CLICOLOR_FORCE"])
+def test_forced_colors_are_disabled_only_for_the_directory_query(uv, monkeypatch, flag):
+    uv.given(receipt(requirement(specifier="")))
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv(flag, "1")
+    monkeypatch.setenv("UV_TOOL_DIR", str(uv.path.parent.parent))
+
+    def run(cmd, **kwargs):
+        env = kwargs.get("env", os.environ)
+        assert env[flag] == "1"
+        if cmd == ["uv", "tool", "dir"]:
+            path = env["UV_TOOL_DIR"]
+            if env.get("NO_COLOR") != "1":
+                path = f"\x1b[36m{path}\x1b[39m"
+            return SimpleNamespace(returncode=0, stdout=path + "\n")
+        assert "NO_COLOR" not in env
+        return uv.run(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    upgrade()
+    assert uv.installed == "1.9.1"
+    assert "NO_COLOR" not in os.environ
+
+
+@pytest.mark.parametrize("response", [
+    "", "relative/path", "/one\n/two\n", FileNotFoundError(),
+    subprocess.CalledProcessError(1, ["uv"]), subprocess.TimeoutExpired(["uv"], 5),
+])
+def test_failure_to_establish_uv_target_stops_before_upgrading(uv, capsys, response):
+    uv.directory = response
+    uv.given(receipt(requirement(specifier="")))
+    assert "uv tool dir" in refused(uv, capsys, reinstall=False)
 
 
 @pytest.mark.parametrize("running_from_legacy", [False, True])
 def test_existing_legacy_macos_directory_is_the_one_uv_manages(
         uv, capsys, monkeypatch, running_from_legacy):
-    """uv prefers ~/Library/Application Support/uv to XDG while it exists."""
     tools = Path.home() / "Library/Application Support/uv/tools"
+    uv.directory = f"{tools}\n"
     if running_from_legacy:
         uv.path = run_from(monkeypatch, tools) / "uv-receipt.toml"
     else:
@@ -329,7 +425,7 @@ def test_existing_legacy_macos_directory_is_the_one_uv_manages(
         upgrade()
         assert uv.installed == "1.9.1"
     else:
-        refused(uv, capsys)
+        refused(uv, capsys, reinstall=False)
 
 
 # ── the source installer's guidance for an incompatible installation ─────────

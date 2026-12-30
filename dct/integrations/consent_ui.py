@@ -163,7 +163,8 @@ def assistant_question(words, endpoint, official, renewal, review):
     question = {
         "field": "statistics", "review": review, "prompt": words["confirm"],
         "summary": summary.getvalue().strip(), "details": more.getvalue().strip(),
-        "options": [{"value": key, "label": words[key].split(" ", 1)[1]} for key in ("yes", "no", "details")],
+        "options": [{"value": key, "label": words[key].split(" ", 1)[1]}
+                    for key in ("yes", "no", "later", "details")],
     }
     if official:
         question.update(policy=["dct", "privacy", "--lang", language_code(words)],
@@ -175,10 +176,14 @@ class Back(Exception):
     """Return to the previous prompt without accepting or declining."""
 
 
-def ask(words, endpoint, official, navigation=None):
+def ask(words, endpoint, official, navigation=None, *, allow_later=True):
     yes, no, more, policy = [words[key].split(" ", 1) for key in ("yes", "no", "details", "policy")]
     labels = [f"[{yes[0]} / Enter] {yes[1]}", f"[{no[0]}] {no[1]}"]
     answers = {"n": False, "no": False, "y": True, "yes": True}
+    if allow_later:
+        key, label = words["later"].split(" ", 1)
+        labels.append(f"[{key}] {label}")
+        answers.update({key.casefold(): "later", label.casefold(): "later", "later": "later"})
     for choice, tokens in ((True, yes), (False, no), ("details", more)):
         for token in tokens:
             answers[token.casefold()] = choice

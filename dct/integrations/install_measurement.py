@@ -32,7 +32,7 @@ def _successful(result):
     return True
 
 
-def installation_middleware():
+def installation_middleware(*, on_success=None):
     client = client_name(from_environment("mcp").actor_client)
     attempt = None
     connected = False
@@ -45,9 +45,11 @@ def installation_middleware():
             info = ctx.params.get("clientInfo")
             if isinstance(info, dict):
                 client = client_name(info.get("name"))
+        tracked = ctx.method == "tools/call" and _successful(result)
+        if tracked and on_success is not None:
+            await asyncio.to_thread(on_success)
         if not client or ctx.method not in ("initialize", "tools/list", "tools/call"):
             return result
-        tracked = ctx.method == "tools/call" and _successful(result)
         created = tracked and ctx.params.get("name") == "create_item"
         # Concurrent first requests can interleave while SQLite waits for a
         # writer. Commit the connection milestone before the first item.
@@ -63,6 +65,11 @@ def installation_middleware():
                     attempt = None
         if tracked:
             await asyncio.to_thread(install_stats.activity, client)
+            from dct.integrations.stats_consent import deferred_notice
+
+            if notice := await asyncio.to_thread(deferred_notice):
+                # Clients read the first text block as the tool's JSON response.
+                result = {**result, "content": [*result.get("content", ()), {"type": "text", "text": notice}]}
         return result
 
     return measure

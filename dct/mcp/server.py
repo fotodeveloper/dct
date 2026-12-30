@@ -23,6 +23,7 @@ from functools import wraps
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
+from dct import update
 from dct.core.engine import bootstrap_engine, readonly_engine
 from dct.core.projects import UnknownProject
 
@@ -121,19 +122,15 @@ _INSTRUCTIONS = (
         "fields split out."
 )
 
-# Passive update notice (#356): append a one-line "newer release available" hint
-# from the cached PyPI probe when present. Guarded so a missing module / cache /
-# config can NEVER break server start; this path does ZERO network I/O (pure cache
-# read via get_cached_notice).
+# Startup must stay offline and tolerate unreadable update cache or config.
 with contextlib.suppress(Exception):
-    from dct.update import get_cached_notice
-
-    _update_notice = get_cached_notice()
+    _update_notice = update.get_cached_notice()
     if _update_notice:
         _INSTRUCTIONS += f"\n\nUPDATE: {_update_notice}"
 
 mcp = MCPServer("dct", instructions=_INSTRUCTIONS,
-                middleware=[migration_notice_middleware, installation_middleware()])
+                middleware=[migration_notice_middleware,
+                            installation_middleware(on_success=lambda: update.check_for_update(mcp=True))])
 
 # ── Frugal MCP deferral exemption (#241) ──────────────────────────────────────
 # Claude Code defers ALL MCP tools by default (ENABLE_TOOL_SEARCH unset), so even

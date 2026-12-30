@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from string import Formatter
 
 import pytest
@@ -77,6 +78,18 @@ def test_defaults_and_decline(wizard, capsys):
     assert install_stats.consent_status() == "declined"
 
 
+def test_first_setup_can_defer_without_a_single_usage_record(wizard, monkeypatch, capsys):
+    monkeypatch.setattr(install_stats, "_local_day", lambda: date(2026, 12, 30))
+    wizard("", "", "s", "j")
+    output = capsys.readouterr().out
+    assert "Jeszcze nie wiem, zapytaj później" in output
+    assert "2027-01-06" in output
+    assert not install_stats.enabled() and not install_stats.consent_receipt()
+    for client in ("claude", "codex", "cli"):
+        install_stats.activity(client)
+    assert install_stats.rows() == []
+
+
 def test_sqlite_path_is_a_separate_line_and_enter_is_explicit(wizard, capsys):
     wizard("z", "3", "s", "", "n")
     out = capsys.readouterr().out
@@ -144,6 +157,41 @@ def agent_setup(monkeypatch, *flags):
     first_run.setup(cli.build_parser().parse_args(["setup", *flags]))
 
 
+def test_agent_deferral_rejects_replay_and_new_setup_reoffers(wizard, monkeypatch, capsys):
+    day = date(2026, 12, 30)
+    monkeypatch.setattr(install_stats, "_local_day", lambda: day)
+    flags = ["--via-assistant", "--quick", "--client", "both"]
+    agent_setup(monkeypatch, *flags)
+    question, = json.loads(capsys.readouterr().out)["questions"]
+    assert "Jeszcze nie wiem, zapytaj później" in str(question)
+    reply = ["--stats-answer", "later", "--stats-review", question["review"]]
+    agent_setup(monkeypatch, *flags, *reply)
+    result = json.loads(capsys.readouterr().out)
+    assert result["statistics"] == "off" and "2027-01-06" in result["summary"]
+    assert not install_stats.rows() and "setup_delivery" not in result
+    day = date(2027, 1, 2)
+    with pytest.raises(ValueError):
+        agent_setup(monkeypatch, *flags, *reply)
+    capsys.readouterr()
+    agent_setup(monkeypatch, *flags)
+    second, = json.loads(capsys.readouterr().out)["questions"]
+    assert second["review"] != question["review"]
+    day = date(2027, 1, 6)
+    assert install_stats.claim_mcp_reminder()
+    agent_setup(monkeypatch, *flags, "--stats-answer", "no", "--stats-review", second["review"])
+    assert install_stats.consent_status() == "declined"
+
+
+def test_repeat_setup_offers_again_before_deadline_and_respects_no(wizard, capsys):
+    wizard("", "", "j")
+    capsys.readouterr()
+    wizard("", "", "n")
+    assert "zapytaj później" in capsys.readouterr().out
+    wizard("", "")
+    assert "zapytaj później" not in capsys.readouterr().out
+    assert install_stats.consent_status() == "declined"
+
+
 @pytest.mark.parametrize("client", ["claude", "codex"])
 @pytest.mark.parametrize("answer", ["yes", "no", "skip"])
 def test_public_setup_without_pilot_sends_only_after_explicit_yes(wizard, monkeypatch, capsys, client, answer):
@@ -182,7 +230,7 @@ def test_agent_statistics_requires_specific_answer_and_remembers_it(wizard, monk
     agent_setup(monkeypatch, *flags)
     question, = json.loads(capsys.readouterr().out)["questions"]
     assert question["field"] == "statistics"
-    assert [o["value"] for o in question["options"]] == ["yes", "no", "details"]
+    assert [o["value"] for o in question["options"]] == ["yes", "no", "later", "details"]
     assert question["policy"] == ["dct", "privacy", "--lang", "pl"]
     assert not install_stats._path().exists()
     agent_setup(monkeypatch, *flags, "--stats-answer", answer, "--stats-review", question["review"])

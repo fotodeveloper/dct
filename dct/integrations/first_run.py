@@ -404,8 +404,9 @@ def _agent_statistics_question(clients):
         "instructions": [
             "Show the complete summary. Ask the supplied choices separately in this conversation.",
             "For details show the details text and offer the policy command when listed. Then ask again.",
-            ("Only after an explicit answer repeat the same setup command with --stats-answer yes or no "
-            "and --stats-review followed by the review value. For an explicit skip use skip."),
+            ("Only after an explicit answer repeat the same setup command with --stats-answer yes, no or later "
+             "and --stats-review followed by the review value. Later defers for seven calendar days. "
+             "For an explicit skip use skip without scheduling a reminder."),
             "Never infer consent, default to yes, or pass conversation text to DCT.",
             "After yes, ask any network_permission question separately. Wait for the answer before finishing.",
             "If the user requests withdrawal later, run dct install-stats off.",
@@ -600,7 +601,7 @@ def _setup(args, response):
         print("Ask your assistant to add a task, then look it up by its returned ID.")
         return
     status = None
-    if interactive or args.stats_answer in ("yes", "no"):
+    if interactive or args.stats_answer in ("yes", "no", "later"):
         try:
             status = "on" if install_stats.consent_status() == "enabled" else "off"
         except (OSError, sqlite3.Error):
